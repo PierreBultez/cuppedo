@@ -12,11 +12,14 @@ pub enum TimeError {
     OutOfRange(String),
 }
 
-/// Compute the calendar year (used as `sequences.fiscal_year`) of a UTC [`OffsetDateTime`]
-/// in a legal entity's IANA timezone (e.g. `Europe/Paris`) using `jiff`.
+/// Compute the calendar year of a UTC [`OffsetDateTime`] in a legal entity's IANA timezone
+/// (e.g. `Europe/Paris`) using `jiff`.
 ///
-/// This guarantees DST-safe Jan 1st rollovers without depending on `chrono`.
-pub fn fiscal_year_for_timestamp(
+/// Used for annual document numbering (`ORD-2026-000001`) and calendar-year EU OSS counters,
+/// guaranteeing DST-safe Jan 1st rollovers without depending on `chrono`.
+/// Note: For statutory 10-year retention anchored to non-Dec-31 fiscal year-ends, use PostgreSQL's
+/// `compute_statutory_retention_until(legal_entity_id, timestamp)`.
+pub fn calendar_year_in_timezone(
     utc_timestamp: OffsetDateTime,
     iana_timezone: &str,
 ) -> Result<i16, TimeError> {
@@ -42,14 +45,14 @@ mod tests {
         // 2026-12-31 22:59:59 UTC is 2026-12-31 23:59:59 CET (still 2026 in Europe/Paris).
         let before_midnight = datetime!(2026-12-31 22:59:59 UTC);
         assert_eq!(
-            fiscal_year_for_timestamp(before_midnight, "Europe/Paris").unwrap(),
+            calendar_year_in_timezone(before_midnight, "Europe/Paris").unwrap(),
             2026
         );
 
         // 2026-12-31 23:00:00 UTC is 2027-01-01 00:00:00 CET (already 2027 in Europe/Paris).
         let after_midnight = datetime!(2026-12-31 23:00:00 UTC);
         assert_eq!(
-            fiscal_year_for_timestamp(after_midnight, "Europe/Paris").unwrap(),
+            calendar_year_in_timezone(after_midnight, "Europe/Paris").unwrap(),
             2027
         );
     }
@@ -57,6 +60,6 @@ mod tests {
     #[test]
     fn rejects_invalid_iana_timezone() {
         let now = datetime!(2026-06-15 12:00:00 UTC);
-        assert!(fiscal_year_for_timestamp(now, "Invalid/Zone").is_err());
+        assert!(calendar_year_in_timezone(now, "Invalid/Zone").is_err());
     }
 }

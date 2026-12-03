@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                    INSERT INTO tax_rules (\n                        product_tax_class_id, customer_tax_class_id, country_code,\n                        region_code, postcode_pattern, rate, name, priority, valid_period\n                    )\n                    VALUES (\n                        $1, $2, 'FR', '', '', $3, $4, 0,\n                        tstzrange('2020-01-01T00:00:00Z'::timestamptz, NULL, '[)')\n                    )\n                    ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Numeric",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "294c5e6365ff56fb027158df2d1f04a0f7f43835a0eccfe60915dea471f64ecc"
+}

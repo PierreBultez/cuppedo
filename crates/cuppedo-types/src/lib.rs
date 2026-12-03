@@ -10,4 +10,4 @@ pub use config::{ConfigFieldSchema, ConfigFieldType, ConfigSectionSchema, Config
 pub use error::{CuppedoError, ProblemDetails};
 pub use money::{CurrencyCode, CurrencyCodeError, Money, round_currency};
 pub use scope::{Scope, ScopeLevel};
-pub use time_utils::{TimeError, fiscal_year_for_timestamp};
+pub use time_utils::{TimeError, calendar_year_in_timezone};
