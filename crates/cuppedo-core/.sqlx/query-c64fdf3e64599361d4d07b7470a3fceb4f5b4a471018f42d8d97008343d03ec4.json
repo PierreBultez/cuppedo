@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT EXISTS(\n                SELECT 1 FROM tax_rules\n                WHERE product_tax_class_id = $1\n                  AND customer_tax_class_id = $2\n                  AND country_code = 'FR'\n                  AND region_code = ''\n                  AND postcode_pattern = ''\n            ) AS \"exists!\"\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "exists!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c64fdf3e64599361d4d07b7470a3fceb4f5b4a471018f42d8d97008343d03ec4"
+}

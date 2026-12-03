@@ -1,0 +1,22 @@
+[package]
+name = "cuppedo-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Reference native HTTP server binary for Cuppedo"
+
+[[bin]]
+name = "cuppedo-server"
+path = "src/main.rs"
+
+[dependencies]
+axum.workspace = true
+cuppedo-api.workspace = true
+cuppedo-core.workspace = true
+cuppedo-search-meilisearch.workspace = true
+cuppedo-types.workspace = true
+dotenvy.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

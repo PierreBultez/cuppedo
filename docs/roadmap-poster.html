@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cuppedo — Poster Roadmap Imprimable (A4 Paysage)</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --ink: #0f172a;
+      --muted: #475569;
+      --border: #cbd5e1;
+      --accent: #0f766e;
+      --accent-soft: #ccfbf1;
+      --warn-bg: #fffbeb;
+      --warn-border: #d97706;
+      --warn-ink: #92400e;
+      --p1-accent: #1d4ed8;
+      --p1-soft: #dbeafe;
+      --p2-accent: #6d28d9;
+      --p2-soft: #ede9fe;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      padding: 16px;
+      line-height: 1.35;
+    }
+    .page {
+      max-width: 1280px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    header {
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .brand { font-size: 22px; font-weight: 900; letter-spacing: -0.02em; color: var(--accent); }
+    .badge {
+      font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
+      background: var(--accent-soft); color: var(--accent); border: 1px solid #99f6e4;
+    }
+    .subtitle { font-size: 12px; color: var(--muted); margin-top: 3px; }
+    .controls { display: flex; align-items: center; gap: 8px; }
+    .stat-box {
+      font-size: 12px; font-weight: 700; padding: 6px 10px;
+      border-radius: 8px; background: var(--bg); border: 1px solid var(--border);
+    }
+    button {
+      font-size: 12px; font-weight: 700; padding: 7px 12px; border-radius: 8px; cursor: pointer;
+      border: 1px solid var(--accent); background: var(--accent); color: #fff;
+    }
+    button.secondary { background: var(--surface); color: var(--ink); border-color: var(--border); }
+    .gate {
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      border-left: 5px solid var(--warn-border);
+      color: var(--warn-ink);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 11.5px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    .section-title {
+      font-size: 13px; font-weight: 800; letter-spacing: 0.02em;
+      text-transform: uppercase; color: var(--ink);
+      display: flex; justify-content: space-between; align-items: baseline;
+    }
+    .section-title span { font-size: 11px; font-weight: 500; text-transform: none; color: var(--muted); }
+    .grid-5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 11px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+    .pill {
+      font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 5px;
+      background: var(--accent-soft); color: var(--accent);
+    }
+    .pill.p1 { background: var(--p1-soft); color: var(--p1-accent); }
+    .pill.p2 { background: var(--p2-soft); color: var(--p2-accent); }
+    .pill.warn { background: var(--warn-bg); color: var(--warn-ink); border: 1px solid var(--warn-border); }
+    .phase-tag { font-size: 10.5px; color: var(--muted); font-weight: 600; }
+    .card h3 { font-size: 12.5px; font-weight: 800; margin-bottom: 6px; }
+    ul { list-style: none; display: flex; flex-direction: column; gap: 5px; }
+    li, .single-task {
+      display: flex; align-items: flex-start; gap: 6px; font-size: 11px; color: var(--ink);
+    }
+    input[type="checkbox"] { margin-top: 2px; accent-color: var(--accent); flex-shrink: 0; }
+    input:checked + span { text-decoration: line-through; color: var(--muted); }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10px; background: #f1f5f9; padding: 0 3px; border-radius: 3px;
+    }
+    .outcome {
+      font-size: 10.5px; font-weight: 700; color: var(--muted);
+      background: #f1f5f9; border-radius: 6px; padding: 5px 7px;
+    }
+    footer {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 10.5px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    @media (max-width: 1080px) {
+      .grid-5 { grid-template-columns: repeat(2, 1fr); }
+      .grid-3 { grid-template-columns: 1fr; }
+    }
+    @media print {
+      @page { size: A4 landscape; margin: 7mm; }
+      body { background: #fff; padding: 0; font-size: 9px; }
+      .no-print { display: none !important; }
+      .page { max-width: 100%; gap: 7px; }
+      header { padding: 8px 12px; }
+      .brand { font-size: 17px; }
+      .card { padding: 7px 8px; break-inside: avoid; }
+      .card h3 { font-size: 10.5px; margin-bottom: 4px; }
+      li, .single-task { font-size: 9.2px; }
+      .outcome { font-size: 8.8px; padding: 3px 5px; }
+      .gate { padding: 5px 9px; font-size: 9.5px; }
+      footer { padding: 5px 9px; font-size: 8.8px; }
+      .grid-5 { grid-template-columns: repeat(5, 1fr) !important; gap: 6px; }
+      .grid-3 { grid-template-columns: repeat(3, 1fr) !important; gap: 6px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header>
+      <div>
+        <div class="title-row">
+          <span class="brand">CUPPEDO</span>
+          <span class="badge">Open Source · MIT / Apache-2.0</span>
+          <span class="badge">100 % Natif · Zéro Docker</span>
+          <span class="badge">Roadmap Officielle v1.0</span>
+        </div>
+        <div class="subtitle">
+          Rust (Tokio · Axum · sqlx 0.9 · time/jiff) · PostgreSQL 18+ · Meilisearch CE (MIT) · Orval 8 · Angular v22 SSR (TypeScript ~6.0)
+        </div>
+      </div>
+      <div class="controls no-print">
+        <div class="stat-box">Avancement : <span id="done">0</span>/<span id="total">0</span> (<span id="pct">0</span>%)</div>
+        <button onclick="window.print()">Imprimer en A4 Paysage</button>
+        <button class="secondary" onclick="resetAll()">Réinitialiser</button>
+      </div>
+    </header>
+
+    <div class="gate">
+      <div>
+        <strong>SAS CLEAN ROOM OBLIGATOIRE ENTRE SPRINT 0 ET SPRINT 1 :</strong>
+        rédiger dans une session vierge (strictement depuis <code>sources.md</code>)
+        <code>docs/specs/vat-and-rounding.md</code> et <code>docs/specs/checkout-and-payment-state-machine.md</code>
+        avant d'écrire la première commande.
+      </div>
+      <strong>Spec-First · OSL-3.0 Safe</strong>
+    </div>
+
+    <div class="section-title">
+      Phase P0 — Moteur Core &amp; Vertical Slice (v0.1 → v0.3)
+      <span>5 Sprints · 1re commande bout-en-bout dès le Sprint 1</span>
+    </div>
+
+    <div class="grid-5">
+      <div class="card">
+        <div>
+          <div class="card-top"><span class="pill">SPRINT 0</span><span class="phase-tag">Fondations</span></div>
+          <h3>Socle Natif, PG 18+, Orval 8 &amp; CI</h3>
+          <ul>
+            <li><input type="checkbox" data-id="s0-1" checked /><span>Repo Git public (<code>MIT/Apache-2.0</code>), conserver <code>AGENTS.md</code> &amp; <code>.mcp.json</code></span></li>
+            <li><input type="checkbox" data-id="s0-2" checked /><span>Crates <code>cuppedo-*</code> (<code>cuppedo-ext</code> zéro Axum, <code>time</code>+<code>jiff</code>, zéro <code>chrono</code>)</span></li>
+            <li><input type="checkbox" data-id="s0-3" checked /><span><code>clippy.toml</code> (ban floats/round_*) + <code>Money::display()</code> + <code>cargo deny check licenses advisories</code></span></li>
+            <li><input type="checkbox" data-id="s0-4" checked /><span>Migration SQL S0/S1 + <code>cuppedo_migrator</code>/<code>cuppedo_app</code> + seed FR/EU</span></li>
+            <li><input type="checkbox" data-id="s0-5" checked /><span>Orval 8 (<code>sdk-core</code> + <code>sdk-angular</code> TS ~6.0) + audit npm + CI verte</span></li>
+            <li><input type="checkbox" data-id="s0-6" /><span><strong>Clean Room :</strong> rédiger les 2 specs pré-Sprint 1</span></li>
+          </ul>
+        </div>
+        <div class="outcome">Sortie : CI verte + 2 specs validées</div>
+      </div>
+
+      <div class="card">
+        <div>
+          <div class="card-top"><span class="pill">SPRINT 1</span><span class="phase-tag">Vertical Slice</span></div>
+          <h3>1 Produit → Panier → Virement → Admin</h3>
+          <ul>
+            <li><input type="checkbox" data-id="s1-1" /><span><code>PlaceOrder</code> 3 phases, commandes 3 axes orthogonaux, UPSERT 1er janv.</span></li>
+            <li><input type="checkbox" data-id="s1-2" /><span>Stock atomique trié par <code>product_id</code> croissant partout + anti-double libération</span></li>
+            <li><input type="checkbox" data-id="s1-3" /><span><code>cuppedo-payment-bank-transfer</code> (validation manuelle Admin)</span></li>
+            <li><input type="checkbox" data-id="s1-4" /><span>Storefront Angular v22 SSR (<code>allowedHosts</code>, <code>HTTP_TRANSFER_CACHE_ORIGIN_MAP</code>, <code>/resolve</code> sans cookie)</span></li>
+            <li><input type="checkbox" data-id="s1-5" /><span>Bouton Art. L221-14 + Admin (<code>127.0.0.1</code>) + tests concurrence PG 18</span></li>
+          </ul>
+        </div>
+        <div class="outcome">Sortie : 1re commande réelle E2E</div>
+      </div>
+
+      <div class="card">
+        <div>
+          <div class="card-top"><span class="pill">SPRINT 2</span><span class="phase-tag">Core &amp; Auth</span></div>
+          <h3>Modules, Config, Auth Admin &amp; Worker</h3>
+          <ul>
+            <li><input type="checkbox" data-id="s2-1" /><span>Migration S2 (<code>admin_users</code>, <code>sessions</code>, <code>config_values</code>)</span></li>
+            <li><input type="checkbox" data-id="s2-2" /><span><code>CuppedoModule</code>, hooks, <code>ApiModuleExtension</code> + secrets AES-256-GCM</span></li>
+            <li><input type="checkbox" data-id="s2-3" /><span>Worker PostgreSQL <code>SKIP LOCKED</code> + expiration auto impayés</span></li>
+            <li><input type="checkbox" data-id="s2-4" /><span>Auth Admin (Argon2id, <code>X-Cuppedo-Client</code>, rate limit proxy)</span></li>
+            <li><input type="checkbox" data-id="s2-5" /><span>Config Signal Forms dynamique + <code>@cuppedo/admin-sdk</code></span></li>
+          </ul>
+        </div>
+        <div class="outcome">Sortie : Admin sécurisé + Worker actif</div>
+      </div>
+
+      <div class="card">
+        <div>
+          <div class="card-top"><span class="pill">SPRINT 3</span><span class="phase-tag">Catalogue &amp; UI</span></div>
+          <h3>Catalogue, Omnibus, Meilisearch &amp; Design</h3>
+          <ul>
+            <li><input type="checkbox" data-id="s3-1" /><span>Attributs hybrides, produits simples (suppression brouillons, GPSR, prix unitaire, Art. L221-28)</span></li>
+            <li><input type="checkbox" data-id="s3-2" /><span>Promos datées + Omnibus 30j calculé directement sur prix/promos</span></li>
+            <li><input type="checkbox" data-id="s3-3" /><span>Catégories <code>ltree</code> (<code>a_lock_tree</code>, 301 renommage/déplacement) + WebP/AVIF lossy</span></li>
+            <li><input type="checkbox" data-id="s3-4" /><span><strong>Meilisearch CE (MIT)</strong> + barre de recherche instantanée Storefront</span></li>
+            <li><input type="checkbox" data-id="s3-5" /><span><strong>Design System + Nom marque/thème démo</strong> verrouillés avant S4</span></li>
+          </ul>
+        </div>
+        <div class="outcome">Sortie : Catalogue complet + Recherche</div>
+      </div>
+
+      <div class="card">
+        <div>
+          <div class="card-top"><span class="pill">SPRINT 4</span><span class="phase-tag">Fin P0 (v0.3)</span></div>
+          <h3>TVA EN 16931, Livraison, Stripe &amp; E2E</h3>
+          <ul>
+            <li><input type="checkbox" data-id="s4-1" /><span>Migration S4 : <code>webhook_events</code> + <code>payment_refunds</code></span></li>
+            <li><input type="checkbox" data-id="s4-2" /><span>TVA EN 16931, Art. 293 B, OSS 10 000 € &amp; <code>is_eu_vat_territory</code></span></li>
+            <li><input type="checkbox" data-id="s4-3" /><span><code>cuppedo-shipping-standard</code> (forfait, franco, grille UE)</span></li>
+            <li><input type="checkbox" data-id="s4-4" /><span><code>cuppedo-payment-stripe</code> (Checkout Sessions, <code>attempt_number</code>, expiration session précédente)</span></li>
+            <li><input type="checkbox" data-id="s4-5" /><span>Pages Storefront P0 + <code>proptest</code> + Playwright E2E + axe WCAG 2.1 AA</span></li>
+          </ul>
+        </div>
+        <div class="outcome">Sortie : MVP P0 complet &amp; testé</div>
+      </div>
+    </div>
+
+    <div class="section-title">
+      Phase P1 — Prêt pour Production Marchande &amp; Boutique Démo (v0.4 → v1.0)
+      <span>6 Blocs · Spec Clean Room avant chaque migration SQL</span>
+    </div>
+
+    <div class="grid-3">
+      <div class="card">
+        <div>
+          <div class="card-top"><span class="pill p1">P1.1</span><span class="phase-tag">Catalogue Avancé</span></div>
+          <h3>Produits Configurables &amp; Swatches</h3>
+          <div class="single-task"><input type="checkbox" data-id="p1-1" /><span><code>product_variant_axes</code>, swatches couleur/image/texte, gestion rupture de variante, produits virtuels.</span></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div>
+          <div class="card-top"><span class="pill p1">P1.2</span><span class="phase-tag">Comptabilité</span></div>
+          <h3>Factur-X (PDF/A-3 + XMP), Avoirs &amp; Expéditions</h3>
+          <div class="single-task"><input type="checkbox" data-id="p1-2" /><span>Factures/avoirs immuables (XID+<code>issued_at</code>, trigger différé, <code>pdf_sha256</code>), XMP + validateur CI, <code>shipments.delivered_at</code> (prolonge 10 ans).</span></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div>
+          <div class="card-top"><span class="pill p1">P1.3</span><span class="phase-tag">Légal FR/EU</span></div>
+          <h3>Rétractation Art. D221-5, RGPD 2 Niveaux &amp; Emails</h3>
+          <div class="single-task"><input type="checkbox" data-id="p1-3" /><span>Rétractation 2 clics sans compte (« Renoncer au contrat ici »), RGPD effacement immédiat + export JSON + archive 10 ans clôture exercice, emails <code>lettre</code>/MiniJinja.</span></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div>
+          <div class="card-top"><span class="pill p1">P1.4</span><span class="phase-tag">E-Commerce Complet</span></div>
+          <h3>Comptes, Point Relais FR, Import CSV &amp; Facettes</h3>
+          <div class="single-task"><input type="checkbox" data-id="p1-4" /><span>Comptes clients + suivi invité + SIREN/TVA B2B, <strong>1 transporteur point relais FR</strong>, import CSV produits/prix/stock, coupons, facettes Meilisearch, CMS légal.</span></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div>
+          <div class="card-top"><span class="pill p1">P1.5</span><span class="phase-tag">Luma Equivalent</span></div>
+          <h3>Boutique Démo Streetwear &amp; Finitions Thème</h3>
+          <div class="single-task"><input type="checkbox" data-id="p1-5" /><span>Assets CC0/originaux sur le Design System S3, <code>cuppedo-cli demo install</code> (~100 SKU, livre 5,5 %, promo &gt;30j, rupture, mode démo <code>noindex</code>).</span></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div>
+          <div class="card-top"><span class="pill p1">P1.6</span><span class="phase-tag">Production Gate</span></div>
+          <h3>Sécurité Prod, Runbook PG 18 &amp; Release v1.0</h3>
+          <div class="single-task"><input type="checkbox" data-id="p1-6" /><span>Admin 2FA TOTP, audit log, anti-bot, runbook <code>pg_dump</code>/<code>pg_restore</code> (Europe/Paris DST) + PITR, audit final WCAG 2.1 AA / RGAA.</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-3">
+      <div class="card" style="border-left: 4px solid var(--warn-border);">
+        <div>
+          <div class="card-top"><span class="pill warn">OBJECTIF Q1–Q2 2027</span><span class="phase-tag">Mandat Sept. 2027</span></div>
+          <h3>Connecteur Plateforme Agréée (PA / PDP)</h3>
+          <div class="single-task"><input type="checkbox" data-id="m-2027" /><span>Crate <code>EInvoicingProvider</code> (DGFiP v3.2 / AFNOR XP Z12-013) pour facturation B2B &amp; e-reporting B2C <em>(conditionné à P0 + P1.2)</em>.</span></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div>
+          <div class="card-top"><span class="pill p2">PHASE P2 (v1.x)</span><span class="phase-tag">Croissance</span></div>
+          <h3>Nuxt · Next.js · Journal Paiements · MSI</h3>
+          <div class="single-task"><input type="checkbox" data-id="p2-1" /><span>Storefronts Nuxt &amp; Next sur <code>sdk-core</code>, <strong>journal paiements chaîné immuable</strong> (modèle Dolibarr), Adyen/PSP bancaires, Colissimo/DHL, multi-stores, RBAC, Bundles, DEEE, MSI, OpenSearch.</span></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div>
+          <div class="card-top"><span class="pill p2">PHASE P3 (v2.x)</span><span class="phase-tag">Enterprise</span></div>
+          <h3>Suite B2B, RMA &amp; IA Native</h3>
+          <div class="single-task"><input type="checkbox" data-id="p3-1" /><span><code>cuppedo-b2b</code> (devis, sociétés, crédit), RMA complet, cartes cadeaux/avoirs, fidélité, staging, GraphQL &amp; serveur MCP natif (<code>cuppedo-mcp</code>).</span></div>
+        </div>
+      </div>
+    </div>
+
+    <footer>
+      <span><strong>Invariants :</strong> Zéro float · <code>MidpointAwayFromZero</code> + <code>Money::display()</code> · JSON montants <code>string</code> · Stock trié par <code>product_id</code> · BOFiP mars 2026 (aucune exemption revendiquée sur Stripe)</span>
+      <span><strong>DoD :</strong> <code>cargo fmt</code> · <code>clippy -D warnings</code> · <code>cargo deny check licenses advisories</code> · <code>sqlx::test</code> · Orval 8 · Vitest · Playwright/axe</span>
+    </footer>
+  </div>
+
+  <script>
+    const KEY = 'cuppedo-poster-v1';
+    const boxes = Array.from(document.querySelectorAll('input[type="checkbox"][data-id]'));
+    function update() {
+      const done = boxes.filter(b => b.checked).length;
+      const total = boxes.length;
+      document.getElementById('done').textContent = done;
+      document.getElementById('total').textContent = total;
+      document.getElementById('pct').textContent = total ? Math.round(done * 100 / total) : 0;
+    }
+    function load() {
+      let s = {};
+      try { s = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch {}
+      boxes.forEach(b => {
+        b.checked = Object.prototype.hasOwnProperty.call(s, b.dataset.id)
+          ? Boolean(s[b.dataset.id])
+          : b.defaultChecked;
+      });
+      update();
+    }
+    function save() {
+      const s = {};
+      boxes.forEach(b => { s[b.dataset.id] = b.checked; });
+      try { localStorage.setItem(KEY, JSON.stringify(s)); } catch {}
+      update();
+    }
+    function resetAll() {
+      boxes.forEach(b => b.checked = b.defaultChecked);
+      try { localStorage.removeItem(KEY); } catch {}
+      update();
+    }
+    boxes.forEach(b => b.addEventListener('change', save));
+    load();
+  </script>
+</body>
+</html>

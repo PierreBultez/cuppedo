@@ -1,0 +1,199 @@
+# Cuppedo — Global Roadmap (P0 → P3) & Vertical-Slice P0 Sprint Plan
+
+> **Status**: v1.0 Pre-Sprint 0 Baseline — Renamed to **Cuppedo**; Design System & Demo Brand Naming in Sprint 3, `payment_refunds` in Sprint 4, `time` + `jiff`, `cargo deny check licenses advisories`, `HTTP_TRANSFER_CACHE_ORIGIN_MAP`, Pick-up Point Carrier & XMP Factur-X in P1, Immutable Payment Journal in P2  
+> **References**: [01-vision-and-scope.md](01-vision-and-scope.md) · [02-feature-inventory-and-priorities.md](02-feature-inventory-and-priorities.md) · [03-technical-architecture.md](03-technical-architecture.md) · [04-data-model.md](04-data-model.md) · [sources.md](../sources.md)
+
+---
+
+## 1. Macro Roadmap Overview (`P0` → `P3` + Statutory 2027 Target)
+
+| Track / Phase | Target | Milestone Goal | Planning Detail |
+| :---: | :---: | :--- | :--- |
+| **P0** | `v0.1 → v0.3` | **Vertical Slice & Core Engine**: Native Rust (`time`+`jiff`) / PostgreSQL 18+ / Meilisearch CE foundation, Orval 8 split SDKs, pre-Sprint-1 VAT & payment specs, vertical end-to-end purchase flow by Sprint 1 (orthogonal 3-axis orders + SSR `HTTP_TRANSFER_CACHE_ORIGIN_MAP`), `SKIP LOCKED` worker (Sprint 2), hybrid catalog + direct Omnibus + GPSR/unit pricing + Meilisearch CE search bar + **Design System & Demo Brand Identity** (Sprint 3), EN 16931 VAT (incl. Art. 293 B & EU OSS) + Stripe Checkout Sessions + `payment_refunds` + E2E (Sprint 4). | **Detailed below (Sprints 0 → 4)** |
+| **P1** | `v0.4 → v1.0` | **v1.0 Merchant Production Ready & Default Demo Storefront**: Configurables/swatches, **basic CSV import (products/prices/stock)**, **1 French pick-up point / relay carrier**, DB-locked Factur-X (**PDF/A-3 + XMP post-processing + CI validator**) invoices & credit memos, shipments (`delivered_at` retention extension), login-free 2-step withdrawal (**« Renoncer au contrat ici »**, Art. D221-5) + Art. L221-28 exclusions, **two-tier GDPR** (immediate erasure + JSON export + post-retention all-PII scrubbing), guest order tracking, transactional emails, customer accounts, promo codes, Meilisearch search & facets, legal CMS pages, **Demo Storefront Polish & CC0 Assets (`P1.5`)**, Admin 2FA/audit, DST-safe backup/restore runbook, WCAG 2.1 AA / RGAA. | **Scoped macro blocks below (P1.1 → P1.6)** *(detailed into sprints at P0 completion)* |
+| **Target Objective** | **Q1–Q2 2027** *(statutory objective, contingent on P0 + P1.2)* | **French E-Invoicing PA / PDP Connector Crate** implementing `EInvoicingProvider` (DGFiP External Specs v3.2 / AFNOR XP Z12-013) ahead of the **September 2027** SME/micro mandate. | Target calendar objective |
+| **P2** | `v1.x` | **Growth & Ecosystem**: Storefronts #2 (**Nuxt/Vue**) & #3 (**Next.js/React**) on `packages/sdk-core`, **immutable hash-chained payment journal** (anti-fraud ledger, Dolibarr model), Adyen/bank PSP & extra carrier crates (Colissimo, DHL…), full multi-store/multi-currency Admin UI, Tier Prices, advanced multi-entity CSV Import/Export, full CMS/Page Builder, multi-role RBAC, Bundles/Grouped/Downloadable, `CatalogRule`, `Weee` (DEEE), MSI multi-warehouse, Reviews/Wishlist/Newsletter/Reports, ERP webhooks, optional OpenSearch (Apache-2.0) adapter. | Macro overview |
+| **P3** | `v2.x` | **Enterprise & B2B**: Optional `cuppedo-b2b` crate, full RMA, Gift Cards, Store Credit, Loyalty Points, Content Staging, optional GraphQL, optional `cuppedo-mcp`. | Macro overview |
+
+---
+
+## 2. Phase P0 — Vertical-Slice Sprint Plan (`v0.1 → v0.3`)
+
+Every sprint follows the **Clean Room Spec-First** process defined in [AGENTS.md](../AGENTS.md): specifications for order states, stock, VAT, and invoicing are authored in a **clean session** strictly from approved public sources in [sources.md](../sources.md), and **SQL migrations are added sprint by sprint**.
+
+---
+
+### Sprint 0 — Native Foundation, Workspace, PostgreSQL 18+, Orval 8, CI & Pre-Sprint-1 Specs
+**Goal**: Establish a zero-Docker native public open-source monorepo with automated CI/license/advisory/rounding guardrails, sprint-scoped PostgreSQL 18+ migrations, split Orval 8 SDKs, and the core VAT & payment specs ready *before* Sprint 1 writes its first order.
+
+- **Clean Room Pre-Sprint-1 Specs (authored in a fresh Clean Room session from `sources.md` only)**:
+  - `docs/specs/vat-and-rounding.md` — EN 16931 rate-level VAT calculation, largest-remainder allocation, commercial rounding **`MidpointAwayFromZero`** via `round_currency`, single display formatter **`Money::display()`** (banning raw `format!("{:.2}", dec)` truncation), **Art. 293 B CGI** micro-enterprise VAT exemption, 20% VAT-inclusive cent-rounding tolerances, EU cross-border pricing policy (fixed-TTC vs fixed-HT configurable per channel), €10,000 intra-EU OSS threshold tracking, and `countries.is_eu_vat_territory` (excluding French DOM).
+  - `docs/specs/checkout-and-payment-state-machine.md` — Orthogonal 3-axis order lifecycle (`order_status` / `payment_status` / `fulfillment_status`), FK-safe 3-phase `PlaceOrder`, deterministic ascending `product_id` lock order across **every** stock mutation, Jan-1 UPSERT sequence in `legal_entity.timezone` (`jiff`), Stripe Checkout Session `expires_at >= 31 min` ahead of order expiry buffer, per-attempt idempotency key (`order:{id}:attempt:{n}`), explicit expiration of prior open session before creating a retry session, card-decline retry in `pending`, `payment_refunds` late-webhook guard, Bank Transfer manual fund confirmation, BOFiP March 2026 posture (no cash-register exemption claimed for Stripe), and conditional cancel/expiry transitions preventing double stock release.
+- **Deliverables**:
+  - `git init`, root `.gitignore` (**explicitly NOT ignoring `AGENTS.md` or `.mcp.json`**, ignoring `.env`), dual license files **`LICENSE-MIT`** and **`LICENSE-APACHE`** (`MIT OR Apache-2.0`).
+  - Native local environment guide (**zero Docker**): **PostgreSQL 18+** (`CREATE DATABASE cuppedo OWNER cuppedo_migrator`; **dev/CI only** `ALTER ROLE cuppedo_migrator CREATEDB` + `GRANT cuppedo_app TO cuppedo_migrator`; Migration 1 grants `GRANT SELECT ON ALL TABLES` covering `_sqlx_migrations_core` + `ALTER DEFAULT PRIVILEGES`), native **Meilisearch Community Edition** (MIT), Rust toolchain, Node.js.
+  - Cargo workspace: `crates/cuppedo-types` (using **`time` + `jiff`**, zero `chrono`; `Money`, `round_currency`, `Money::display()`), `crates/cuppedo-ext` (**zero Axum**), `crates/cuppedo-core`, `crates/cuppedo-api`, `crates/cuppedo-cli`, `crates/cuppedo-server`, `crates/cuppedo-search-meilisearch`.
+  - Machine-enforced guardrails & **CI workflow** (GitHub Actions + local check script):
+    - `clippy.toml`: `disallowed-types` banning `f32`/`f64` AND `disallowed-methods` banning `Decimal::round_dp`, `Decimal::round`, `Decimal::round_sf`, and `Decimal::round_dp_with_strategy` (outside `cuppedo-types`).
+    - `#![deny(clippy::unwrap_used, clippy::expect_used)]` outside tests.
+    - `deny.toml` (scoped to Linux targets `x86_64-unknown-linux-gnu` & `aarch64-unknown-linux-gnu`; allowlist: `MIT`, `Apache-2.0`, **`Apache-2.0 WITH LLVM-exception`**, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `0BSD`, `Unicode-3.0`, `Zlib`, `CC0-1.0`, `CDLA-Permissive-2.0`) executed via **`cargo deny check licenses advisories`** (blocks `chrono` / unmaintained crates!).
+    - Dedicated npm license audit script (runtime: `MIT`, `Apache-2.0`, `BSD-*`, `ISC`, `0BSD`; dev/build: additionally `MPL-2.0`, `Python-2.0`, `CC-BY-4.0`, `BlueOak-1.0.0`).
+    - `sqlx.toml` + committed `.sqlx/` + crate-specific migration table (`_sqlx_migrations_core`).
+  - **Sprint 0/1 SQL migration ONLY** (see [04-data-model.md §8](04-data-model.md#8-sprint-by-sprint-migration-plan) — includes `async_jobs`, fiscal-year-end retention helper, SHA-256 `cart_items.custom_options_hash`, and orthogonal 3-axis `orders`; no P1 invoicing/withdrawal tables yet!).
+  - `cuppedo-cli`: `migrate`, `seed` (clean minimal baseline: FR/EU `countries` with `is_eu_vat_territory`, `currencies`, default legal entity with `Europe/Paris` timezone & Dec 31 fiscal year-end, channel, store, root category, standard tax classes/rules, attribute set, customer groups), **`demo install`** skeleton (strictly refuses non-empty databases; enriched at each sprint), and `openapi export`.
+  - `cuppedo-server`: `GET /health` (liveness + PostgreSQL readiness), `tracing` JSON logs with `request_id`, RFC 9457 errors (`urn:cuppedo:error:<code>`).
+  - **Orval 8** split SDK pipeline (`openapi.json` → **`packages/sdk-core`** `fetch` + **`packages/sdk-angular`** `httpResource`/`HttpClient`, pinned to **TypeScript `~6.0`**, monetary values strictly `string`).
+- **Tests & Acceptance Criteria**:
+  - CI pipeline passes: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, **`cargo deny check licenses advisories`**, `#[sqlx::test]` migrations + idempotent seed + `cuppedo_app` role privilege test (incl. `_sqlx_migrations_core` read) on PostgreSQL 18+, npm license audit, and clean TS `~6.0` compilation of both SDK packages.
+
+---
+
+### Sprint 1 — End-to-End Vertical Slice (1 Product → Cart → Bank Transfer Order → Admin & Storefront Live)
+
+> **MANDATORY ENTRY GATE**: Sprint 1 **must not begin** until `docs/specs/vat-and-rounding.md` and `docs/specs/checkout-and-payment-state-machine.md` exist in `docs/specs/` (authored in a clean session from `sources.md` only) and are approved.
+
+**Goal**: Validate the **entire stack end-to-end** early (`Rust → PostgreSQL 18 → OpenAPI → Orval 8 → Angular v22 SSR & Admin`) using the real rounding helper, `Money::display()`, and FK-safe `PlaceOrder` state machine from day 1.
+
+- **Deliverables**:
+  - First payment crate: **`crates/cuppedo-payment-bank-transfer`** implementing `PaymentProvider` from `cuppedo-ext` (places orders in `order_status = 'pending'`, `payment_status = 'pending'`; **never** marks paid until Admin confirms receipt of funds).
+  - Minimal Storefront API: cookieless `GET /api/store/v1/bootstrap` & `GET /api/store/v1/resolve?path=...` (**never emitting `Cache-Control: no-store`/`private` or `Set-Cookie`**), Guest Cart endpoints (`/api/store/v1/cart/*` with `custom_options_hash` anti-double-click + full recalculated `Cart` returned on every mutation), and Bank Transfer checkout (with optional B2B buyer SIREN/VAT fields & `tracking_token_hash` generation).
+  - Core **FK-safe 3-phase `PlaceOrder`** (per `docs/specs/checkout-and-payment-state-machine.md`):
+    - Phase 1 short SQL tx: compute totals via `round_currency`, verify `expected_grand_total`, reserve `inventory_items.reserved_qty` in **ascending `product_id` order**, acquire annual `order_number` via atomic **`sequences` UPSERT** in `legal_entity.timezone` (`jiff`), **`INSERT INTO orders` FIRST** (SQL trigger stamps `created_at` & fiscal-year-end + 10y `retention_until`; guarded by unique `orders(cart_id)`), then `INSERT INTO order_items`, then **`INSERT INTO inventory_reservations`** (FK valid!), update cart + write `async_jobs` outbox row → `COMMIT`.
+    - Admin manual action `POST /api/admin/v1/orders/{id}/confirm-bank-transfer` & conditional cancel (`WHERE order_status = 'pending' AND payment_status IN ('unpaid', 'pending', 'failed') RETURNING id`) releasing stock in **ascending `product_id` order**.
+  - Minimal Admin Order API (`GET /api/admin/v1/orders`, `GET /api/admin/v1/orders/{id}`) **explicitly bound to `127.0.0.1` only** until full Admin Auth lands in Sprint 2.
+  - Increment `cuppedo-cli demo install` with the initial demo product fixture.
+  - Initial **`apps/storefront-angular`** (Angular v22 SSR with **`allowedHosts`**, **`HTTP_TRANSFER_CACHE_ORIGIN_MAP`** in `app.config.server.ts`, cookieless `/resolve`, Tailwind, `packages/sdk-angular`): displays demo product page, adds to cart, checks CGV acceptance, submits via legal button **« Commande avec obligation de paiement »** (Art. L221-14), shows Bank Transfer instructions & `order_number`.
+  - Initial **`apps/admin`** (Angular v22, Angular Material & CDK v22, Tailwind, `packages/sdk-angular`): lists orders across the 3 orthogonal axes, displays order detail snapshot, and allows confirming bank transfer receipt.
+- **Tests & Acceptance Criteria**:
+  - Parallel `#[sqlx::test]` concurrency tests under **`cuppedo_app`** on PostgreSQL 18+:
+    - Stock contention on last unit & multi-product orders → **0 overselling, 0 deadlocks**.
+    - Double-click cart add (including > 4 KB `custom_options`) & double-click checkout → **1 cart line, 1 order**.
+    - **Jan 1st timezone rollover** test (`jiff` + `Europe/Paris`): sequence UPSERT creates new year row cleanly (`ORD-2027-000001`).
+    - **Concurrent cancel + expiry** test: stock `reserved_qty` is released **exactly once**.
+  - Automated SSR hydration smoke test verifying `HTTP_TRANSFER_CACHE_ORIGIN_MAP` + cookieless `/resolve` yields **zero duplicate `/resolve` network call** on client hydration.
+
+---
+
+### Sprint 2 — Multi-Scope, Zero-Axum `cuppedo-ext`, Declarative Config, Admin Auth & Async Worker
+**Goal**: Lock in the extensibility contracts, secure the Admin API beyond localhost, and bring the PostgreSQL `SKIP LOCKED` worker online *before* Sprint 3 Meilisearch indexing.
+
+- **Sprint 2 SQL Migration**: `admin_users`, `sessions`, `config_values` + FK `order_status_history.created_by_admin_id`.
+- **Deliverables**:
+  - `CuppedoModule` & `CuppedoBuilder` supporting `CartHook`, `CheckoutHook`, `extension_data`, declarative `ConfigSectionSchema`, and `ApiModuleExtension` in `cuppedo-api` (keeping `cuppedo-ext` strictly **zero-Axum**).
+  - `config_values` engine with scope inheritance (`Store → Channel → Global → Rust schema default`) and `AES-256-GCM` encryption for `Secret` fields (`CUPPEDO_MASTER_KEY`).
+  - **PostgreSQL `SKIP LOCKED` Async Worker** consuming `async_jobs` with exponential backoff, dead-letter tracking, and the **periodic unpaid-order expiration job** (conditional transition + ascending `product_id` stock release).
+  - Admin Authentication (`admin_users` case-insensitive email, `Argon2id`, PostgreSQL `sessions`, `HttpOnly; SameSite=Lax` cookie, anti-CSRF header `X-Cuppedo-Client`, brute-force lockout, **trusted-proxy rate limiting** safe behind Node SSR) + CLI `cuppedo admin create`. Removes Sprint 1's temporary localhost-only Admin binding.
+  - Admin UI (`apps/admin`): Login screen, Channel/Store scope selector, **Dynamic Declarative Settings Renderer** (native Angular v22 Signal Forms from `GET /api/admin/v1/config/schema`, zero rebuild for backend module settings), publishable **`packages/admin-sdk` (`@cuppedo/admin-sdk`)** exporting typed Standalone DI slot tokens for custom compiled screens/columns, and static `/admin` serving from `cuppedo-server`.
+- **Tests & Acceptance Criteria**:
+  - `#[sqlx::test]` coverage for config scope inheritance, secret encryption round-trip, login/logout/lockout, CSRF rejection, trusted-proxy IP extraction, and `async_jobs` worker retry + unpaid order expiration.
+  - Vitest tests covering the declarative Signal Forms config renderer and `@cuppedo/admin-sdk` token registration.
+
+---
+
+### Sprint 3 — Full Hybrid Catalog, Categories (`ltree`), Omnibus Promotions, Lossy WebP Media, Meilisearch CE & Storefront Design System / Brand Naming
+**Goal**: Deliver full P0 catalog management in Rust & Admin Angular v22, dated promotions with direct Omnibus 30-day pricing, GPSR + unit pricing + Art. L221-28 metadata, **Meilisearch Community Edition** indexing + search bar, and lock in the **Demo Brand / Default Theme Name & Storefront Design System** *before* building the Sprint 4 & P1 storefront pages.
+
+- **Sprint 3 SQL Migration**: `product_categories`, `product_media`.
+- **Deliverables**:
+  - Admin CRUD APIs & Angular v22 screens for:
+    - `attribute_definitions`, `attribute_options`, `attribute_sets` + strict Rust validation of global `products.attributes` and translatable `product_translations.attributes_i18n`.
+    - `products` (simple products, **draft deletion freeing SKU** when never activated/ordered + soft-archival protecting sold/active products, `product_channels`, `product_prices` with DB-enforced open `NULL` bounds, separate **`product_promotions`** with `WITHOUT OVERLAPS`, **`price_history`** written only once active, **GPSR**, **unit pricing `unit_measure`/`unit_quantity`**, **Art. L221-28 withdrawal exclusion**, `inventory_items`).
+    - **Direct Omnibus 30-day lowest price**: computed directly over `product_prices` + `product_promotions` (supplemented by `price_history`) anchored to `promo_chain_start`, immune to missed scheduled worker ticks.
+    - Hierarchical `categories` (full 32-hex UUID `ltree` labels, `a_lock_tree` advisory lock preventing concurrent move cycles, recursive `categories.path` updates + `category_translations.parent_category_id` sync, `stores.root_category_id`, drag-and-drop `MatTree` + CDK in Admin).
+  - `MediaStorage` trait + local storage + **lossy WebP/AVIF** resizing pipeline + drag-and-drop media ordering.
+  - Automatic 301 redirect generation in `route_aliases` (`is_system_managed`) **both on slug rename AND on category move** (updating canonical URLs and generating 301 redirects for the moved category and all descendants), handled by cookieless `/resolve` and Angular SSR.
+  - **Demo Brand Identity, Default Theme Name & Storefront Design System (ahead of Sprint 4 pages)**: choose and verify an original fictional French streetwear brand name (serving as the default theme name), define design tokens, typography, WCAG 2.1 AA base Angular v22 / Tailwind primitives, and responsive mockups so Sprint 4 & P1 pages are built once without rework.
+  - **`crates/cuppedo-search-meilisearch`** (**Meilisearch Community Edition**, MIT) powered by the Sprint 2 `async_jobs` worker:
+    - 1 index/store (`cuppedo_products_<store_code>`), `filterableAttributes` & `searchableAttributes` synced from `attribute_definitions`, integer `price_minor` + string `price_display`, `cuppedo-cli search reindex`, `NoopSearchEngine` test double.
+    - Storefront search endpoint `GET /api/store/v1/search?q=...` + **instant search bar wired in `apps/storefront-angular`** right away in Sprint 3 (full faceted search page arrives in P1.4).
+  - Enrich `cuppedo-cli demo install` with categories, multi-rate products (20% & 5.5% VAT), and > 30-day historical promo pricing.
+- **Tests & Acceptance Criteria**:
+  - `#[sqlx::test]` verifying 500 rapid category creations produce zero `ltree` collisions, concurrent category moves never create a cycle, moving a category updates descendant `path` values AND emits 301 redirects for descendants, `'infinity'` is rejected by DB `CHECK`, Omnibus returns 80 € after an isolated 80 € promo in the past 30 days (even without a worker tick!) AND preserves 100 € on chained markdowns, deleting a draft product frees its SKU while deleting an active/sold product is blocked, and slug rename triggers HTTP 301.
+  - Integration test verifying Meilisearch CE indexing & typo-tolerant French search (`chaussure` / `ete` / SKU).
+
+---
+
+### Sprint 4 — EN 16931 VAT Rules, Standard Shipping, Stripe Checkout Sessions, `payment_refunds` & E2E
+**Goal**: Complete P0 (`v0.3`) with full EN 16931 VAT rules (incl. Art. 293 B), extensible shipping, Stripe Checkout Sessions + refund ledger, and Playwright E2E + axe WCAG 2.1 AA verification.
+
+- **Sprint 4 SQL Migration**: `webhook_events`, **`payment_refunds`** *(with nullable `credit_memo_id`; FK to `credit_memos` added in P1.2)*.
+- **Deliverables**:
+  - Full **EN 16931 VAT Engine** (`tax_rules` product × customer × zone + `WITHOUT OVERLAPS` + `ON DELETE RESTRICT` + `countries.is_eu_vat_territory` + EU OSS €10,000 tracking + **Art. 293 B CGI** exemption support + per-rate `tax_breakdown_snapshot`).
+  - **`crates/cuppedo-shipping-standard`** (Flat Rate, Free Shipping threshold, EU Table Rates by country/weight/amount + declarative config).
+  - **`crates/cuppedo-payment-stripe`** (thin typed `reqwest` client + `ApiModuleExtension` webhook route):
+    - Creates **Stripe Checkout Sessions** with `expires_at >= 31 min` ahead of order expiry buffer and per-attempt idempotency keys (`order:{id}:attempt:{attempt_number}`).
+    - Explicitly expires any prior open session before creating a retry session; card declines keep order retryable (`order_status = 'pending'`) until `expires_at`.
+    - `/api/webhooks/v1/stripe` HMAC verification + `webhook_events` + unique `(provider_code, provider_transaction_id)` idempotency + overpayment / late-webhook refund recorded directly in **`payment_refunds`** with Admin alert.
+  - Admin Order Management screens (orthogonal 3-axis transitions incl. `on_hold`, audit comments, pre-invoice cancellation releasing stock in ascending `product_id` order).
+  - Storefront P0 pages built directly on the Sprint 3 Design System: Category listing, Product page (media gallery, unit price, GPSR info, legal warranty notice, withdrawal exclusion badge when applicable, Omnibus 30-day lowest price on active promotions, JSON-LD `Product` & `BreadcrumbList`), Checkout with Shipping + Bank Transfer / Stripe + optional B2B buyer SIREN/VAT + Art. L221-14 submit wording, CNIL strictly-necessary cookie baseline, SSR HTML cache headers (`Cache-Control` / `ETag`).
+  - **Playwright E2E + axe accessibility suite** powered by `cuppedo-cli demo install`: Admin product creation → SSR Storefront browse & Meilisearch search → Checkout → Order verification in Admin → slug rename & category move 301 checks.
+- **Tests & Acceptance Criteria**:
+  - `proptest` suites validating EN 16931 VAT (multi-rate 20% + 5.5% & Art. 293 B), `MidpointAwayFromZero` rounding, `Money::display()`, and orthogonal order state transitions across thousands of randomized carts.
+  - Webhook idempotency, late-webhook refund (`payment_refunds`), & retry tests: replaying Stripe webhook 3× transitions order once; declining card keeps order retryable and expires prior session cleanly.
+  - All Rust (`fmt`, `clippy`, `cargo deny check licenses advisories`, `sqlx::test`, `proptest`), npm license audit, Vitest, Playwright E2E, and axe WCAG 2.1 AA checks pass in CI.
+
+---
+
+## 3. Phase P1 — v1.0 Merchant Production Ready & Default Demo Storefront (`v0.4 → v1.0`)
+
+*Every P1 block starts with its Clean Room specification in `docs/specs/` (from `sources.md` only) before creating its SQL migration:*
+
+- **P1.1 — Configurable Products & Swatches**: `product_variant_axes`, `attribute_options` swatches (color/image/text), variant selection UI in Admin & Storefront (handling out-of-stock variants gracefully), Virtual products.
+- **P1.2 — Immutable Factur-X Accounting (PDF/A-3 + XMP), Shipments & Refunds**:
+  - Clean Room spec `docs/specs/invoicing-and-credit-memos.md` (EN 16931 + Factur-X PDF/A-3 + XMP).
+  - DB-locked **Invoices & Invoice Lines** (`invoices`, `invoice_items` — `BEFORE INSERT` server-stamped `created_xid` + `issued_at = now()` + fiscal-year-end + 10y `retention_until`, line lock checking BOTH `created_xid` AND `issued_at = now()`, deferred consistency trigger rejecting empty/mismatched invoices at `COMMIT`, one-way `pdf_storage_key` + `pdf_sha256`, hardened whitelist trigger, `BEFORE TRUNCATE`, `REVOKE DELETE, TRUNCATE` from `cuppedo_app`, gapless annual sequence per `legal_entity_id`, SIREN/SIRET/VAT or Art. 293 B mention, **Factur-X PDF/A-3 via `typst-pdf`/`krilla` + XMP post-processing step + CI Factur-X PDF/A-3 validator**, `EInvoicingProvider` trait).
+  - **Shipments** (`shipments`, `shipment_items`, `shipment_tracks` — full & partial, tracking numbers, pick-up point snapshot, physical stock deduction + `reserved_qty` release in ascending `product_id` order, and automatic trigger extending `orders.retention_until` on `delivered_at`).
+  - DB-locked **Credit Memos & Credit Memo Lines** (`credit_memos`, `credit_memo_items` with identical server-stamped XID + `issued_at = now()` lock, deferred consistency trigger, PDF one-way fields, EN 16931 discount/VAT proration) + FK `payment_refunds.credit_memo_id` + pre-invoice order amendments.
+- **P1.3 — Native FR/EU Consumer Compliance, Two-Tier GDPR & Transactional Emails**:
+  - **2-Step Online Withdrawal Workflow** (Art. D221-5, effective June 19, 2026): accessible **without login**, exact Step-1 button **« Renoncer au contrat ici »** → Step-2 confirmation **« Confirmer la rétractation »**, nullable `order_id` + `submitted_order_reference` + `customer_name`, immediate durable acknowledgment receipt (`durable_receipt_content` with content + exact date & time), Art. L221-28 exclusion display, Admin queue.
+  - Full **Legal Warranty Notice** (Sept 27, 2026), **Consumer Mediator** notice, **CNIL cookie consent banner hook** (for optional analytics), and Omnibus 30-day review.
+  - **Two-Tier GDPR Compliance**:
+    - Immediate erasure of `customers`, `customer_addresses`, active `carts`, and `sessions` + **JSON personal data export** (Art. 15/20 GDPR).
+    - Post-retention (`now() >= retention_until`) atomic all-PII scrubbing of `orders`, `invoices`, and `credit_memos` + controlled `redact_order_history_comments(order_id)` redaction.
+  - Async **Transactional Emails** (`lettre` + `MiniJinja` templates + `EmailTransport` trait over `async_jobs`: order confirmation, guest tracking link, Factur-X invoice PDF, shipment tracking, withdrawal durable receipt, password reset).
+- **P1.4 — Customer Accounts, Guest Tracking, Pick-Up Point Carrier, Basic CSV Import, Promo Codes, Search/Facets & Legal CMS**:
+  - Customer registration/login (case-insensitive email, `HttpOnly` sessions, address book, optional B2B SIREN/VAT, order history, invoice downloads, guest cart merge) + **Guest Order Tracking** (`tracking_token_hash`).
+  - **1 French Pick-Up Point / Relay Shipping Crate** (implementing `PickupPoint` capability on `ShippingCarrier` with storefront map/list picker).
+  - **Basic CSV Import (Products, Prices & Stock)** for real merchant catalog onboarding (streaming Rust validator with per-row error reporting).
+  - Cart Price Rules & Coupon Codes (`SalesRule` with EN 16931 discount allocation).
+  - Full Storefront Instant Search & Faceted Navigation (powered by **Meilisearch CE** + `attribute_options`).
+  - Essential Legal CMS pages (CGV, Mentions légales, Politique de confidentialité, Médiateur, Livraison & Retours) + XML Sitemap & `robots.txt` + Contact form.
+- **P1.5 — Default Demo Storefront Assets, Polish & Complete `cuppedo-cli demo install` (Luma Equivalent)**:
+  - Builds directly on the **Sprint 3 Brand Identity & Design System** (zero rework): final visual polish across all storefront pages (Home, Category + Facets, Simple & Configurable Product + Swatches + Omnibus promo + GPSR + unit price, Search, Cart, Checkout + Relay picker, Customer Account, Legal CMS, Login-Free 2-Step Withdrawal).
+  - **Original / CC0 Assets & Complete `cuppedo-cli demo install`**:
+    - Original or CC0 photography & product copy (~100 streetwear SKUs + **5.5% VAT lookbook/book** for multi-rate EN 16931 VAT + **active promo with > 30 days of relative history** + **configurable with an out-of-stock variant**).
+    - Strict **empty-database guard** (refuses non-empty DBs) + visible **Demo Mode** (top warning banner, `noindex, nofollow`, Stripe test keys enforced, zero external emails sent).
+    - Wired directly as the canonical dataset for full Playwright E2E and axe WCAG 2.1 AA verification.
+- **P1.6 — Production Security, Operations & v1.0 Release Gate**:
+  - Admin TOTP 2FA, Audit Log (`admin_audit_logs`), anti-bot protection (`CaptchaProvider`).
+  - **PostgreSQL 18 Backup & Restore Runbook** (`pg_dump`/`pg_restore` tested under `Europe/Paris` timezone & DST dates + PITR verification test).
+  - Final WCAG 2.1 AA / RGAA accessibility audit, SSR caching & `allowedHosts` verification, and Core Web Vitals tuning on `apps/storefront-angular`.
+
+---
+
+## 4. Statutory Target Objective — Q1–Q2 2027 (Ahead of Sept 2027 Mandate)
+
+- **Accredited Platform (PA / PDP) E-Invoicing Connector Crate** implementing `EInvoicingProvider` (B2B Factur-X emission & B2C e-reporting lifecycle transitions aligned with **DGFiP External Specifications v3.2** and **AFNOR XP Z12-013**). Tracked as a statutory target objective ahead of the **September 2027** French SME/micro mandate *(contingent on completing P0 and P1.2)*.
+
+---
+
+## 5. Phase P2 — Growth & Multi-Framework Ecosystem (`v1.x`)
+
+- **Official Storefront Starter Kits #2 & #3**: `apps/storefront-nuxt` (**Nuxt / Vue 3**) and `apps/storefront-next` (**Next.js / React**) built cleanly on **`packages/sdk-core`** (`fetch` SDK generated by Orval 8).
+- **Immutable Hash-Chained Payment Journal** (append-only cryptographic ledger following the Dolibarr model, preparing for P3 gift cards/store credit and optional third-party NF525 / LNE certification).
+- **Adyen / Bank PSP Crates** (*établissements de crédit* under BOFiP § 35), PayPal, and additional carrier crates (Colissimo, DHL, UPS…).
+- Full Multi-Store / Multi-Domain / Multi-Currency Admin UI.
+- Tier Prices & Customer Group Pricing UI, Catalog Price Rules (`CatalogRule`), Fixed Product Taxes / DEEE (`Weee`).
+- Advanced Multi-Entity CSV/JSON Import & Export (customers, bundles, full catalog export), Full CMS Blocks / Light Structured Page Builder, Granular Multi-Role RBAC/ACL.
+- Grouped, Bundle, Downloadable Products & Custom Options; Related/Cross-sell/Up-sell links.
+- Multi-Source Inventory (MSI) multi-warehouse allocation & Click & Collect; S3/R2 `MediaStorage`; optional **OpenSearch** (Apache-2.0) `SearchEngine` adapter for multi-million SKU clusters.
+- Reviews, Wishlist, Newsletter, Stock/Price Alerts, Login As Customer, Sales Reports & CSV exports.
+- External ERP/PIM API Keys, Signed Outgoing Webhooks.
+
+---
+
+## 6. Phase P3 — Enterprise & B2B (`v2.x`)
+
+- Optional `cuppedo-b2b` crate (Company Accounts, Buyer Hierarchy, Purchase Orders, Negotiated Quotes, Requisition Lists, Quick Order, Shared Catalogs, Company Credit).
+- Full RMA, Gift Cards, Store Credit, Reward Points, Dynamic Customer Segments, Content Staging.
+- Optional GraphQL layer (`async-graphql`) and optional native MCP server crate (`cuppedo-mcp` via `rmcp`).

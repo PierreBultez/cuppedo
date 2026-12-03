@@ -1,0 +1,351 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Cuppedo API",
+    "description": "Cuppedo open-source e-commerce engine REST API (Sprint 0 foundation).",
+    "license": {
+      "name": "MIT OR Apache-2.0"
+    },
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Liveness and PostgreSQL readiness probe.",
+        "operationId": "getHealth",
+        "responses": {
+          "200": {
+            "description": "Service is live and PostgreSQL is ready",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PostgreSQL readiness probe failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ConfigFieldSchema": {
+        "type": "object",
+        "description": "Declarative definition of a single configuration setting field.",
+        "required": [
+          "path",
+          "label",
+          "field_type"
+        ],
+        "properties": {
+          "default_value": {
+            "description": "Optional default value (never populated for `Secret` fields)."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional help text."
+          },
+          "field_type": {
+            "$ref": "#/components/schemas/ConfigFieldType",
+            "description": "Widget and validation type."
+          },
+          "label": {
+            "type": "string",
+            "description": "Human-readable label shown in the Admin settings form."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigSelectOption"
+            },
+            "description": "Allowed options for `Select` / `MultiSelect` fields."
+          },
+          "path": {
+            "type": "string",
+            "description": "Dot-separated setting path within the module (e.g. `instructions` or `sandbox_mode`)."
+          },
+          "required": {
+            "type": "boolean",
+            "description": "Whether the setting is mandatory when the module is enabled."
+          }
+        }
+      },
+      "ConfigFieldType": {
+        "type": "string",
+        "description": "Supported declarative field types rendered automatically in the Angular v22 Admin UI.",
+        "enum": [
+          "text",
+          "textarea",
+          "secret",
+          "integer",
+          "decimal",
+          "boolean",
+          "select",
+          "multi_select",
+          "json_table"
+        ]
+      },
+      "ConfigSectionSchema": {
+        "type": "object",
+        "description": "Declarative configuration section exposed by a Rust module via `cuppedo-ext`.",
+        "required": [
+          "module_id",
+          "section_id",
+          "label",
+          "scope_level",
+          "fields"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional section description."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigFieldSchema"
+            },
+            "description": "Ordered list of declarative configuration fields."
+          },
+          "label": {
+            "type": "string",
+            "description": "Human-readable section title."
+          },
+          "module_id": {
+            "type": "string",
+            "description": "Stable module identifier (e.g. `bank_transfer`, `stripe`, `shipping_standard`)."
+          },
+          "scope_level": {
+            "$ref": "#/components/schemas/ScopeLevel",
+            "description": "Minimum/target scope level at which the section can be configured."
+          },
+          "section_id": {
+            "type": "string",
+            "description": "Section identifier within the module."
+          }
+        }
+      },
+      "ConfigSelectOption": {
+        "type": "object",
+        "description": "Option entry for `Select` or `MultiSelect` declarative configuration fields.",
+        "required": [
+          "value",
+          "label"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "CurrencyCode": {
+        "type": "string",
+        "description": "Validated ISO 4217 3-letter uppercase currency code (e.g. `EUR`, `USD`).",
+        "example": "EUR",
+        "maxLength": 3,
+        "minLength": 3
+      },
+      "HealthResponse": {
+        "type": "object",
+        "description": "Service liveness and PostgreSQL readiness payload returned by `GET /health`.",
+        "required": [
+          "status",
+          "database",
+          "version",
+          "demo_mode",
+          "timestamp"
+        ],
+        "properties": {
+          "database": {
+            "type": "string",
+            "description": "PostgreSQL readiness check status (`\"ok\"`).",
+            "example": "ok"
+          },
+          "demo_mode": {
+            "type": "boolean",
+            "description": "Whether Demo Mode is enabled."
+          },
+          "status": {
+            "type": "string",
+            "description": "Overall service liveness status (`\"ok\"`).",
+            "example": "ok"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Current server UTC timestamp (RFC 3339)."
+          },
+          "version": {
+            "type": "string",
+            "description": "Running Cuppedo server version.",
+            "example": "0.1.0"
+          }
+        }
+      },
+      "Money": {
+        "type": "object",
+        "description": "Monetary amount paired with its ISO 4217 currency code.\n\n`amount` is strictly serialized as a JSON **`string`** (never a JSON float).",
+        "required": [
+          "amount",
+          "currency"
+        ],
+        "properties": {
+          "amount": {
+            "type": "string",
+            "description": "Exact base-10 monetary value serialized strictly as a JSON string.",
+            "example": "19.99"
+          },
+          "currency": {
+            "$ref": "#/components/schemas/CurrencyCode",
+            "description": "ISO 4217 3-letter currency code."
+          }
+        }
+      },
+      "ProblemDetails": {
+        "allOf": [
+          {
+            "type": "object",
+            "description": "Optional structured extension members."
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "title",
+              "status"
+            ],
+            "properties": {
+              "detail": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Human-readable explanation specific to this occurrence of the problem."
+              },
+              "instance": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "URI reference identifying the specific occurrence of the problem (e.g. request path)."
+              },
+              "status": {
+                "type": "integer",
+                "format": "int32",
+                "description": "HTTP status code generated by the origin server.",
+                "example": 404,
+                "minimum": 0
+              },
+              "title": {
+                "type": "string",
+                "description": "Short, human-readable summary of the problem type.",
+                "example": "Resource Not Found"
+              },
+              "type": {
+                "type": "string",
+                "description": "Neutral error type URI (`urn:cuppedo:error:<code>`).",
+                "example": "urn:cuppedo:error:not_found"
+              }
+            }
+          }
+        ],
+        "description": "RFC 9457 Problem Details payload (`application/problem+json`).\n\nAll Cuppedo error types use the neutral URN namespace `urn:cuppedo:error:<code>`."
+      },
+      "Scope": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "scope_type"
+            ],
+            "properties": {
+              "scope_type": {
+                "type": "string",
+                "enum": [
+                  "global"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "scope_id",
+              "scope_type"
+            ],
+            "properties": {
+              "scope_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "scope_type": {
+                "type": "string",
+                "enum": [
+                  "channel"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "scope_id",
+              "scope_type"
+            ],
+            "properties": {
+              "scope_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "scope_type": {
+                "type": "string",
+                "enum": [
+                  "store"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Concrete scope selector identifying either global scope, a specific channel, or a specific store."
+      },
+      "ScopeLevel": {
+        "type": "string",
+        "description": "Configuration or domain scope level in Cuppedo's 2-level hierarchy (`Channel -> Store`).",
+        "enum": [
+          "global",
+          "channel",
+          "store"
+        ]
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "system",
+      "description": "Liveness, readiness, and service diagnostics"
+    }
+  ]
+}

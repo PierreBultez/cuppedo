@@ -1,0 +1,44 @@
+# Environment & Secrets (NEVER commit real secrets)
+.env
+.env.*
+!.env.example
+
+# Rust / Cargo
+/target/
+**/*.rs.bk
+*.pdb
+
+# Node.js / TypeScript / Angular
+node_modules/
+dist/
+.angular/
+.cache/
+*.tsbuildinfo
+npm-debug.log*
+
+# PostgreSQL local runtime artifacts
+pgdata/
+*.dump
+*.sql.bak
+
+# Meilisearch local data & dumps
+data.ms/
+dumps/
+snapshots/
+
+# Local media uploads
+/var/
+/storage/
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+
+# NOTE: AGENTS.md and .mcp.json are shared repository files and MUST NEVER be ignored.

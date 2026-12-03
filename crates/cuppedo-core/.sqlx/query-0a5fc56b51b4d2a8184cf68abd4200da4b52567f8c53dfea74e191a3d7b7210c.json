@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO categories (parent_id, path, position, is_active, include_in_menu)\n            VALUES (NULL, 'c_root'::ltree, 0, TRUE, FALSE)\n            RETURNING id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "categories",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "0a5fc56b51b4d2a8184cf68abd4200da4b52567f8c53dfea74e191a3d7b7210c"
+}

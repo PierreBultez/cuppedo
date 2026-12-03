@@ -1,0 +1,49 @@
+# Cuppedo
+
+> 🇫🇷 **[Lire en français (README.fr.md)](README.fr.md)** — *Designed in France for native French & European e-commerce compliance.*
+
+**Cuppedo** is an open-source, high-performance e-commerce engine being built from scratch in **Rust** (`Tokio` + `Axum` + `sqlx` 0.9 + **PostgreSQL 18+**) with a modern **Angular v22** Admin back-office and SSR storefront.
+
+> **Status**: Ready for Sprint 0 (architecture & PostgreSQL 18.6 schema validated — implementation starting).  
+> **Legal Disclaimer**: Cuppedo is designed around French and European e-commerce regulations, but its authors are not legal or tax counsel. Every merchant deploying Cuppedo in production remains responsible for legal validation, tax compliance, and French cash-register software rules (*BOI-TVA-DECLA-30-10-30*).
+
+---
+
+## Design Goals
+
+- **Designed for French & EU Commerce**: Engineered from day one for EN 16931 VAT (including Art. 293 B VAT exemption & EU OSS €10,000 tracking), Factur-X (PDF/A-3 + XMP) invoicing, 30-day Omnibus lowest price calculation, 2-step login-free withdrawal (*« Renoncer au contrat ici »* / *« Confirmer la rétractation »*, Art. D221-5), Art. L221-14 checkout wording, GPSR safety & unit-price fields, legal warranty & consumer mediator notices, CNIL cookie rules, two-tier GDPR erasure & data export respecting 10-year fiscal-year-end retention, French pick-up point delivery, and WCAG 2.1 AA / RGAA accessibility.
+- **Rust Reliability & Performance**: Compile-time verified SQL (`sqlx` + `time`/`jiff`, zero unmaintained `chrono`), zero floating-point money (`rust_decimal` with centralized commercial rounding `MidpointAwayFromZero` and `Money::display()`), atomic anti-overselling reservations in deterministic product order, and 3-phase idempotent order placement.
+- **Zero-Bloat Native Infrastructure**: Runs natively on a compiled Rust binary + **PostgreSQL 18+** + **Meilisearch Community Edition** (native Rust binary, MIT) + Node.js SSR for the storefront. **Zero Docker required.**
+- **API-First & Anti-Waterfall**: OpenAPI 3.1 contract (`utoipa` 6) auto-generating both a framework-agnostic `fetch` SDK (`packages/sdk-core`) and an Angular v22 `httpResource` SDK (`packages/sdk-angular`) via **Orval 8**, with single-request cookieless SSR resolution (`GET /api/store/v1/resolve?path=...`).
+- **Rust-Native Extensibility**: Static Cargo crate composition via a zero-Axum stable trait crate (`cuppedo-ext`) and **declarative module configuration** rendered automatically in the Angular v22 Admin UI.
+
+---
+
+## Tech Stack
+
+| Layer | Technology |
+| :--- | :--- |
+| **Backend** | Rust · Tokio · Axum · `sqlx` 0.9 · `utoipa` 6 · `rust_decimal` · `time` + `jiff` |
+| **Database** | PostgreSQL 18+ (`uuidv7()`, `WITHOUT OVERLAPS`, `JSONB`, `ltree`, `pg_trgm`) |
+| **Search & Facets** | **Meilisearch Community Edition** (native Rust binary, MIT) via `cuppedo-search-meilisearch` |
+| **SDK Contract** | OpenAPI 3.1 → **Orval 8** (`packages/sdk-core` + `packages/sdk-angular`, TypeScript `~6.0`) |
+| **Admin UI** | Angular v22 · Angular Material & CDK v22 (MIT) · Tailwind CSS · Vitest |
+| **Storefront (v1.0)** | Angular v22 SSR (`@angular/ssr`, incremental hydration) · Tailwind CSS |
+
+---
+
+## Documentation
+
+All architecture and specification documents live in `docs/`:
+- [01 — Vision, v1.0 Merchant Scope & Demo Store](docs/01-vision-and-scope.md)
+- [02 — Feature Inventory & Priorities (P0 → P3)](docs/02-feature-inventory-and-priorities.md)
+- [03 — Technical Architecture](docs/03-technical-architecture.md)
+- [04 — Data Model (PostgreSQL 18+)](docs/04-data-model.md)
+- [05 — Roadmap & Vertical-Slice P0 Sprints](docs/05-roadmap-and-sprints.md)
+- [AGENTS.md](AGENTS.md) — Agent-agnostic engineering rules & Clean Room workflow.
+
+---
+
+## License
+
+Dual-licensed under **`MIT OR Apache-2.0`** (`LICENSE-MIT` and `LICENSE-APACHE` committed at Sprint 0).

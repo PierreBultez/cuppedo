@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO customer_groups (code, name, tax_class_id)\n            VALUES ($1, $2, $3)\n            ON CONFLICT (code) DO UPDATE\n            SET name = EXCLUDED.name,\n                tax_class_id = EXCLUDED.tax_class_id\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1a01312cb2671ae27b1dde0bc0ebfa7178a316697eaf1f18b18d559107d30a10"
+}

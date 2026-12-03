@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT 1::int4 AS \"ping!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "ping!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "b0bedd9c39321cc29fc8316158c77deca87dd48e816f496fd850a914629bf14e"
+}

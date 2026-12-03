@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO category_translations (category_id, store_id, name, slug)\n        VALUES ($1, $2, 'Catalogue', 'root')\n        ON CONFLICT (category_id, store_id) DO NOTHING\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ff50f3580a2250dac082a2df9c44a31f4a012a021974952fcf130d1962debca1"
+}

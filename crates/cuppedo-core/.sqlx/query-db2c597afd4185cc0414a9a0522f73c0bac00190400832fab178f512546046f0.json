@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO channels (\n            legal_entity_id, code, name, base_currency, default_country, default_tax_included, is_active\n        )\n        VALUES ($1, 'default', 'Default Channel', 'EUR', 'FR', TRUE, TRUE)\n        ON CONFLICT (code) DO UPDATE\n        SET updated_at = channels.updated_at\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "channels",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "db2c597afd4185cc0414a9a0522f73c0bac00190400832fab178f512546046f0"
+}

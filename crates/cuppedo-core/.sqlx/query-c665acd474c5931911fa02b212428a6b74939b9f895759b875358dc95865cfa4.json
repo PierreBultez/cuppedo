@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO currencies (code, name, symbol, minor_units, is_active)\n            VALUES ($1, $2, $3, $4, TRUE)\n            ON CONFLICT (code) DO UPDATE\n            SET name = EXCLUDED.name,\n                symbol = EXCLUDED.symbol,\n                minor_units = EXCLUDED.minor_units\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bpchar",
+        "Text",
+        "Text",
+        "Int2"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c665acd474c5931911fa02b212428a6b74939b9f895759b875358dc95865cfa4"
+}

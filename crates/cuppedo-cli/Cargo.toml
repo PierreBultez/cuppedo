@@ -1,0 +1,22 @@
+[package]
+name = "cuppedo-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Administrative CLI for Cuppedo (migrate, seed, demo install, openapi export)"
+
+[[bin]]
+name = "cuppedo-cli"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+cuppedo-api.workspace = true
+cuppedo-core.workspace = true
+cuppedo-types.workspace = true
+dotenvy.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
