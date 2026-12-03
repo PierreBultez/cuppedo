@@ -197,3 +197,34 @@ Every sprint follows the **Clean Room Spec-First** process defined in [AGENTS.md
 - Optional `cuppedo-b2b` crate (Company Accounts, Buyer Hierarchy, Purchase Orders, Negotiated Quotes, Requisition Lists, Quick Order, Shared Catalogs, Company Credit).
 - Full RMA, Gift Cards, Store Credit, Reward Points, Dynamic Customer Segments, Content Staging.
 - Optional GraphQL layer (`async-graphql`) and optional native MCP server crate (`cuppedo-mcp` via `rmcp`).
+
+---
+
+## 7. Git Branching Workflow & Mandatory Post-Sprint Routine
+
+Starting after the initial Sprint 0 bootstrap commit, **all work MUST happen on a dedicated branch** — **never commit or push directly to `master`**.
+
+### 7.1. Branch Naming & Commit Rules
+- Always branch from an up-to-date `master` (`git checkout master && git pull --ff-only && git checkout -b <branch>`):
+  - Clean Room specs: `specs/pre-sprint-1`, `specs/p1.2-invoicing`, etc.
+  - Sprints: `sprint/1-vertical-slice`, `sprint/2-ext-auth-worker`, `sprint/3-catalog-search-design`, `sprint/4-vat-stripe-e2e`, `sprint/p1.1-configurables`, etc.
+  - Standalone docs / maintenance / fixes: `docs/<slug>`, `chore/<slug>`, `fix/<slug>`.
+- Use **English Conventional Commits** (`feat(scope): ...`, `docs(scope): ...`, `fix(scope): ...`, `refactor(scope): ...`, `test(scope): ...`, `chore(scope): ...`).
+
+### 7.2. Mandatory Post-Sprint Routine (Before Opening the PR)
+Every sprint or Clean Room spec session MUST conclude with the following checklist, in order:
+1. **Verify Full Definition of Done**:
+   - Run `./scripts/check-all.sh` (zero-Axum boundaries, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo deny check licenses advisories bans`, `cargo test` on native PostgreSQL 18+, OpenAPI/Orval 8 sync, npm license audit, strict TypeScript `~6.0` build).
+   - When frontend/storefront code changed, also verify Vitest, strict Angular build, SSR hydration smoke test, and Playwright E2E + axe WCAG 2.1 AA checks.
+   - If SQL queries changed, refresh and commit `.sqlx/` offline metadata (`CUPPEDO_CORE_DATABASE_URL=... cargo sqlx prepare -- --all-targets`).
+2. **Write & Synchronize All Required Documentation**:
+   - Update relevant architecture/data/roadmap docs in `docs/` (`01`–`05`, `development-setup.md`, `specs/*`, runbooks).
+   - Keep `README.md`, `README.fr.md`, `.env.example`, and `AGENTS.md` strictly synchronized with any new commands, env vars, crates, or invariants.
+3. **Update the Printable Roadmap Poster (`docs/roadmap-poster.html`)**:
+   - Mark every completed task checkbox for the finished sprint/block with the HTML `checked` attribute (leaving unfinished tasks unchecked so both static print output and `localStorage` defaults stay accurate).
+4. **Commit & Push on the Dedicated Sprint Branch**:
+   - Ensure no secrets (`.env`), build artifacts (`target/`, `dist/`), or `node_modules/` are staged.
+   - Commit using English Conventional Commits and push exclusively to `origin/<sprint-branch>` (**never to `master`**).
+5. **Open the Pull Request & Hand Off for Owner Squash-Merge**:
+   - Open a PR against `master` (`gh pr create --base master --head <sprint-branch>`) with an English Conventional Commit title and a concise summary of deliverables, verification results, and any manual steps/follow-ups.
+   - **Do NOT merge the PR automatically**: the repository owner reviews CI + diff and performs the **Squash and Merge** into `master`.
