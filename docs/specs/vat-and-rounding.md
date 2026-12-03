@@ -90,7 +90,7 @@ Under **EN 16931-1** (Business Rules `BR-S-08`, `BR-S-09`, `BR-CO-14`, `BR-CO-15
 | `vat_category_code` | EN 16931 / UNCL5305 Meaning | Typical Cuppedo Trigger | Rate |
 | :---: | :--- | :--- | :---: |
 | `S` | Standard / Reduced / Super-reduced taxable rate | Normal taxable supply (FR 20%, 10%, 5.5%, 2.1%, or EU OSS destination rates) | `> 0` |
-| `E` | Exempt from tax (**requires `BT-120` reason text and/or `BT-121` code**) | Seller `legal_entities.is_vat_exempt = TRUE` (**Art. 293 B CGI**, `VATEX-EU-O`) **OR** VAT-exempt product class (`product_exempt`, e.g., Art. 261 CGI) | `0` |
+| `E` | Exempt from tax (**requires `BT-120` reason text and/or `BT-121` code**) | Seller `legal_entities.is_vat_exempt = TRUE` (**Art. 293 B CGI**, `VATEX-FR-FRANCHISE` — see Section 2.3.1) **OR** VAT-exempt product class (`product_exempt`, e.g., Art. 261 CGI, `tax_classes.vat_category_code = 'E'`) | `0` |
 | `Z` | Zero-rated taxable goods *(input VAT deductible)* | Explicitly zero-rated non-exempt taxable class (`product_zero_rated`, `rate = 0`, NOT `product_exempt`) | `0` |
 | `G` | Free export item, tax not charged | Shipping outside EU VAT territory (DOM `GP/MQ/GF/RE/YT`, COM `MF/BL/...`, `AX`, excluded postal zones such as Canary Islands/Livigno/Büsingen/Helgoland, or non-EU export `CH/GB/US`) | `0` |
 | `K` | Intra-community supply of goods (EEA B2B) | Non-exempt EU seller → EU VAT territory (`dest != origin`, incl. `XI` goods) + validated buyer EU VAT number (Art. 262 ter I CGI, `VATEX-EU-IC`) | `0` |
@@ -99,7 +99,7 @@ Under **EN 16931-1** (Business Rules `BR-S-08`, `BR-S-09`, `BR-CO-14`, `BR-CO-15
 
 Given `(legal_entity, channel, destination_country, destination_region, destination_postcode, customer_tax_class_id, product_tax_class_id, buyer_vat_validated, eval_ts)`:
 
-1. **Art. 293 B Short-Circuit**: If `legal_entity.is_vat_exempt == true`, immediately return `(vat_category_code = 'E', rate = 0.0000, exemption_reason_code = Some("VATEX-EU-O"), exemption_mention = Some(legal_entity.vat_exemption_mention))`. Skip `tax_rules` lookup.
+1. **Art. 293 B Short-Circuit**: If `legal_entity.is_vat_exempt == true`, immediately return `(vat_category_code = 'E', rate = 0.0000, exemption_reason_code = Some("VATEX-FR-FRANCHISE"), exemption_mention = Some(legal_entity.vat_exemption_mention))`. Skip `tax_rules` lookup. *(`VATEX-EU-O` MUST NOT be used here: it designates "not subject to VAT" and pairs with category `O`, not `E` — see Section 2.3.1.)*
 2. **Territoriality Resolution (Country + Postcode Override — see Section 5.1)**: Resolve effective destination VAT territory from `(destination_country, destination_postcode, is_physical_goods)`:
    - **Export / Non-EU VAT Territory Short-Circuit**: If effective destination is outside EU VAT territory (for an EU-established seller whose origin is inside EU VAT territory), immediately return `(vat_category_code = 'G', rate = 0.0000, exemption_reason_code = Some("VATEX-EU-G"), exemption_mention = Some("Exonération de TVA, art. 262 I / 294 du CGI"))`.
    - **Domestic Assimilation (Monaco `MC` ↔ `FR`)**: If origin is `FR` and destination is `MC`, resolve tax jurisdiction as domestic **`FR`** (NOT export and NOT intra-EU OSS).
@@ -116,8 +116,30 @@ Given `(legal_entity, channel, destination_country, destination_region, destinat
      4. `id ASC` (tie-breaker)
    - **EN 16931 Category Assignment**:
      - If `rate > 0`: `vat_category_code = 'S'`, `exemption_reason_code = None`, `exemption_mention = None`.
-     - If `rate == 0` AND product tax class is an **exempt** class (such as `product_exempt`): MUST emit **`vat_category_code = 'E'`** with mandatory non-empty `exemption_mention` (`BT-120`, e.g., configured statutory CGI Art. 261 mention) and optional `exemption_reason_code` (`BT-121`, e.g., `VATEX-EU-132` / `VATEX-EU-O`) so Factur-X P1.2 passes EN 16931 `BR-E-10`.
-     - If `rate == 0` AND product tax class is explicitly a **zero-rated taxable** class (non-exempt, e.g., `product_zero_rated`): emit `vat_category_code = 'Z'`.
+     - The category of a `rate == 0` rule is read from the **product tax class** (`tax_classes.vat_category_code`, Section 2.3.1) — NEVER inferred from the rate alone.
+     - If `rate == 0` AND `tax_classes.vat_category_code = 'E'` (exempt class such as `product_exempt`): MUST emit **`vat_category_code = 'E'`** with `exemption_mention = tax_classes.exemption_mention` (`BT-120`, mandatory, e.g., statutory CGI Art. 261 mention) and `exemption_reason_code = tax_classes.exemption_reason_code` (`BT-121`, e.g., `VATEX-EU-132`) so Factur-X P1.2 passes EN 16931 `BR-E-10`.
+     - If `rate == 0` AND `tax_classes.vat_category_code = 'Z'` (explicitly zero-rated taxable class, e.g., `product_zero_rated`): emit `vat_category_code = 'Z'`.
+     - If `rate == 0` AND `tax_classes.vat_category_code` is `NULL` or `'S'`: configuration error → fail closed (`CuppedoError::Internal` / `500`, logged server-side), exactly like a missing rule.
+     - If `rate > 0` AND `tax_classes.vat_category_code IN ('E', 'Z')`: configuration error → fail closed.
+
+#### 2.3.1. Schema Support for EN 16931 Categories & Exemption Reasons (Sprint 4 Migration)
+
+The Sprint 0 `tax_classes` table (`id`, `code`, `name`, `class_type`) cannot yet carry the category and exemption data required above. The **Sprint 4 SQL migration** (alongside `webhook_events` and `payment_refunds`, before the Sprint 4 EN 16931 VAT engine ships) MUST add:
+
+```sql
+ALTER TABLE tax_classes
+    ADD COLUMN vat_category_code     CHAR(1) NULL
+        CHECK (vat_category_code IN ('S', 'Z', 'E')),
+    ADD COLUMN exemption_mention     TEXT NULL,   -- BT-120 (e.g. 'Exonération de TVA, art. 261 du CGI')
+    ADD COLUMN exemption_reason_code TEXT NULL,   -- BT-121 (CEF VATEX code list, e.g. 'VATEX-EU-132')
+    ADD CHECK (class_type = 'product' OR vat_category_code IS NULL),
+    ADD CHECK (vat_category_code IS DISTINCT FROM 'E' OR NULLIF(BTRIM(exemption_mention), '') IS NOT NULL),
+    ADD CHECK (exemption_reason_code IS NULL OR exemption_reason_code ~ '^VATEX-[A-Z]{2}-[A-Z0-9-]+$');
+```
+
+- The baseline seed MUST then set `product_standard`, `product_reduced_10`, `product_reduced_5_5`, `product_super_reduced_2_1` → `'S'`, and `product_exempt` → `'E'` with a non-empty French statutory mention; a `product_zero_rated` class (`'Z'`) MAY be seeded but is not required for French domestic sales.
+- Categories `G` (export) and `K` (intra-EU B2B) are **never** stored on `tax_classes`: they result exclusively from territoriality and buyer status (Section 2.3, steps 2–3). Category `E` for Art. 293 B comes from `legal_entities.is_vat_exempt`, not from `tax_classes`.
+- **Art. 293 B reason code**: the seller-level franchise uses `exemption_reason_code = 'VATEX-FR-FRANCHISE'` (French-specific entry of the CEF VATEX code list for *franchise en base*). `VATEX-EU-O` is FORBIDDEN with category `E`. **P1.2 gate**: before Factur-X ships, every `(vat_category_code, exemption_reason_code)` pair emitted by Cuppedo MUST be validated against the current CEF VATEX code list and the EN 16931 / Factur-X Schematron validator (`sources.md`); if `VATEX-FR-FRANCHISE` is not accepted by the validator version in use, the P1.2 spec (`invoicing-and-credit-memos.md`) MUST record the accepted alternative before implementation.
    - Missing rule for a configured active country MUST fail closed with `CuppedoError::Internal` / `500` (logging detailed diagnostics server-side while returning a generic RFC 9457 `detail` to clients; never silently defaulting to `0%`).
 6. **Shipping VAT Rate**:
    - Shipping uses its configured `shipping_tax_class_id` (defaulting to `product_standard` in P0), resolved through steps 1–5 above, so shipping is automatically `0%` under Art. 293 B (`E`), DOM/export (`G`), or intra-EU B2B (`K`), and enters its matching `(vat_category_code, tax_rate)` group alongside product lines.
@@ -566,7 +588,7 @@ Every vector below is mathematically verified under `MidpointAwayFromZero` (`d =
   - Hoodie: `tax_rate = "0.0000"`, `row_total_excl_tax = "89.90"`, `row_tax_amount = "0.00"`, `row_total_incl_tax = "89.90"`.
   - Shipping: `shipping_excl_tax = "6.90"`, `shipping_tax_amount = "0.00"`, `shipping_incl_tax = "6.90"`.
   - Totals: `subtotal_excl_tax = "89.90"`, `subtotal_incl_tax = "89.90"`, `tax_amount = "0.00"`, `grand_total = "96.80"`.
-  - `tax_breakdown_snapshot`: `[{"vat_category_code":"E","rate":"0.0000","taxable_amount":"96.80","vat_amount":"0.00","gross_total":"96.80","exemption_reason_code":"VATEX-EU-O","exemption_mention":"TVA non applicable, art. 293 B du CGI"}]`.
+  - `tax_breakdown_snapshot`: `[{"vat_category_code":"E","rate":"0.0000","taxable_amount":"96.80","vat_amount":"0.00","gross_total":"96.80","exemption_reason_code":"VATEX-FR-FRANCHISE","exemption_mention":"TVA non applicable, art. 293 B du CGI"}]`.
 
 ### Vector 7 — French DOM Delivery (`GP` Guadeloupe, `is_eu_vat_territory = FALSE`) from FR TTC Catalog
 - **Setup**: Non-exempt `FR` seller, TTC catalog (`default_country = 'FR'`):
