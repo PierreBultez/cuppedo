@@ -13,8 +13,8 @@ if cargo tree -p cuppedo-core | grep -q "axum"; then
   exit 1
 fi
 
-echo "==> 2. Guarding against raw precision format specifiers ({:.N} truncation trap)"
-if grep -rnE '\{:[^}]*\.[0-9]+f?\}' crates/*/src/ | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//'; then
+echo "==> 2. Guarding against raw precision format specifiers ({:.N}, {name:.N}, {0:.N} truncation trap)"
+if grep -rnE '\{[^}]*:[^}]*\.[0-9]+[^}]*\}' crates/*/src/ | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//'; then
   echo "ERROR: Raw precision format specifier detected; use Money::display() instead." >&2
   exit 1
 fi

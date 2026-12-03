@@ -59,9 +59,9 @@ jobs:
           ! cargo tree -p cuppedo-ext | grep -q "axum"
           ! cargo tree -p cuppedo-core | grep -q "axum"
 
-      - name: Guard against raw decimal precision formatting (`{:.N}` truncation trap)
+      - name: Guard against raw decimal precision formatting (`{:.N}` / `{name:.N}` / `{0:.N}` truncation trap)
         run: |
-          if grep -rnE '\{:[^}]*\.[0-9]+f?\}' crates/*/src/ | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//'; then
+          if grep -rnE '\{[^}]*:[^}]*\.[0-9]+[^}]*\}' crates/*/src/ | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//'; then
             echo "ERROR: Raw precision format specifier detected in Rust source; use Money::display() instead." >&2
             exit 1
           fi
