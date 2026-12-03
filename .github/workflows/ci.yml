@@ -5,6 +5,9 @@ on:
     branches: [master, main]
   pull_request:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -30,10 +33,11 @@ jobs:
           sudo pg_ctlcluster 18 main start
           sudo -u postgres psql -f scripts/provision-postgres-dev.sql
 
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      - name: Setup pinned Rust toolchain (from rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@master
+
+      - name: Cache Cargo dependencies and build artifacts
+        uses: Swatinem/rust-cache@v2
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -41,13 +45,22 @@ jobs:
           node-version: "22"
           cache: "npm"
 
-      - name: Install cargo-deny
-        uses: taiki-e/install-action@cargo-deny
+      - name: Install cargo-deny and sqlx-cli
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny,sqlx-cli
 
       - name: Verify crate boundaries (zero Axum in cuppedo-ext and cuppedo-core)
         run: |
           ! cargo tree -p cuppedo-ext | grep -q "axum"
           ! cargo tree -p cuppedo-core | grep -q "axum"
+
+      - name: Guard against raw decimal precision formatting (`{:.N}` truncation trap)
+        run: |
+          if grep -rnE '\{:[^}]*\.[0-9]+f?\}' crates/*/src/ | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//'; then
+            echo "ERROR: Raw precision format specifier detected in Rust source; use Money::display() instead." >&2
+            exit 1
+          fi
 
       - name: Rust formatting check
         run: cargo fmt --all -- --check
@@ -59,6 +72,12 @@ jobs:
 
       - name: Rust license, advisory & banned-crate audit (cargo-deny)
         run: cargo deny check licenses advisories bans
+
+      - name: Verify sqlx offline metadata (.sqlx/) is up to date
+        env:
+          CUPPEDO_CORE_DATABASE_URL: postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo
+        run: |
+          (cd crates/cuppedo-core && sqlx migrate run && cargo sqlx prepare --check -- --all-targets)
 
       - name: Rust unit, proptest & PostgreSQL 18 #[sqlx::test] suite
         env:

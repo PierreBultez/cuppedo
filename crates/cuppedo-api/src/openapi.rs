@@ -11,7 +11,6 @@ use crate::health::{self, HealthResponse};
 #[openapi(
     info(
         title = "Cuppedo API",
-        version = "0.1.0",
         description = "Cuppedo open-source e-commerce engine REST API (Sprint 0 foundation).",
         license(name = "MIT OR Apache-2.0")
     ),
@@ -56,6 +55,10 @@ mod tests {
         let json_str = openapi_json().expect("openapi_json must succeed");
         let doc: serde_json::Value = serde_json::from_str(&json_str).expect("valid JSON");
 
+        assert_eq!(
+            doc["info"]["version"],
+            serde_json::json!(env!("CARGO_PKG_VERSION"))
+        );
         assert!(doc["paths"]["/health"]["get"].is_object());
         assert_eq!(
             doc["components"]["schemas"]["Money"]["properties"]["amount"]["type"],

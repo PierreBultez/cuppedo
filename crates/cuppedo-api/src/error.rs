@@ -31,6 +31,15 @@ impl ApiError {
 
 impl From<CuppedoError> for ApiError {
     fn from(err: CuppedoError) -> Self {
+        match &err {
+            CuppedoError::Internal { message } => {
+                tracing::error!(error = %message, "internal server error");
+            }
+            CuppedoError::ServiceUnavailable { message } => {
+                tracing::warn!(error = %message, "service unavailable");
+            }
+            _ => {}
+        }
         Self {
             problem: Box::new(err.to_problem_details()),
         }
@@ -90,5 +99,21 @@ mod tests {
         assert_eq!(problem.problem_type, "urn:cuppedo:error:price_changed");
         assert_eq!(problem.status, 409);
         assert_eq!(problem.instance.as_deref(), Some("/api/store/v1/checkout"));
+    }
+
+    #[tokio::test]
+    async fn api_error_masks_internal_and_service_unavailable_details() {
+        let err = ApiError::from(CuppedoError::ServiceUnavailable {
+            message: "postgres://cuppedo_app@10.0.0.5:5432/cuppedo failed".to_owned(),
+        })
+        .with_instance("/health");
+
+        let response = err.into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let bytes = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let body_str = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(!body_str.contains("cuppedo_app"));
+        assert!(!body_str.contains("10.0.0.5"));
+        assert!(body_str.contains("urn:cuppedo:error:service_unavailable"));
     }
 }

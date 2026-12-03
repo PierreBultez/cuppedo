@@ -131,13 +131,15 @@ impl CuppedoError {
             Self::Forbidden { message } => {
                 ProblemDetails::new("forbidden", "Forbidden", 403).with_detail(message)
             }
-            Self::ServiceUnavailable { message } => {
+            Self::ServiceUnavailable { .. } => {
+                // Never expose internal infrastructure/driver messages (e.g. sqlx host, role, DB) to clients.
                 ProblemDetails::new("service_unavailable", "Service Unavailable", 503)
-                    .with_detail(message)
+                    .with_detail("The service is temporarily unavailable.")
             }
-            Self::Internal { message } => {
+            Self::Internal { .. } => {
+                // Never expose internal error messages or stack details to clients.
                 ProblemDetails::new("internal_error", "Internal Server Error", 500)
-                    .with_detail(message)
+                    .with_detail("An internal server error occurred.")
             }
         }
     }
@@ -155,5 +157,28 @@ mod tests {
         let problem = err.to_problem_details();
         assert_eq!(problem.problem_type, "urn:cuppedo:error:not_found");
         assert_eq!(problem.status, 404);
+    }
+
+    #[test]
+    fn internal_and_service_unavailable_mask_sensitive_details() {
+        let secret_db_err = CuppedoError::ServiceUnavailable {
+            message: "postgres://cuppedo_app@10.0.0.5:5432/cuppedo role failed".to_owned(),
+        };
+        let p503 = secret_db_err.to_problem_details();
+        assert_eq!(p503.status, 503);
+        assert_eq!(p503.problem_type, "urn:cuppedo:error:service_unavailable");
+        let d503 = p503.detail.as_deref().unwrap_or_default();
+        assert!(!d503.contains("cuppedo_app"));
+        assert!(!d503.contains("10.0.0.5"));
+
+        let secret_internal = CuppedoError::Internal {
+            message: "sqlx query failed on table orders at 127.0.0.1".to_owned(),
+        };
+        let p500 = secret_internal.to_problem_details();
+        assert_eq!(p500.status, 500);
+        assert_eq!(p500.problem_type, "urn:cuppedo:error:internal_error");
+        let d500 = p500.detail.as_deref().unwrap_or_default();
+        assert!(!d500.contains("sqlx"));
+        assert!(!d500.contains("127.0.0.1"));
     }
 }

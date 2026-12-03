@@ -7,7 +7,10 @@ pub mod health;
 pub mod openapi;
 
 use axum::Router;
+use axum::body::Body;
 use axum::http::{HeaderName, Request};
+use axum::middleware::{self, Next};
+use axum::response::Response;
 use axum::routing::get;
 use sqlx::PgPool;
 use tower_http::request_id::{
@@ -62,7 +65,31 @@ impl MakeRequestId for MakeUuidV7RequestId {
     }
 }
 
-/// Build the Cuppedo HTTP router with request-ID propagation, structured tracing spans,
+/// Validate client-supplied `x-request-id` tokens before propagation or logging.
+///
+/// Only accepts `1..=128` ASCII characters in `[A-Za-z0-9._-]`. Any invalid or overly long
+/// header is stripped so [`SetRequestIdLayer`] replaces it with a fresh server-generated UUIDv7.
+fn is_valid_request_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+async fn sanitize_request_id(mut request: Request<Body>, next: Next) -> Response {
+    let x_request_id = HeaderName::from_static("x-request-id");
+    let invalid = request
+        .headers()
+        .get(&x_request_id)
+        .is_some_and(|val| !val.to_str().is_ok_and(is_valid_request_id));
+    if invalid {
+        request.headers_mut().remove(&x_request_id);
+    }
+    next.run(request).await
+}
+
+/// Build the Cuppedo HTTP router with request-ID validation/propagation, structured tracing spans,
 /// and RFC 9457 fallback handling.
 pub fn build_router(state: AppState) -> Router {
     build_router_with_extensions(state, &[])
@@ -101,5 +128,21 @@ pub fn build_router_with_extensions(
             }),
         )
         .layer(SetRequestIdLayer::new(x_request_id, MakeUuidV7RequestId))
+        .layer(middleware::from_fn(sanitize_request_id))
         .with_state(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_id_validator_accepts_safe_tokens_and_rejects_untrusted_values() {
+        assert!(is_valid_request_id("0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8b9c"));
+        assert!(is_valid_request_id("req_123.abc-XYZ"));
+        assert!(!is_valid_request_id(""));
+        assert!(!is_valid_request_id("has space"));
+        assert!(!is_valid_request_id("inject\"json"));
+        assert!(!is_valid_request_id(&"a".repeat(129)));
+    }
 }

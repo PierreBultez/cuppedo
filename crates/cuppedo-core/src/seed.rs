@@ -218,6 +218,22 @@ const COUNTRIES: &[CountrySeed] = &[
         eu_member: true,
         is_eu_vat_territory: true,
     },
+    // Principality of Monaco — assimilated to Metropolitan France VAT territory (Art. 7(2) EU VAT Directive)
+    CountrySeed {
+        code: "MC",
+        name_en: "Monaco",
+        name_fr: "Monaco",
+        eu_member: false,
+        is_eu_vat_territory: true,
+    },
+    // Northern Ireland — EU VAT territory for physical goods (Windsor Framework / NI Protocol)
+    CountrySeed {
+        code: "XI",
+        name_en: "Northern Ireland",
+        name_fr: "Irlande du Nord",
+        eu_member: false,
+        is_eu_vat_territory: true,
+    },
     // French Overseas Departments (DOM) — EU political territories EXCLUDED from EU VAT Directive territory
     CountrySeed {
         code: "GP",
@@ -251,6 +267,56 @@ const COUNTRIES: &[CountrySeed] = &[
         code: "YT",
         name_en: "Mayotte",
         name_fr: "Mayotte",
+        eu_member: true,
+        is_eu_vat_territory: false,
+    },
+    // French Overseas Collectivities (COM) & Special EU Territories excluded from EU VAT territory
+    CountrySeed {
+        code: "MF",
+        name_en: "Saint Martin",
+        name_fr: "Saint-Martin",
+        eu_member: true,
+        is_eu_vat_territory: false,
+    },
+    CountrySeed {
+        code: "BL",
+        name_en: "Saint Barthélemy",
+        name_fr: "Saint-Barthélemy",
+        eu_member: false,
+        is_eu_vat_territory: false,
+    },
+    CountrySeed {
+        code: "PM",
+        name_en: "Saint Pierre and Miquelon",
+        name_fr: "Saint-Pierre-et-Miquelon",
+        eu_member: false,
+        is_eu_vat_territory: false,
+    },
+    CountrySeed {
+        code: "PF",
+        name_en: "French Polynesia",
+        name_fr: "Polynésie française",
+        eu_member: false,
+        is_eu_vat_territory: false,
+    },
+    CountrySeed {
+        code: "NC",
+        name_en: "New Caledonia",
+        name_fr: "Nouvelle-Calédonie",
+        eu_member: false,
+        is_eu_vat_territory: false,
+    },
+    CountrySeed {
+        code: "WF",
+        name_en: "Wallis and Futuna",
+        name_fr: "Wallis-et-Futuna",
+        eu_member: false,
+        is_eu_vat_territory: false,
+    },
+    CountrySeed {
+        code: "AX",
+        name_en: "Åland Islands",
+        name_fr: "Îles Åland",
         eu_member: true,
         is_eu_vat_territory: false,
     },
@@ -571,58 +637,66 @@ pub async fn seed_baseline(pool: &PgPool) -> Result<SeedSummary, CuppedoError> {
             .await
             .map_err(db_err)?;
 
-    // 8. Standard French VAT Tax Rules (idempotent via existence check against open valid_period)
+    // 8. Standard French VAT Tax Rules for BOTH customer_retail AND customer_b2b
+    // (domestic FR B2B buyers still pay French VAT; intra-EU B2B reverse charge only applies cross-border).
+    let customer_tax_classes = [
+        ("B2C", retail_customer_tax_class_id),
+        ("B2B", b2b_customer_tax_class_id),
+    ];
     let mut tax_rules_seeded = 0_usize;
-    for rule in FR_TAX_RULES {
-        let product_tax_class_id: Uuid = sqlx::query_scalar!(
-            "SELECT id FROM tax_classes WHERE code = $1",
-            rule.product_class_code,
-        )
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(db_err)?;
-
-        let exists: bool = sqlx::query_scalar!(
-            r#"
-            SELECT EXISTS(
-                SELECT 1 FROM tax_rules
-                WHERE product_tax_class_id = $1
-                  AND customer_tax_class_id = $2
-                  AND country_code = 'FR'
-                  AND region_code = ''
-                  AND postcode_pattern = ''
-            ) AS "exists!"
-            "#,
-            product_tax_class_id,
-            retail_customer_tax_class_id,
-        )
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(db_err)?;
-
-        if !exists {
-            let rate = Decimal::new(rule.rate_hundredths, 2);
-            sqlx::query!(
-                r#"
-                INSERT INTO tax_rules (
-                    product_tax_class_id, customer_tax_class_id, country_code,
-                    region_code, postcode_pattern, rate, name, priority, valid_period
-                )
-                VALUES (
-                    $1, $2, 'FR', '', '', $3, $4, 0,
-                    tstzrange('2020-01-01T00:00:00Z'::timestamptz, NULL, '[)')
-                )
-                "#,
-                product_tax_class_id,
-                retail_customer_tax_class_id,
-                rate,
-                rule.name,
+    for (customer_label, customer_tax_class_id) in customer_tax_classes {
+        for rule in FR_TAX_RULES {
+            let product_tax_class_id: Uuid = sqlx::query_scalar!(
+                "SELECT id FROM tax_classes WHERE code = $1",
+                rule.product_class_code,
             )
-            .execute(&mut *tx)
+            .fetch_one(&mut *tx)
             .await
             .map_err(db_err)?;
+
+            let exists: bool = sqlx::query_scalar!(
+                r#"
+                SELECT EXISTS(
+                    SELECT 1 FROM tax_rules
+                    WHERE product_tax_class_id = $1
+                      AND customer_tax_class_id = $2
+                      AND country_code = 'FR'
+                      AND region_code = ''
+                      AND postcode_pattern = ''
+                ) AS "exists!"
+                "#,
+                product_tax_class_id,
+                customer_tax_class_id,
+            )
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db_err)?;
+
+            if !exists {
+                let rate = Decimal::new(rule.rate_hundredths, 2);
+                let rule_name = format!("{} ({customer_label})", rule.name);
+                sqlx::query!(
+                    r#"
+                    INSERT INTO tax_rules (
+                        product_tax_class_id, customer_tax_class_id, country_code,
+                        region_code, postcode_pattern, rate, name, priority, valid_period
+                    )
+                    VALUES (
+                        $1, $2, 'FR', '', '', $3, $4, 0,
+                        tstzrange('2020-01-01T00:00:00Z'::timestamptz, NULL, '[)')
+                    )
+                    "#,
+                    product_tax_class_id,
+                    customer_tax_class_id,
+                    rate,
+                    rule_name,
+                )
+                .execute(&mut *tx)
+                .await
+                .map_err(db_err)?;
+            }
+            tax_rules_seeded += 1;
         }
-        tax_rules_seeded += 1;
     }
 
     // 9. Default Attribute Set

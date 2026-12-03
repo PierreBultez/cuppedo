@@ -75,6 +75,20 @@ CREATE TABLE legal_entities (
     CHECK (NOT is_vat_exempt OR NULLIF(BTRIM(vat_exemption_mention), '') IS NOT NULL)
 );
 
+-- Validate IANA timezone on write so an invalid timezone can never break order creation later
+CREATE OR REPLACE FUNCTION validate_legal_entity_timezone() RETURNS TRIGGER AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = NEW.timezone) THEN
+        RAISE EXCEPTION 'Invalid IANA timezone on legal_entities: %', NEW.timezone;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_legal_entities_validate_timezone
+    BEFORE INSERT OR UPDATE OF timezone ON legal_entities
+    FOR EACH ROW EXECUTE FUNCTION validate_legal_entity_timezone();
+
 -- Deterministic, session-timezone-independent SQL helper for statutory 10-year retention (Art. L123-22):
 -- Computes 10 years from the closing of the legal entity's fiscal year containing p_doc_timestamp
 -- (always >= UTC timestamp + 10 years, safe across leap years and pg_restore in any server timezone).
@@ -162,6 +176,9 @@ CREATE TABLE stores (
 );
 
 CREATE INDEX idx_stores_channel ON stores (channel_id);
+CREATE UNIQUE INDEX idx_stores_default_per_channel
+    ON stores (channel_id)
+    WHERE is_default = TRUE;
 
 -- Accounting & Operational Sequences (per legal entity & fiscal year)
 CREATE TABLE sequences (
@@ -400,7 +417,7 @@ CREATE INDEX idx_tax_rules_lookup ON tax_rules (product_tax_class_id, customer_t
 CREATE TABLE products (
     id                          UUID PRIMARY KEY DEFAULT uuidv7(),
     sku                         TEXT NOT NULL UNIQUE,
-    product_type                TEXT NOT NULL DEFAULT 'simple',
+    product_type                TEXT NOT NULL DEFAULT 'simple' CHECK (product_type ~ '^[a-z][a-z0-9_]{0,63}$'),
     parent_id                   UUID NULL REFERENCES products(id) ON DELETE SET NULL,
     attribute_set_id            UUID NOT NULL REFERENCES attribute_sets(id) ON DELETE RESTRICT,
     tax_class_id                UUID NOT NULL REFERENCES tax_classes(id) ON DELETE RESTRICT,
@@ -534,7 +551,7 @@ CREATE TABLE route_aliases (
     id                UUID PRIMARY KEY DEFAULT uuidv7(),
     store_id          UUID NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
     path              TEXT NOT NULL,
-    target_type       TEXT NOT NULL,
+    target_type       TEXT NOT NULL CHECK (target_type ~ '^[a-z][a-z0-9_]{0,63}$'),
     target_id         UUID NULL,
     redirect_to       TEXT NULL,
     http_status       SMALLINT NOT NULL DEFAULT 200 CHECK (http_status IN (200, 301, 302)),
@@ -560,6 +577,7 @@ CREATE TABLE inventory_items (
     allow_backorder     BOOLEAN NOT NULL DEFAULT FALSE,
     low_stock_threshold NUMERIC(16, 4) NULL,
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (NOT manage_stock OR allow_backorder OR reserved_qty <= quantity),
     UNIQUE (product_id, source_code)
 );
 
@@ -763,10 +781,12 @@ BEGIN
         OR NEW.customer_last_name IS DISTINCT FROM OLD.customer_last_name
         OR NEW.billing_address_snapshot IS DISTINCT FROM OLD.billing_address_snapshot
         OR NEW.shipping_address_snapshot IS DISTINCT FROM OLD.shipping_address_snapshot
+        OR NEW.pickup_point_snapshot IS DISTINCT FROM OLD.pickup_point_snapshot
         OR NEW.buyer_company_name IS DISTINCT FROM OLD.buyer_company_name
         OR NEW.buyer_siren IS DISTINCT FROM OLD.buyer_siren
         OR NEW.buyer_vat_number IS DISTINCT FROM OLD.buyer_vat_number
         OR NEW.tracking_token_hash IS DISTINCT FROM OLD.tracking_token_hash
+        OR NEW.extension_data IS DISTINCT FROM OLD.extension_data
     ) THEN
         RAISE EXCEPTION 'Order % is already anonymized and its PII placeholders cannot be altered', OLD.id;
     END IF;
@@ -781,10 +801,12 @@ BEGIN
            OR NEW.billing_address_snapshot IS DISTINCT FROM '{"anonymized": true}'::jsonb
            OR (OLD.shipping_address_snapshot IS NOT NULL AND NEW.shipping_address_snapshot IS DISTINCT FROM '{"anonymized": true}'::jsonb)
            OR (OLD.shipping_address_snapshot IS NULL AND NEW.shipping_address_snapshot IS NOT NULL)
+           OR NEW.pickup_point_snapshot IS NOT NULL
            OR NEW.buyer_company_name IS NOT NULL
            OR NEW.buyer_siren IS NOT NULL
            OR NEW.buyer_vat_number IS NOT NULL
-           OR NEW.tracking_token_hash IS NOT NULL THEN
+           OR NEW.tracking_token_hash IS NOT NULL
+           OR NEW.extension_data IS DISTINCT FROM '{}'::jsonb THEN
             RAISE EXCEPTION 'Order anonymization must atomically scrub ALL PII columns and contract_snapshot together';
         END IF;
         IF now() < OLD.retention_until THEN
@@ -889,14 +911,43 @@ CREATE INDEX idx_order_payments_currency ON order_payments (currency_code);
 CREATE UNIQUE INDEX idx_order_payments_provider_tx
     ON order_payments (provider_code, provider_transaction_id)
     WHERE provider_transaction_id IS NOT NULL;
+CREATE UNIQUE INDEX idx_order_payments_single_pending
+    ON order_payments (order_id)
+    WHERE status = 'pending';
+
+-- Atomically scrub child PII columns (order_items.attributes_snapshot/extension_data & order_payments.metadata)
+-- whenever an order transitions to anonymized after statutory retention_until.
+CREATE OR REPLACE FUNCTION scrub_order_children_on_anonymization() RETURNS TRIGGER AS $$
+BEGIN
+    IF OLD.anonymized_at IS NULL AND NEW.anonymized_at IS NOT NULL THEN
+        UPDATE order_items
+           SET attributes_snapshot = '{}'::jsonb,
+               extension_data = '{}'::jsonb
+         WHERE order_id = NEW.id;
+
+        UPDATE order_payments
+           SET metadata = '{}'::jsonb,
+               updated_at = now()
+         WHERE order_id = NEW.id;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_orders_scrub_children_on_anonymize
+    AFTER UPDATE OF anonymized_at ON orders
+    FOR EACH ROW EXECUTE FUNCTION scrub_order_children_on_anonymization();
 
 -- Order Status History (append-only for cuppedo_app; created_by_admin_id FK added in Sprint 2)
 CREATE TABLE order_status_history (
     id                   UUID PRIMARY KEY DEFAULT uuidv7(),
     order_id             UUID NOT NULL REFERENCES orders(id) ON DELETE RESTRICT,
-    order_status         TEXT NOT NULL,
-    payment_status       TEXT NOT NULL,
-    fulfillment_status   TEXT NOT NULL,
+    order_status         TEXT NOT NULL
+                         CHECK (order_status IN ('draft', 'pending', 'confirmed', 'completed', 'canceled', 'on_hold')),
+    payment_status       TEXT NOT NULL
+                         CHECK (payment_status IN ('unpaid', 'pending', 'authorized', 'paid', 'partially_refunded', 'refunded', 'failed')),
+    fulfillment_status   TEXT NOT NULL
+                         CHECK (fulfillment_status IN ('unfulfilled', 'partially_shipped', 'shipped', 'delivered', 'returned')),
     comment              TEXT NULL,
     comment_redacted_at  TIMESTAMPTZ NULL,
     is_customer_notified BOOLEAN NOT NULL DEFAULT FALSE,
@@ -937,6 +988,8 @@ BEGIN
     RETURN v_updated;
 END;
 $$;
+
+REVOKE EXECUTE ON FUNCTION redact_order_history_comments(UUID) FROM PUBLIC;
 
 -- Lock append-only audit ledgers against runtime UPDATE / DELETE / TRUNCATE
 DO $$
