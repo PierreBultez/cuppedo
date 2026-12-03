@@ -4,7 +4,7 @@
 
 **Cuppedo** is an open-source, high-performance e-commerce engine being built from scratch in **Rust** (`Tokio` + `Axum` + `sqlx` 0.9 + **PostgreSQL 18+**) with a modern **Angular v22** Admin back-office and SSR storefront.
 
-> **Status**: Ready for Sprint 0 (architecture & PostgreSQL 18.6 schema validated — implementation starting).  
+> **Status**: Sprint 0 foundation complete & Pre-Sprint 1 Clean Room specifications authored — ready for Sprint 1.  
 > **Legal Disclaimer**: Cuppedo is designed around French and European e-commerce regulations, but its authors are not legal or tax counsel. Every merchant deploying Cuppedo in production remains responsible for legal validation, tax compliance, and French cash-register software rules (*BOI-TVA-DECLA-30-10-30*).
 
 ---
@@ -40,6 +40,9 @@ All architecture and specification documents live in `docs/`:
 - [03 — Technical Architecture](docs/03-technical-architecture.md)
 - [04 — Data Model (PostgreSQL 18+)](docs/04-data-model.md)
 - [05 — Roadmap & Vertical-Slice P0 Sprints](docs/05-roadmap-and-sprints.md)
+- [Spec — EN 16931 VAT, Commercial Rounding, Territoriality & Omnibus Pricing](docs/specs/vat-and-rounding.md)
+- [Spec — Checkout, Orthogonal Order State Machine & Payment Flows](docs/specs/checkout-and-payment-state-machine.md)
+- [sources.md](sources.md) — Approved public references for Clean Room specifications.
 - [AGENTS.md](AGENTS.md) — Agent-agnostic engineering rules & Clean Room workflow.
 
 ---

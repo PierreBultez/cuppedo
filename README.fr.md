@@ -4,7 +4,7 @@
 
 **Cuppedo** est un moteur e-commerce open-source haute performance, conçu en France **from scratch en Rust** (`Tokio` + `Axum` + `sqlx` 0.9 + **PostgreSQL 18+**) et accompagné d'un back-office d'administration et d'un storefront SSR modernes en **Angular v22**.
 
-> **Statut** : Prêt pour le Sprint 0 (architecture et schéma PostgreSQL 18.6 validés — démarrage du code).  
+> **Statut** : Socle Sprint 0 terminé et spécifications Clean Room pré-Sprint 1 rédigées — prêt pour le Sprint 1.  
 > **Avertissement juridique** : Cuppedo est conçu autour des réglementations e-commerce françaises et européennes, mais ses auteurs ne sont pas juristes ni fiscalistes. Chaque marchand déployant Cuppedo en production reste responsable de la validation juridique, fiscale et des obligations liées aux logiciels de caisse (*BOI-TVA-DECLA-30-10-30*).
 
 ---
@@ -40,6 +40,9 @@ La documentation technique complète se trouve dans `docs/` (en anglais) :
 - [03 — Architecture technique](docs/03-technical-architecture.md)
 - [04 — Modèle de données (PostgreSQL 18+)](docs/04-data-model.md)
 - [05 — Roadmap & Sprints P0 (tranche verticale)](docs/05-roadmap-and-sprints.md)
+- [Spécification — TVA EN 16931, Arrondis, Territorialité & Omnibus](docs/specs/vat-and-rounding.md)
+- [Spécification — Checkout, Machine à États Commande & Paiements](docs/specs/checkout-and-payment-state-machine.md)
+- [sources.md](sources.md) — Sources publiques approuvées (méthode Clean Room).
 - [AGENTS.md](AGENTS.md) — Directives agnostiques et méthode Clean Room.
 
 ---
