@@ -90,29 +90,35 @@ Under **EN 16931-1** (Business Rules `BR-S-08`, `BR-S-09`, `BR-CO-14`, `BR-CO-15
 | `vat_category_code` | EN 16931 / UNCL5305 Meaning | Typical Cuppedo Trigger | Rate |
 | :---: | :--- | :--- | :---: |
 | `S` | Standard / Reduced / Super-reduced taxable rate | Normal taxable supply (FR 20%, 10%, 5.5%, 2.1%, or EU OSS destination rates) | `> 0` |
-| `Z` | Zero-rated goods | Taxable supply with explicit `0%` rate in `tax_rules` (`product_exempt` taxable 0%) | `0` |
-| `E` | Exempt from tax | Seller `legal_entities.is_vat_exempt = TRUE` (**Art. 293 B CGI**) or exempt class | `0` |
-| `G` | Free export item, tax not charged | Shipping to destination with `countries.is_eu_vat_territory = FALSE` (French DOM `GP/MQ/GF/RE/YT` or non-EU export `CH/GB/US`) | `0` |
-| `K` | Intra-community supply of goods (EEA B2B) | Non-exempt EU seller → EU VAT territory (`dest != origin`) + validated buyer EU VAT number (Art. 262 ter I CGI) | `0` |
+| `E` | Exempt from tax (**requires `BT-120` reason text and/or `BT-121` code**) | Seller `legal_entities.is_vat_exempt = TRUE` (**Art. 293 B CGI**, `VATEX-EU-O`) **OR** VAT-exempt product class (`product_exempt`, e.g., Art. 261 CGI) | `0` |
+| `Z` | Zero-rated taxable goods *(input VAT deductible)* | Explicitly zero-rated non-exempt taxable class (`product_zero_rated`, `rate = 0`, NOT `product_exempt`) | `0` |
+| `G` | Free export item, tax not charged | Shipping outside EU VAT territory (DOM `GP/MQ/GF/RE/YT`, COM `MF/BL/...`, `AX`, excluded postal zones such as Canary Islands/Livigno/Büsingen/Helgoland, or non-EU export `CH/GB/US`) | `0` |
+| `K` | Intra-community supply of goods (EEA B2B) | Non-exempt EU seller → EU VAT territory (`dest != origin`, incl. `XI` goods) + validated buyer EU VAT number (Art. 262 ter I CGI, `VATEX-EU-IC`) | `0` |
 
 ### 2.3. Tax Rule Resolution & Shipping Rate Assignment
 
 Given `(legal_entity, channel, destination_country, destination_region, destination_postcode, customer_tax_class_id, product_tax_class_id, buyer_vat_validated, eval_ts)`:
 
-1. **Art. 293 B Short-Circuit**: If `legal_entity.is_vat_exempt == true`, immediately return `(vat_category_code = 'E', rate = 0.0000, exemption_mention = Some(legal_entity.vat_exemption_mention))`. Skip `tax_rules` lookup.
-2. **Export / DOM Short-Circuit**: If `destination_country.is_eu_vat_territory == false` (for an EU-established legal entity whose `origin_country.is_eu_vat_territory == true`), immediately return `(vat_category_code = 'G', rate = 0.0000, exemption_mention = Some("Exonération de TVA, art. 262 I / 294 du CGI"))`.
-3. **Intra-EU B2B Reverse Charge Short-Circuit**: If `destination_country.is_eu_vat_territory == true` AND `destination_country.code != origin_country.code` AND `buyer_vat_validated == true`, immediately return `(vat_category_code = 'K', rate = 0.0000, exemption_mention = Some("Autoliquidation / Exonération de TVA, art. 262 ter I du CGI"))`.
+1. **Art. 293 B Short-Circuit**: If `legal_entity.is_vat_exempt == true`, immediately return `(vat_category_code = 'E', rate = 0.0000, exemption_reason_code = Some("VATEX-EU-O"), exemption_mention = Some(legal_entity.vat_exemption_mention))`. Skip `tax_rules` lookup.
+2. **Territoriality Resolution (Country + Postcode Override — see Section 5.1)**: Resolve effective destination VAT territory from `(destination_country, destination_postcode, is_physical_goods)`:
+   - **Export / Non-EU VAT Territory Short-Circuit**: If effective destination is outside EU VAT territory (for an EU-established seller whose origin is inside EU VAT territory), immediately return `(vat_category_code = 'G', rate = 0.0000, exemption_reason_code = Some("VATEX-EU-G"), exemption_mention = Some("Exonération de TVA, art. 262 I / 294 du CGI"))`.
+   - **Domestic Assimilation (Monaco `MC` ↔ `FR`)**: If origin is `FR` and destination is `MC`, resolve tax jurisdiction as domestic **`FR`** (NOT export and NOT intra-EU OSS).
+3. **Intra-EU B2B Reverse Charge Short-Circuit**: If effective destination is inside EU VAT territory AND `effective_dest_country != origin_country` AND `buyer_vat_validated == true`, immediately return `(vat_category_code = 'K', rate = 0.0000, exemption_reason_code = Some("VATEX-EU-IC"), exemption_mention = Some("Autoliquidation / Exonération de TVA, art. 262 ter I du CGI"))`.
 4. **Effective Tax Jurisdiction for B2C EU Sales**:
-   - Determine `tax_country` per Section 5.2 (either `origin_country` if below €10,000 OSS threshold and not opted-in, or `destination_country` if OSS applies).
+   - Determine `tax_country` per Section 5.2 (either `origin_country` if below €10,000 OSS threshold and not opted-in, or `effective_dest_country` if OSS applies).
 5. **`tax_rules` Lookup**:
    - Query `tax_rules` where `product_tax_class_id = $1`, `customer_tax_class_id = $2`, `country_code = tax_country`, `valid_period @> eval_ts`, and `(region_code = '' OR region_code = dest_region)` and `(postcode_pattern = '' OR postcode matches pattern)`.
+   - **Seed / Provisioning Requirement**: Baseline seeding and Admin provisioning MUST maintain valid `tax_rules` rows for **both** `customer_retail` AND `customer_b2b` customer tax classes (domestic B2B sales inside `FR` pay standard French VAT — only validated cross-border intra-EU B2B hits Step 3 `K`).
    - Deterministic precedence order:
      1. `priority DESC`
      2. Non-empty `postcode_pattern` before empty (`postcode_pattern <> '' DESC`, longer prefix first)
      3. Non-empty `region_code` before empty (`region_code <> '' DESC`)
      4. `id ASC` (tie-breaker)
-   - If `rate > 0`, `vat_category_code = 'S'`; if `rate == 0`, `vat_category_code = 'Z'`.
-   - Missing rule for a configured active country MUST fail closed with `CuppedoError::Internal` / `500` (never silently default to `0%`).
+   - **EN 16931 Category Assignment**:
+     - If `rate > 0`: `vat_category_code = 'S'`, `exemption_reason_code = None`, `exemption_mention = None`.
+     - If `rate == 0` AND product tax class is an **exempt** class (such as `product_exempt`): MUST emit **`vat_category_code = 'E'`** with mandatory non-empty `exemption_mention` (`BT-120`, e.g., configured statutory CGI Art. 261 mention) and optional `exemption_reason_code` (`BT-121`, e.g., `VATEX-EU-132` / `VATEX-EU-O`) so Factur-X P1.2 passes EN 16931 `BR-E-10`.
+     - If `rate == 0` AND product tax class is explicitly a **zero-rated taxable** class (non-exempt, e.g., `product_zero_rated`): emit `vat_category_code = 'Z'`.
+   - Missing rule for a configured active country MUST fail closed with `CuppedoError::Internal` / `500` (logging detailed diagnostics server-side while returning a generic RFC 9457 `detail` to clients; never silently defaulting to `0%`).
 6. **Shipping VAT Rate**:
    - Shipping uses its configured `shipping_tax_class_id` (defaulting to `product_standard` in P0), resolved through steps 1–5 above, so shipping is automatically `0%` under Art. 293 B (`E`), DOM/export (`G`), or intra-EU B2B (`K`), and enters its matching `(vat_category_code, tax_rate)` group alongside product lines.
    - *(Note: optional proportional shipping-rate splitting across mixed-rate baskets is deferred to P2 because `invoices` models a single `shipping_excl_tax` + `shipping_tax_amount` line in v1.0; merchants shipping mixed 20% + 5.5% goods under standard French practice tax shipping at the standard 20% rate).*
@@ -233,12 +239,13 @@ Persisted on `orders.tax_breakdown_snapshot`, `invoices.tax_breakdown_snapshot`,
     "taxable_amount": "98.34",
     "vat_amount": "19.67",
     "gross_total": "118.01",
+    "exemption_reason_code": null,
     "exemption_mention": null
   }
 ]
 ```
 
-All monetary fields (`taxable_amount`, `vat_amount`, `gross_total`) MUST be serialized as formatted decimal strings via `Money::display_with_minor_units(d)` (never JSON numbers).
+All monetary fields (`taxable_amount`, `vat_amount`, `gross_total`) MUST be serialized as formatted decimal strings via `Money::display_with_minor_units(d)` (never JSON numbers). When `vat_category_code IN ('E', 'G', 'K')`, `exemption_mention` (`BT-120`) MUST be non-null and non-empty (and `exemption_reason_code` populates `BT-121` in Factur-X P1.2).
 
 ---
 
@@ -318,30 +325,38 @@ When `legal_entities.is_vat_exempt == TRUE`:
 
 ## 5. EU VAT Territoriality, French DOM Exclusion, Cross-Border Pricing & €10,000 OSS Threshold
 
-### 5.1. Political EU Membership vs EU VAT Directive Territory (`countries.is_eu_vat_territory`)
+### 5.1. EU VAT Directive Territory, Special Jurisdictions & Postal-Code Overrides
 
-Cuppedo explicitly separates political EU membership (`countries.eu_member`) from EU VAT Directive 2006/112/EC fiscal territory (`countries.is_eu_vat_territory`):
+Cuppedo explicitly separates political EU membership (`countries.eu_member`) from EU VAT Directive 2006/112/EC fiscal territory (`countries.is_eu_vat_territory`), **AND** applies deterministic special-territory and postal-code overrides before falling back to `countries.is_eu_vat_territory`:
 
-| Destination Territory | ISO 3166-1 Code(s) | `eu_member` | `is_eu_vat_territory` | VAT Treatment from Metropolitan France (`FR`) |
+| Destination Territory | ISO Code / Postcode Rule | `eu_member` | Effective EU VAT Territory | VAT Treatment from Metropolitan France (`FR`) |
 | :--- | :--- | :---: | :---: | :--- |
-| Metropolitan France | `FR` | `TRUE` | `TRUE` | Domestic French VAT (`S` / `Z`, or `E` if Art. 293 B) |
-| Other EU Member States (VAT territory) | `AT`, `BE`, `BG`, `CY`, `CZ`, `DE`, `DK`, `EE`, `ES`, `FI`, `GR`, `HR`, `HU`, `IE`, `IT`, `LT`, `LU`, `LV`, `MT`, `NL`, `PL`, `PT`, `RO`, `SE`, `SI`, `SK` | `TRUE` | `TRUE` | Intra-EU B2C (FR VAT below €10k OSS, destination VAT above €10k OSS) or Intra-EU B2B `0%` (`K`) |
-| **French Overseas Departments (DOM)** | **`GP` (Guadeloupe), `MQ` (Martinique), `GF` (French Guiana), `RE` (Réunion), `YT` (Mayotte)** | **`TRUE`** | **`FALSE`** | **Export `0%` (`G`)** from Metropolitan France (Art. 294 CGI); **excluded** from EU OSS €10,000 counter |
-| Non-EU Countries | `CH`, `GB`, `US`, etc. | `FALSE` | `FALSE` | **Export `0%` (`G`)** (Art. 262 I CGI); **excluded** from EU OSS €10,000 counter |
+| Metropolitan France | `FR` | `TRUE` | `TRUE` | Domestic French VAT (`S` / `E` / `Z`) |
+| **Principality of Monaco** | **`MC`** *(Art. 7(2) EU VAT Directive; Franco-Monegasque Tax Convention)* | **`FALSE`** | **`TRUE` (assimilated to `FR`)** | **Domestic French VAT** (`S`, same rates as `FR`); **excluded** from `FR` €10,000 intra-EU OSS counter! MUST NOT be treated as export. |
+| Other EU Member States (VAT territory) | `AT`, `BE`, `BG`, `CY`, `CZ`, `DE`, `DK`, `EE`, `ES`, `FI`, `GR`, `HR`, `HU`, `IE`, `IT`, `LT`, `LU`, `LV`, `MT`, `NL`, `PL`, `PT`, `RO`, `SE`, `SI`, `SK` *(excl. special postal zones below)* | `TRUE` | `TRUE` | Intra-EU B2C (FR VAT below €10k OSS, destination VAT above €10k OSS) or Intra-EU B2B `0%` (`K`) |
+| **Northern Ireland (Physical Goods)** | **`XI`** or **`GB` with postcode prefix `BT`** *(Windsor Framework / NI Protocol)* | `FALSE` | **`TRUE` (goods only)** | Treated as intra-EU territory for **physical goods** (counts toward EU OSS; intra-EU B2B `K` with `XI` VAT ID). Non-`BT` `GB` postcodes remain `FALSE` (export `G`). |
+| **French Overseas Departments (DOM)** | **`GP` (Guadeloupe), `MQ` (Martinique), `GF` (French Guiana), `RE` (Réunion), `YT` (Mayotte)** | `TRUE` | **`FALSE`** | **Export `0%` (`G`)** from Metropolitan France (Art. 294 CGI); **excluded** from EU OSS €10,000 counter |
+| **French Overseas Collectivities (COM) & Special EU Territories** | **`MF` (Saint-Martin), `BL` (Saint-Barthélemy), `PM`, `PF`, `NC`, `WF`, and `AX` (Åland Islands, FI)** | varies (`AX`/`MF` EU) | **`FALSE`** | **Export `0%` (`G`)**; **excluded** from EU OSS €10,000 counter |
+| **Postal-Code-Identified VAT-Excluded Zones** *(inside EU Member States)* | **`ES`**: Canary Islands (`35*`, `38*`), Ceuta (`51*`), Melilla (`52*`) · **`IT`**: Livigno (`23041`), Campione d'Italia (`22060`) · **`DE`**: Helgoland (`27498`), Büsingen (`78266`) · **`GR`**: Mount Athos (`63086`) | `TRUE` | **`FALSE` (postcode override)** | **Export `0%` (`G`)**; **excluded** from EU OSS €10,000 counter |
+| Non-EU Countries | `CH`, `GB` *(non-`BT`)*, `US`, etc. | `FALSE` | **`FALSE`** | **Export `0%` (`G`)** (Art. 262 I CGI); **excluded** from EU OSS €10,000 counter |
 
-**Normative Rule**: Every VAT territoriality, OSS, and intra-EU B2B rule in Cuppedo MUST evaluate `countries.is_eu_vat_territory` — NEVER `countries.eu_member`.
+**Normative Resolution Order** (pure deterministic function `resolve_vat_territory(country_code, postcode, is_physical_goods)`):
+1. Normalize `country_code` (uppercase) and `postcode` (strip spaces/hyphens, uppercase).
+2. If `country_code == "MC"` → return `VatTerritory::EuVatDomesticEquivalent { effective_country: "FR" }`.
+3. If `(country_code == "XI" || (country_code == "GB" && postcode.starts_with("BT"))) && is_physical_goods` → return `VatTerritory::EuVatTerritory { effective_country: "XI" }`.
+4. If `(country_code, postcode)` matches any excluded postal zone (`ES`: `35*`, `38*`, `51*`, `52*`; `IT`: `23041`, `22060`; `DE`: `27498`, `78266`; `GR`: `63086`) → return `VatTerritory::OutsideEuVat` (`G`).
+5. Otherwise inspect `countries.is_eu_vat_territory` (**NEVER** `countries.eu_member`): `TRUE` → `EuVatTerritory`, `FALSE` → `OutsideEuVat` (`G`).
 
-*(Note: DOM-to-DOM or intra-DOM sellers established in `GP`/`MQ`/`RE` configure their own `channels.default_country` and local `tax_rules` such as 8.5% / 2.1%; the export rule applies whenever `origin.is_eu_vat_territory != destination.is_eu_vat_territory` or `destination.is_eu_vat_territory == FALSE && destination != origin`.)*
+*(Note: DOM-to-DOM or intra-DOM sellers established in `GP`/`MQ`/`RE` configure their own `channels.default_country` and local `tax_rules` such as 8.5% / 2.1%; the export rule applies whenever origin and destination are in different VAT territories.)*
 
 ### 5.2. Annual €10,000 Intra-EU B2C Distance-Sales Threshold (EU OSS — Directive 2006/112/EC Art. 59c)
 
 For a non-exempt EU legal entity (`is_vat_exempt == FALSE` and `origin_country.is_eu_vat_territory == TRUE`):
 
 1. **Counter Scope (Per `legal_entity_id`, Calendar Year in `legal_entities.timezone`)**:
-   - **Included**: Cumulative **VAT-exclusive (`subtotal_excl_tax + shipping_excl_tax`)** total in EUR of confirmed/paid B2C orders (`order_status IN ('confirmed', 'completed')`, `payment_status IN ('paid', 'partially_refunded')`, no validated intra-EU B2B VAT ID) whose `shipping_address_snapshot.country_code` (or billing country if virtual) satisfies:
-     $$\text{dest.is\_eu\_vat\_territory} = \text{TRUE} \quad \land \quad \text{dest.code} \ne \text{origin\_country.code}$$
+   - **Included**: Cumulative **VAT-exclusive (`subtotal_excl_tax + shipping_excl_tax`)** total in EUR of confirmed/paid B2C orders (`order_status IN ('confirmed', 'completed')`, `payment_status IN ('paid', 'partially_refunded')`, no validated intra-EU B2B VAT ID) whose `shipping_address_snapshot` resolves via `resolve_vat_territory(...)` to an EU VAT territory with `effective_country != origin_country` (including `XI` / `GB BT*` physical goods).
    - **Deducted**: Cumulative VAT-exclusive amounts of issued `credit_memos` linked to qualifying intra-EU B2C orders in the same calendar year.
-   - **Excluded**: Domestic (`FR → FR`), French DOM (`GP/MQ/GF/RE/YT`), non-EU exports (`CH/GB/US`), validated intra-EU B2B (`K`), and `draft`/`pending`/`canceled` orders.
+   - **Excluded**: Domestic (`FR → FR` and assimilated `FR → MC`), French DOM (`GP/MQ/GF/RE/YT`), COM (`MF/BL/PM/PF/NC/WF`), `AX` (Åland), excluded EU postal zones (`ES 35*/38*/51*/52*`, `IT 23041/22060`, `DE 27498/78266`, `GR 63086`), non-EU exports (`CH/GB [non-BT]/US`), validated intra-EU B2B (`K`), and `draft`/`pending`/`canceled` orders.
    - Calendar-year boundaries MUST be computed in `legal_entities.timezone` via **`jiff`** (e.g., `Europe/Paris` Jan 1 00:00:00 local time to Dec 31 23:59:59.999999 local time).
 2. **Threshold Evaluation**:
    - Let $S_{\text{prev}}$ be the qualifying intra-EU B2C HT total for `current_year - 1`, and $S_{\text{curr}}$ be the qualifying total for `current_year`.
@@ -423,7 +438,9 @@ Under **EU Directive 2019/2161 (Omnibus)** and **French Art. L112-1-1 Code de la
 
 ### 6.5. Display, Validation & `price_history` Rules
 
-- **Valid Discount Announcement**: `current_effective_price < P_ref`. Storefront displays `current_effective_price`, strikethrough `P_ref`, and percentage reduction `round_currency((P_ref - current_effective_price) * 100 / P_ref, 0)`%.
+- **Valid Discount Announcement**: `current_effective_price < P_ref`. Storefront displays `current_effective_price`, strikethrough `P_ref`, and percentage reduction **rounded DOWN (floor toward zero)** to an integer percentage:
+  $$\text{discount\_pct} = \left\lfloor \frac{(P_{\text{ref}} - P_{\text{curr}}) \times 100}{P_{\text{ref}}} \right\rfloor$$
+  *(Never round up: e.g., `29.5%` MUST display `-29%`, NEVER `-30%`, to avoid exaggerating a consumer price reduction under French DGCCRF / misleading commercial practices rules. If `0 < exact_pct < 1`, display the strikethrough reference price without a `-0%` or inflated `-1%` badge.)*
 - **Suppressed Fake Discount**: If `current_effective_price >= P_ref` (e.g., promo is `85 €`, but a flash sale 10 days ago was `80 €`), the storefront MUST NOT show a strikethrough price or discount percentage (renders `85.00 €` as a plain price), and the Admin UI SHOULD display a compliance warning explaining why the badge is suppressed.
 - **Draft Product Deletion Preservation**: `price_history` rows MUST ONLY be inserted once `products.status = 'active'` (and on transition `draft -> active`). Never-activated `draft` products have zero `price_history` rows and remain physically deletable (freeing their SKU).
 
@@ -549,7 +566,7 @@ Every vector below is mathematically verified under `MidpointAwayFromZero` (`d =
   - Hoodie: `tax_rate = "0.0000"`, `row_total_excl_tax = "89.90"`, `row_tax_amount = "0.00"`, `row_total_incl_tax = "89.90"`.
   - Shipping: `shipping_excl_tax = "6.90"`, `shipping_tax_amount = "0.00"`, `shipping_incl_tax = "6.90"`.
   - Totals: `subtotal_excl_tax = "89.90"`, `subtotal_incl_tax = "89.90"`, `tax_amount = "0.00"`, `grand_total = "96.80"`.
-  - `tax_breakdown_snapshot`: `[{"vat_category_code":"E","rate":"0.0000","taxable_amount":"96.80","vat_amount":"0.00","gross_total":"96.80","exemption_mention":"TVA non applicable, art. 293 B du CGI"}]`.
+  - `tax_breakdown_snapshot`: `[{"vat_category_code":"E","rate":"0.0000","taxable_amount":"96.80","vat_amount":"0.00","gross_total":"96.80","exemption_reason_code":"VATEX-EU-O","exemption_mention":"TVA non applicable, art. 293 B du CGI"}]`.
 
 ### Vector 7 — French DOM Delivery (`GP` Guadeloupe, `is_eu_vat_territory = FALSE`) from FR TTC Catalog
 - **Setup**: Non-exempt `FR` seller, TTC catalog (`default_country = 'FR'`):
@@ -592,6 +609,8 @@ Every vector below is mathematically verified under `MidpointAwayFromZero` (`d =
 - **Case 9d — Contiguous price increase breaks progressive chain**:
   - $P_1$: `70.00 €` over `[Day 35, Day 45)`, $P_2$: `80.00 €` over `[Day 45, Day 55)`.
   - `80.00 > 70.00` breaks progressive markdown → `promo_chain_start = Day 45`, $W = [\text{Day 15}, \text{Day 45})$ → `P_ref = 70.00 €` → since `80.00 >= 70.00`, discount badge MUST be suppressed.
+- **Case 9e — Floor-rounded discount percentage (anti-exaggeration)**:
+  - `P_ref = 100.00 €`, active promo `70.50 €` → exact reduction `29.5%` → MUST display **`-29%`** (`floor(29.5)`), NEVER `-30%`.
 
 ### Vector 10 — Sequential Partial Credit Memos with Closing-Balance Guarantee
 - **Setup**: Issued invoice with 1 line: `qty = 3`, unit `10.00 €` TTC (`30.00 €`), line discount `5.00 €` TTC, `20.0000%` VAT → `row_total_incl_tax = 25.00`, `row_total_excl_tax = 20.83`, `row_tax_amount = 4.17`.
