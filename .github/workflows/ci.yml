@@ -34,7 +34,11 @@ jobs:
           sudo -u postgres psql -f scripts/provision-postgres-dev.sql
 
       - name: Setup pinned Rust toolchain (from rust-toolchain.toml)
-        uses: dtolnay/rust-toolchain@master
+        run: |
+          rustup show active-toolchain
+          rustc --version
+          cargo --version
+          echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"
 
       - name: Cache Cargo dependencies and build artifacts
         uses: Swatinem/rust-cache@v2
