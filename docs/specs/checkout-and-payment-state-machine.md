@@ -215,7 +215,7 @@ Every post-checkout mutation (Admin Bank Transfer confirmation, Stripe webhook s
 
 ### 3.1. Mandatory Ascending Lock Order on EVERY Stock Mutation
 
-Empirical PostgreSQL 18 benchmarks show locking `inventory_items` in arbitrary cart order causes ~25% deadlock failures under concurrent multi-product traffic, whereas deterministic ascending `product_id` lock order produces **0 deadlocks** with zero overselling.
+Under PostgreSQL row-level locking, acquiring row locks on `inventory_items` in arbitrary cart or request order allows two concurrent multi-product transactions to wait cyclically on each other (producing `40P01` deadlock errors). Enforcing a **strict global total ordering** `(product_id ASC, source_code ASC)` on every stock lock acquisition eliminates circular-wait cycles in the lock-wait graph and mathematically prevents deadlocks across all concurrent order, cancellation, expiration, and shipment transactions.
 
 **Normative Rule**: EVERY transaction that mutates `inventory_items` MUST:
 1. Aggregate all quantity deltas per `(product_id, source_code)` in Rust (handling duplicate `product_id` lines with different `custom_options` in one single update per warehouse row).
@@ -316,6 +316,11 @@ RETURNING id;
      - Append `order_status_history` recording `created_by_admin_id`.
      - Enqueue `async_jobs` event `order.paid`.
 4. **Expiration**: If unconfirmed at `now() >= expires_at`, the Sprint 2 `SKIP LOCKED` worker cancels the order via the Section 4.1 conditional transition and releases reserved stock in ascending `product_id` order.
+5. **Late Bank Transfer Received After Expiration / Cancellation (e.g., Day 8)**:
+   - Because `order_status = 'canceled'` is **strictly terminal** (Section 1.3 Invariant 3 — stock has already been released and may have been sold to another customer), calling `POST /api/admin/v1/orders/{id}/confirm-bank-transfer` on an already-`canceled` order MUST **fail closed with `409 Conflict` (`urn:cuppedo:error:order_already_canceled`)**. Cuppedo MUST NEVER silently reactivate a canceled order or re-reserve stock.
+   - **Normative Admin Recovery Paths**:
+     - **Default Path — Auditable Manual Refund**: Admin records the late wire via an explicit Admin action (inserting an `order_payments` record with `status = 'captured'` + a matching `payment_refunds` row with `provider_code = 'bank_transfer'`, `credit_memo_id = NULL`, `status = 'pending'`, `metadata = { "reason": "late_bank_transfer_after_expiry", "bank_reference": "..." }` + an `order_status_history` audit comment), executes the return wire via their bank portal, and marks the `payment_refunds` row `'succeeded'`.
+     - **Alternative Path — Fresh Order**: If the shopper still wishes to purchase and stock is available, a **new** order is created (by the shopper, or via P2 Admin Order Creation) and confirmed against the received funds — leaving the expired order permanently `canceled` with an intact audit trail.
 
 ---
 
@@ -335,17 +340,32 @@ RETURNING id;
   - `order_expiry_buffer_minutes: Integer` (default **`5`**, validated `>= 3` and `<= 60`)
 - **Demo Mode Startup Guard**: When `CUPPEDO_DEMO_MODE=true`, the server MUST refuse to start (or refuse to activate Stripe) if `secret_key` or `publishable_key` starts with `sk_live_` / `pk_live_`.
 
-### 6.2. Expiration Window Alignment (`expires_at >= 31 min`)
+### 6.2. Expiration Window Alignment (`session.expires_at <= orders.expires_at - buffer`)
 
 - Stripe requires Checkout Session `expires_at` to be **at least 30 minutes** in the future from session creation.
-- Cuppedo MUST set Stripe Checkout Session `expires_at = now_unix + (session_expiry_minutes * 60)` with `session_expiry_minutes >= 31` (**default `35 minutes`**).
-- Cuppedo sets `orders.expires_at = session_expires_at + order_expiry_buffer_minutes` (**default `T + 40 minutes`**).
-- Because the Stripe session expires **at least 5 minutes BEFORE** Cuppedo's expiration sweep can touch the order, shoppers cannot initiate payment on a Checkout Session that is simultaneously being expired by Cuppedo.
-- On payment retry (Section 6.3), if the remaining time until `orders.expires_at` is `< 31 min + buffer`, Cuppedo MAY either extend `orders.expires_at` (within a configurable max total reservation cap, e.g., `T0 + 2 hours`) or cap session expiry at `>= 31 min` while advancing `orders.expires_at = new_session_expires_at + buffer` — NEVER create a Stripe session whose `expires_at` exceeds `orders.expires_at`!
+- **Authoritative Drift-Safe Invariant**: Because `orders.expires_at` is stamped in **Phase 1** while the Stripe Checkout Session is created later in **Phase 2** (or on a retry), Cuppedo MUST NEVER compute `session.expires_at = now_phase2 + session_expiry_minutes` independently (a Phase 2 delay exceeding `order_expiry_buffer_minutes` would create a Stripe session that **outlives** `orders.expires_at`!).
+- Instead, immediately before calling Stripe at timestamp `now_p2`, Cuppedo MUST compute `session.expires_at` directly from `orders.expires_at`:
+  1. `target_session_expires_at = orders.expires_at - order_expiry_buffer_minutes` (default buffer: `5 min`; initial Phase 1 `orders.expires_at = created_at + session_expiry_minutes + buffer` = `T1 + 40 min`).
+  2. `remaining = target_session_expires_at - now_p2`.
+  3. **Normal Case (`remaining >= 31 minutes`)**: Send `expires_at = target_session_expires_at` to Stripe. No order update needed; the session is guaranteed to expire strictly `order_expiry_buffer_minutes` before Cuppedo's expiration sweep.
+  4. **Delayed Phase 2 or Late Retry (`remaining < 31 minutes`)**:
+     - Before calling Stripe, execute a short SQL transaction (`SELECT ... FROM orders WHERE id = $1 FOR UPDATE`) verifying `order_status == 'pending'`.
+     - Compute `new_session_expires_at = now_p2 + 31 minutes` (or `session_expiry_minutes`) and `new_order_expires_at = new_session_expires_at + order_expiry_buffer_minutes`.
+     - Enforce a configurable total reservation cap `max_reservation_minutes` (default **`120 minutes`** from `orders.created_at`): if `new_order_expires_at > orders.created_at + max_reservation_minutes`, reject the retry with `409 Conflict` (`urn:cuppedo:error:order_expiry_window_exhausted`) so a shopper cannot hoard reserved stock indefinitely.
+     - Otherwise, persist `UPDATE orders SET expires_at = $1, updated_at = now() WHERE id = $2 AND order_status = 'pending'`, `COMMIT`, and then call Stripe with `expires_at = new_session_expires_at`.
+- **Guarantee**: Every open Stripe Checkout Session satisfies **both** `session.expires_at >= now_p2 + 31 min` (Stripe minimum) **and** `session.expires_at <= orders.expires_at - order_expiry_buffer_minutes` (zero session outliving the order).
 
-### 6.3. Per-Attempt Idempotency Key & Single Open Session Guarantee
+### 6.3. Per-Attempt Idempotency Key & Single Open Session Guarantee (Concurrency-Safe)
 
-Every payment attempt on an order is tracked by a row in `order_payments` with monotonically increasing `attempt_number >= 1` (`UNIQUE (order_id, attempt_number)`):
+Every payment attempt on an order is tracked by a row in `order_payments` with monotonically increasing `attempt_number >= 1` (`UNIQUE (order_id, attempt_number)`).
+
+**Mandatory Database Constraint (Sprint 4 migration, or Sprint 1 hardening)**:
+```sql
+CREATE UNIQUE INDEX idx_order_payments_single_pending
+    ON order_payments (order_id)
+    WHERE status = 'pending';
+```
+This partial unique index enforces at the PostgreSQL level that **at most ONE `'pending'` payment attempt can exist per order at any instant**, eliminating race conditions between simultaneous retry requests.
 
 1. **Idempotency Key Format**:
    ```text
@@ -353,14 +373,27 @@ Every payment attempt on an order is tracked by a row in `order_payments` with m
    ```
    - Network retries of the **same** attempt reuse the same `attempt_number` and idempotency key (safe against duplicate Stripe session creation).
    - User-initiated payment retries after a declined card or expired/abandoned tab allocate `attempt_number = MAX(attempt_number) + 1`, producing a **distinct** idempotency key and a fresh Checkout Session.
-2. **Mandatory Prior-Session Expiration (Single Open Session Guarantee)**:
-   - Before calling Stripe to create Checkout Session for `attempt N + 1`:
-     1. Query all prior `order_payments` for `order_id` with `provider_code = 'stripe'`, `status = 'pending'`, and `provider_transaction_id IS NOT NULL`.
-     2. **Outside any SQL transaction**, for each prior session ID `cs_prior`:
-        - Call `POST https://api.stripe.com/v1/checkout/sessions/{cs_prior}/expire`.
-        - If Stripe succeeds OR returns an error indicating the session is already expired → mark that `order_payments` row `status = 'voided'`.
-        - If Stripe reports that `cs_prior` is already `complete` / `paid` → **ABORT creating attempt `N + 1`**, reconcile the completed session via the standard capture flow, and inform the client that the order is already paid!
-     3. Only once zero prior open sessions remain, insert `order_payments(attempt_number = N + 1, status = 'pending')` and call Stripe `POST /v1/checkout/sessions` with `Idempotency-Key: order:{order_id}:attempt:{N+1}`, `metadata[order_id] = {order_id}`, `metadata[attempt_number] = {N+1}`, `amount` converted via `Money::to_minor_units(d)` (NEVER float!).
+2. **Serialized Retry & Prior-Session Expiration Protocol (`POST /api/store/v1/orders/{id}/payment-attempts`)**:
+   - **Step A — Short SQL TX 1 (Inspect & Guard)**:
+     - Acquire `SELECT * FROM orders WHERE id = $1 FOR UPDATE`.
+     - Verify `orders.order_status == 'pending'`, `orders.payment_status IN ('pending', 'failed')`, and `now() < orders.expires_at`.
+     - Inspect any existing `order_payments` row with `status = 'pending'`:
+       - If a `'pending'` row exists with `provider_transaction_id IS NULL` (another concurrent request is currently in-flight creating a Stripe session for this order), `ROLLBACK` and return **`409 Conflict`** (`urn:cuppedo:error:payment_attempt_in_progress`).
+       - If a `'pending'` row exists with a non-null `provider_transaction_id` (`cs_prior`), capture `(prior_payment_id, cs_prior)` and `COMMIT` (releasing the row lock before any network call).
+   - **Step B — External Prior-Session Expiration (Outside SQL TX, if `cs_prior` exists)**:
+     - Call `POST https://api.stripe.com/v1/checkout/sessions/{cs_prior}/expire`.
+     - If Stripe reports that `cs_prior` is already `complete` / `paid` → **ABORT creating a new attempt**, reconcile the paid session via the capture flow, and inform the client that the order is already paid.
+     - If Stripe succeeds OR reports `already_expired`, proceed to Step C.
+   - **Step C — Short SQL TX 2 (Atomic Slot Allocation)**:
+     - Re-acquire `SELECT * FROM orders WHERE id = $1 FOR UPDATE`.
+     - Re-verify `orders.order_status == 'pending'` and `now() < orders.expires_at`.
+     - Mark `prior_payment_id` (if any) `status = 'voided'`.
+     - Apply the Section 6.2 `expires_at` alignment check (extending `orders.expires_at` within `max_reservation_minutes` if `remaining < 31 min`).
+     - Compute `next_attempt = COALESCE(MAX(attempt_number), 0) + 1` and `INSERT INTO order_payments (order_id, attempt_number, provider_code, ..., status = 'pending', provider_transaction_id = NULL)`. Protected by `idx_order_payments_single_pending`: a concurrent race hits unique violation (`23505`) → map cleanly to `409 urn:cuppedo:error:payment_attempt_in_progress`.
+     - `COMMIT`.
+   - **Step D — External Session Creation (Outside SQL TX) & Short SQL TX 3**:
+     - Call Stripe `POST /v1/checkout/sessions` with `Idempotency-Key: order:{order_id}:attempt:{next_attempt}`, `expires_at = target_session_expires_at`, `metadata[order_id] = {order_id}`, `metadata[attempt_number] = {next_attempt}`, and `amount` converted via `Money::to_minor_units(d)` (NEVER float!).
+     - Persist `provider_transaction_id = cs_new` in a short SQL TX 3. If Stripe returns a non-retryable 4xx error, mark the `'pending'` row `'failed'` in TX 3 so the slot is freed cleanly.
 
 ### 6.4. Card Declined / Failed Attempt Semantics
 
@@ -372,35 +405,39 @@ Every payment attempt on an order is tracked by a row in `order_payments` with m
 - The shopper MAY retry payment (Section 6.3, incrementing `attempt_number`) as many times as needed before `orders.expires_at`.
 - If the shopper does not complete payment before `orders.expires_at`, the background expiration worker cancels the order cleanly via Section 4.1 and releases stock.
 
-### 6.5. Webhook Verification & Dual-Layer Idempotency (`POST /api/webhooks/v1/stripe`)
+### 6.5. Webhook Verification & Atomic Single-Transaction Idempotency (`POST /api/webhooks/v1/stripe`)
 
 1. **Signature Verification (Before Parsing)**:
    - Read raw request body bytes and `Stripe-Signature` header (`t=<ts>,v1=<sig>`).
    - Verify HMAC-SHA256 of `"{t}.{raw_body}"` against decrypted `webhook_secret` using constant-time comparison AND verify `|now - t| <= 300 seconds`. Reject invalid signatures with `400 Bad Request` (`urn:cuppedo:error:invalid_webhook_signature`).
-2. **Idempotency Layer 1 (`webhook_events`)**:
-   - Inside a short SQL transaction:
+2. **MANDATORY Single Atomic Transaction Invariant (`BEGIN ... COMMIT`)**:
+   - **CRITICAL**: Recording the event in `webhook_events` AND applying all order/payment/refund/history/outbox mutations MUST execute inside **ONE SINGLE PostgreSQL transaction** (`BEGIN ... COMMIT`) — NEVER commit `webhook_events` in a separate earlier transaction!
+   - **Crash Safety**: If processing fails or the server crashes before `COMMIT`, PostgreSQL atomically rolls back BOTH the business state changes AND the `webhook_events` insert. Stripe's automatic retry will then re-deliver and process the event cleanly (zero silently dropped payments).
+   - **Concurrent Duplicate Safety**: If Stripe delivers two identical copies of `evt_123` concurrently, PostgreSQL's unique-index speculative insertion lock blocks TX 2 until TX 1 commits (TX 2 then gets `0` rows from `ON CONFLICT DO NOTHING RETURNING id` and returns `200 OK`) or rolls back (TX 2 then inserts and processes the event).
+3. **Steps Inside the Single Webhook Transaction**:
+   - **Layer 1 (`webhook_events`)**:
      ```sql
      INSERT INTO webhook_events (provider_code, external_event_id, event_type, payload)
      VALUES ('stripe', $1, $2, $3)
      ON CONFLICT (provider_code, external_event_id) DO NOTHING
      RETURNING id;
      ```
-   - If 0 rows returned → duplicate delivery; return `200 OK` immediately without touching order state.
-3. **Idempotency Layer 2 (`orders FOR UPDATE` + `order_payments` Unique Index)**:
-   - Lock target order (`SELECT * FROM orders WHERE id = $1 FOR UPDATE`) resolved via `metadata.order_id` or `order_payments.provider_transaction_id`.
-   - Enforce `UNIQUE (provider_code, provider_transaction_id)` on `order_payments`.
-   - For `checkout.session.completed` (with `payment_status == 'paid'`) or `checkout.session.async_payment_succeeded`:
-     - Verify `currency_code` and convert Stripe `amount_total` minor units back to exact `Decimal`.
-     - If `orders.order_status IN ('pending', 'on_hold')` AND `orders.total_paid + incoming_amount == orders.grand_total`:
-       - Update `order_payments` (`status = 'captured'`, `amount_captured = incoming_amount`, `provider_transaction_id = session_id`, store `payment_intent_id` & `charge_id` in `metadata`).
-       - Update `orders` (`payment_status = 'paid'`, `order_status = CASE WHEN order_status = 'on_hold' THEN 'on_hold' ELSE 'confirmed' END`, `total_paid = orders.total_paid + incoming_amount`, `expires_at = NULL`, `updated_at = now()`).
-       - Append `order_status_history` + enqueue `order.paid` in `async_jobs`.
-       - Mark `webhook_events.processed_at = now()` and `COMMIT`.
-     - Otherwise (canceled/expired order OR overpayment / amount mismatch) → execute Section 6.6!
-   - For `checkout.session.expired`:
-     - Mark matching `order_payments` row `status = 'voided'` (if still `'pending'`). Do NOT prematurely cancel the order if `now() < orders.expires_at`.
-   - For `charge.refunded` / `refund.updated`:
-     - Reconcile matching `payment_refunds` row by `(provider_code = 'stripe', provider_refund_id)` and update `status = 'succeeded' | 'failed'`.
+     If `0` rows returned → duplicate delivery; `COMMIT` and return `200 OK` immediately without touching order state.
+   - **Layer 2 (`orders FOR UPDATE` + `order_payments` Unique Index)**:
+     - Lock target order (`SELECT * FROM orders WHERE id = $1 FOR UPDATE`) resolved via `metadata.order_id` or `order_payments.provider_transaction_id`.
+     - Enforce `UNIQUE (provider_code, provider_transaction_id)` on `order_payments`.
+     - For `checkout.session.completed` (with `payment_status == 'paid'`) or `checkout.session.async_payment_succeeded`:
+       - Verify `currency_code` and convert Stripe `amount_total` minor units back to exact `Decimal`.
+       - If `orders.order_status IN ('pending', 'on_hold')` AND `orders.total_paid + incoming_amount == orders.grand_total`:
+         - Update `order_payments` (`status = 'captured'`, `amount_captured = incoming_amount`, `provider_transaction_id = session_id`, store `payment_intent_id` & `charge_id` in `metadata`).
+         - Update `orders` (`payment_status = 'paid'`, `order_status = CASE WHEN order_status = 'on_hold' THEN 'on_hold' ELSE 'confirmed' END`, `total_paid = orders.total_paid + incoming_amount`, `expires_at = NULL`, `updated_at = now()`).
+         - Append `order_status_history` + enqueue `order.paid` in `async_jobs`.
+       - Otherwise (canceled/expired order OR overpayment / amount mismatch) → execute Section 6.6 inside this same transaction!
+     - For `checkout.session.expired`:
+       - Mark matching `order_payments` row `status = 'voided'` (if still `'pending'`). Do NOT prematurely cancel the order if `now() < orders.expires_at`.
+     - For `charge.refunded` / `refund.updated`:
+       - Reconcile matching `payment_refunds` row by `(provider_code = 'stripe', provider_refund_id)` and update `status = 'succeeded' | 'failed'`.
+   - **Finalize & Commit**: `UPDATE webhook_events SET processed_at = now() WHERE id = $webhook_event_id` → **`COMMIT`** → return `200 OK`.
 
 ### 6.6. Late-Webhook & Overpayment Guard (`payment_refunds` — Sprint 4)
 
@@ -463,7 +500,7 @@ Every scenario below MUST be implemented as an automated test (`#[sqlx::test]` a
 | **T4** | **Price Drift Rejection (`409 PRICE_CHANGED`)** | Cart has item at `19.99 €`; Admin updates price to `24.99 €`; shopper calls `PlaceOrder` with `expected_grand_total = "19.99"`. | Returns **`409 urn:cuppedo:error:price_changed`** with `recalculated_grand_total = "24.99"`; **0** `orders` inserted; **0** `reserved_qty` incremented; **0** `sequences` values consumed. | **S1** |
 | **T5** | **Jan 1st Timezone Rollover (`Europe/Paris`, `jiff`)** | Place Order 1 at `2026-12-31T22:59:59Z` (`23:59:59+01:00` Paris) and Order 2 at `2026-12-31T23:00:01Z` (`2027-01-01T00:00:01+01:00` Paris) for a Dec-31 FY entity. | Order 1 gets `ORD-2026-000001` (`retention_until = 2037-01-01T00:00:00+01:00`); Order 2 atomically UPSERTs new sequence row and gets `ORD-2027-000001` (`retention_until = 2038-01-01T00:00:00+01:00`); zero failures. | **S1** |
 | **T6** | **Concurrent Cancel + Expiration Worker** | Expired `pending` order (`expires_at < now()`, `qty = 3`, `reserved_qty = 3`); race manual cancel and expiration worker behind a `Barrier`. | Exactly **1** caller wins `RETURNING id`; `orders.order_status == 'canceled'`; `inventory_items.reserved_qty == 0` (decremented **exactly once**); exactly **1** negative `inventory_reservations` row (`-3`); zero DB constraint errors. | **S1 / S2** |
-| **T7** | **Bank Transfer Non-Auto-Confirm & Manual Receipt** | Place Bank Transfer order; attempt shipment while `pending`; then Admin calls `confirm-bank-transfer` with mismatched amount (`422`), then exact amount. | Starts `pending`/`pending`/`unfulfilled` (`expires_at = T+7d`); shipment rejected; mismatched amount rejected; exact amount transitions to `confirmed`/`paid`/`unfulfilled`, `expires_at = NULL`, `order_status_history` records `created_by_admin_id`. | **S1** |
-| **T8** | **Stripe Webhook Replay 3× (Sequential + Concurrent)** | Deliver identical signed `checkout.session.completed` payload 3× (both sequentially and concurrently). | `webhook_events` records event once; order transitions to `confirmed`/`paid` **once**; `total_paid == grand_total`; exactly 1 `order.paid` outbox job; all 3 deliveries receive `200 OK`. | **S4** |
-| **T9** | **Stripe Card Declined → Prior Session Expired → Retry Succeeded** | Attempt 1 (`cs_1`) receives `payment_intent.payment_failed`; shopper triggers retry; mock Stripe verifies `POST /v1/checkout/sessions/cs_1/expire` is called BEFORE creating `cs_2` with `Idempotency-Key: order:{id}:attempt:2`; `cs_2` completes. | After decline: `order_status == 'pending'`, `payment_status == 'failed'`, stock still reserved. On retry: `cs_1` voided, `attempt_number = 2` created with `expires_at >= 31 min`. After `cs_2` webhook: `order_status == 'confirmed'`, `payment_status == 'paid'`, `total_paid == grand_total`. | **S4** |
+| **T7** | **Bank Transfer Confirmation & Late Wire After Expiry** | (a) Place Bank Transfer order; attempt shipment while `pending`; call `confirm-bank-transfer` with mismatched amount (`422`), then exact amount. (b) On an already-expired `canceled` Bank Transfer order, call `confirm-bank-transfer` (late wire on Day 8). | (a) Starts `pending`/`pending`/`unfulfilled` (`expires_at = T+7d`); shipment rejected; mismatched amount rejected; exact amount transitions to `confirmed`/`paid`/`unfulfilled`, `expires_at = NULL`, `order_status_history` records `created_by_admin_id`. (b) Refused with `409 urn:cuppedo:error:order_already_canceled`; order remains `canceled` and stock untouched; late wire recorded via auditable `payment_refunds` recovery path. | **S1** |
+| **T8** | **Stripe Webhook Replay 3× & Mid-TX Rollback Safety** | (a) Deliver identical signed `checkout.session.completed` payload 3× (sequentially and concurrently). (b) Inject a DB/processing failure mid-transaction before `COMMIT`, then redeliver the same event. | (a) `webhook_events` records event once in the same TX as order update; order transitions to `confirmed`/`paid` **once**; `total_paid == grand_total`; 1 `order.paid` outbox job; all 3 return `200 OK`. (b) Rollback reverts `webhook_events` too, so redelivery processes cleanly with zero lost payment. | **S4** |
+| **T9** | **Stripe Card Declined, Concurrent Retries & Phase-2 Drift Alignment** | (a) Attempt 1 (`cs_1`) receives `payment_intent.payment_failed`; spawn 2 concurrent retry requests; verify `FOR UPDATE` + `idx_order_payments_single_pending` allows only 1 retry, `cs_1` expired before `cs_2`, `Idempotency-Key: order:{id}:attempt:2`, `cs_2` succeeds. (b) Simulate 6-minute Phase-2 delay before creating Stripe session. | (a) After decline: `order_status == 'pending'`, `payment_status == 'failed'`, stock still reserved. Concurrent retry: 1 succeeds (voiding `cs_1`, creating `attempt_number = 2`), 1 receives `409 urn:cuppedo:error:payment_attempt_in_progress`. After `cs_2` webhook: `confirmed`/`paid`. (b) `session.expires_at` is computed from `orders.expires_at - buffer` (extending `orders.expires_at` within `max_reservation_minutes` when `< 31 min`), never outliving the order. | **S4** |
 | **T10** | **Stripe Late Webhook After Expiration & Duplicate Overpayment** | (a) Order expires at `T+40 min` (`canceled`, stock released); late `checkout.session.completed` arrives at `T+45 min`. (b) Already-`paid` order receives second captured session. | (a) Order stays `canceled`, stock stays released, `payment_refunds` inserted (`credit_memo_id = NULL`, `status = 'pending'`), `stripe.execute_refund` + Admin alert enqueued → worker refunds with `Idempotency-Key: refund:{id}` → `payment_refunds.status = 'succeeded'`. (b) Excess amount automatically refunded in `payment_refunds` + Admin alert; `orders.total_paid` never exceeds `grand_total`. | **S4** |
