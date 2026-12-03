@@ -58,3 +58,16 @@
 - **API & SDKs** *(if API changed)*: `openapi.json`, `packages/sdk-core`, and `packages/sdk-angular` regenerated via Orval 8 and compiling under TypeScript `~6.0`.
 - **Frontend** *(if `apps/*` or `packages/*` changed)*: Vitest green, npm license audit green, strict build clean, Playwright + axe WCAG 2.1 AA green on storefront changes.
 - **Shared config**: **Never ignore `AGENTS.md` or `.mcp.json` in `.gitignore`**. Keep `docs/` in sync.
+
+---
+
+## 5. Git Branching, Pull Requests & Post-Sprint Routine
+
+- **Never commit or push directly to `master`**: always cut a dedicated branch from up-to-date `master` before making any change (`specs/<topic>`, `sprint/<n>-<slug>`, `docs/<topic>`, `fix/<topic>`).
+- **Commits**: strictly **English Conventional Commits** (`feat(...)`, `fix(...)`, `docs(...)`, `chore(...)`, `refactor(...)`, `test(...)`).
+- **Mandatory Post-Sprint Routine** *(full checklist in `docs/05-roadmap-and-sprints.md §7`)*:
+  1. Run all Definition of Done checks (`./scripts/check-all.sh` + frontend/E2E/axe checks when applicable).
+  2. Write and update all required documentation (`docs/`, `README.md`, `README.fr.md`, `.env.example`, runbooks).
+  3. Update `docs/roadmap-poster.html` (`checked` attributes for all completed tasks in the sprint).
+  4. Commit on the dedicated sprint branch and push to `origin/<branch>`.
+  5. Open a GitHub Pull Request targeting `master` (`gh pr create --base master`) summarizing deliverables and verification results. **Never merge the PR yourself** — the repository owner reviews and **squash-merges** into `master`.
