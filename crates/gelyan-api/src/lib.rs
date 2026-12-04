@@ -1,0 +1,509 @@
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
+
+//! Axum HTTP layer, RFC 9457 error responses, `ApiModuleExtension`, Admin Auth & CSRF middleware,
+//! trusted-proxy rate limiting, static `/admin` SPA serving, and `utoipa` 6 OpenAPI contract.
+
+pub mod admin;
+pub mod admin_catalog;
+pub mod catalog_dto;
+pub mod dto;
+pub mod error;
+pub mod health;
+pub mod media_static;
+pub mod openapi;
+pub mod security;
+pub mod static_admin;
+pub mod storefront;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::DefaultBodyLimit;
+use axum::http::{HeaderName, Request};
+use axum::middleware::{self, Next};
+use axum::response::Response;
+use axum::routing::{delete, get, patch, post, put};
+use gelyan_core::{ConfigService, DEFAULT_ADMIN_SESSION_TTL_HOURS, MasterKey};
+use gelyan_ext::{GelyanBuilder, GelyanRegistry, PaymentProvider};
+use sqlx::PgPool;
+use tower_http::request_id::{
+    MakeRequestId, PropagateRequestIdLayer, RequestId, SetRequestIdLayer,
+};
+use tower_http::trace::TraceLayer;
+use uuid::Uuid;
+
+pub use error::ApiError;
+pub use health::HealthResponse;
+pub use openapi::{ApiDoc, openapi_json};
+pub use security::{
+    ADMIN_SESSION_COOKIE, CSRF_CLIENT_HEADER, DEFAULT_TRUSTED_PROXIES, IpRateLimiter,
+    TrustedProxies,
+};
+
+/// Shared runtime state injected into Axum route handlers.
+#[derive(Clone)]
+pub struct AppState {
+    pub db: PgPool,
+    pub demo_mode: bool,
+    pub version: &'static str,
+    pub registry: Arc<GelyanRegistry>,
+    pub config_service: Arc<ConfigService>,
+    pub trusted_proxies: Arc<TrustedProxies>,
+    pub admin_login_limiter: Arc<IpRateLimiter>,
+    pub api_limiter: Arc<IpRateLimiter>,
+    pub cookie_secure: bool,
+    pub session_ttl_hours: i64,
+}
+
+impl std::fmt::Debug for AppState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppState")
+            .field("demo_mode", &self.demo_mode)
+            .field("version", &self.version)
+            .field("registry", &self.registry)
+            .field("cookie_secure", &self.cookie_secure)
+            .field("session_ttl_hours", &self.session_ttl_hours)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Configuration knobs for constructing [`AppState`].
+#[derive(Debug, Clone)]
+pub struct AppStateConfig {
+    pub demo_mode: bool,
+    pub trusted_proxies: TrustedProxies,
+    pub cookie_secure: bool,
+    pub session_ttl_hours: i64,
+    pub admin_login_max_per_min: u32,
+    pub api_max_per_min: u32,
+}
+
+impl Default for AppStateConfig {
+    fn default() -> Self {
+        Self {
+            demo_mode: false,
+            trusted_proxies: TrustedProxies::default(),
+            cookie_secure: false,
+            session_ttl_hours: DEFAULT_ADMIN_SESSION_TTL_HOURS,
+            admin_login_max_per_min: 20,
+            api_max_per_min: 300,
+        }
+    }
+}
+
+impl AppState {
+    /// Construct full Sprint 2 [`AppState`] from a validated [`GelyanRegistry`] and [`ConfigService`].
+    #[must_use]
+    pub fn new(
+        db: PgPool,
+        registry: Arc<GelyanRegistry>,
+        config_service: Arc<ConfigService>,
+        cfg: AppStateConfig,
+    ) -> Self {
+        Self {
+            db,
+            demo_mode: cfg.demo_mode,
+            version: env!("CARGO_PKG_VERSION"),
+            registry,
+            config_service,
+            trusted_proxies: Arc::new(cfg.trusted_proxies),
+            admin_login_limiter: Arc::new(IpRateLimiter::new(
+                cfg.admin_login_max_per_min,
+                Duration::from_secs(60),
+            )),
+            api_limiter: Arc::new(IpRateLimiter::new(
+                cfg.api_max_per_min,
+                Duration::from_secs(60),
+            )),
+            cookie_secure: cfg.cookie_secure,
+            session_ttl_hours: cfg.session_ttl_hours,
+        }
+    }
+
+    /// Convenience constructor for tests registering a single [`PaymentProvider`].
+    #[must_use]
+    pub fn with_payment_provider(
+        db: PgPool,
+        demo_mode: bool,
+        payment_provider: Arc<dyn PaymentProvider>,
+    ) -> Self {
+        let registry = Arc::new(
+            GelyanBuilder::new()
+                .register_payment_provider(payment_provider)
+                .build()
+                .unwrap_or_default(),
+        );
+        let config_service = Arc::new(ConfigService::from_registry(
+            db.clone(),
+            MasterKey::generate(),
+            &registry,
+        ));
+        Self::new(
+            db,
+            registry,
+            config_service,
+            AppStateConfig {
+                demo_mode,
+                ..AppStateConfig::default()
+            },
+        )
+    }
+}
+
+/// Thin optional Axum HTTP extension trait for modules that mount custom routes
+/// (e.g. `/api/webhooks/v1/stripe` in Sprint 4).
+///
+/// Domain crates that do not expose custom HTTP routes implement only `gelyan-ext` traits
+/// and remain strictly free of Axum dependencies.
+pub trait ApiModuleExtension: Send + Sync {
+    /// Stable module identifier matching `GelyanModule::id()`.
+    fn module_id(&self) -> &'static str;
+
+    /// Mount module-specific routes onto the Gelyan Axum router.
+    fn routes(&self) -> Router<AppState>;
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct MakeUuidV7RequestId;
+
+impl MakeRequestId for MakeUuidV7RequestId {
+    fn make_request_id<B>(&mut self, _request: &Request<B>) -> Option<RequestId> {
+        let id = Uuid::now_v7().to_string();
+        id.parse().ok().map(RequestId::new)
+    }
+}
+
+/// Validate client-supplied `x-request-id` tokens before propagation or logging.
+///
+/// Only accepts `1..=128` ASCII characters in `[A-Za-z0-9._-]`. Any invalid or overly long
+/// header is stripped so [`SetRequestIdLayer`] replaces it with a fresh server-generated UUIDv7.
+fn is_valid_request_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+async fn sanitize_request_id(mut request: Request<Body>, next: Next) -> Response {
+    let x_request_id = HeaderName::from_static("x-request-id");
+    let invalid = request
+        .headers()
+        .get(&x_request_id)
+        .is_some_and(|val| !val.to_str().is_ok_and(is_valid_request_id));
+    if invalid {
+        request.headers_mut().remove(&x_request_id);
+    }
+    next.run(request).await
+}
+
+fn storefront_routes(state: &AppState) -> Router<AppState> {
+    Router::new()
+        .route("/bootstrap", get(storefront::get_bootstrap))
+        .route("/resolve", get(storefront::resolve_path))
+        .route("/search", get(storefront::search_products))
+        .route("/cart", get(storefront::get_cart))
+        .route(
+            "/cart/destination",
+            patch(storefront::patch_cart_destination),
+        )
+        .route("/cart/items", post(storefront::post_cart_item))
+        .route(
+            "/cart/items/{item_id}",
+            patch(storefront::patch_cart_item).delete(storefront::delete_cart_item),
+        )
+        .route("/checkout/place-order", post(storefront::post_place_order))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            security::rate_limit_api,
+        ))
+}
+
+fn admin_routes(state: &AppState) -> Router<AppState> {
+    let login_route = Router::new()
+        .route("/auth/login", post(admin::post_login))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            security::rate_limit_admin_login,
+        ));
+
+    Router::new()
+        .merge(login_route)
+        .route("/auth/logout", post(admin::post_logout))
+        .route("/auth/me", get(admin::get_me))
+        .route("/scopes", get(admin::list_scopes))
+        .route("/config/schema", get(admin::get_config_schema))
+        .route(
+            "/config/values",
+            get(admin::get_config_values).put(admin::put_config_values),
+        )
+        .route("/orders", get(admin::list_orders))
+        .route("/orders/{id}", get(admin::get_order))
+        .route(
+            "/orders/{id}/confirm-bank-transfer",
+            post(admin::post_confirm_bank_transfer),
+        )
+        .route("/orders/{id}/cancel", post(admin::post_cancel_order))
+        // Sprint 3 — Hybrid Catalog, Pricing/Omnibus, Categories (`ltree`) & Media
+        .route("/tax-classes", get(admin_catalog::list_tax_classes_handler))
+        .route(
+            "/attributes",
+            get(admin_catalog::list_attributes).post(admin_catalog::post_attribute),
+        )
+        .route(
+            "/attributes/{id}",
+            get(admin_catalog::get_attribute)
+                .patch(admin_catalog::patch_attribute)
+                .delete(admin_catalog::delete_attribute),
+        )
+        .route(
+            "/attributes/{id}/options",
+            post(admin_catalog::post_attribute_option),
+        )
+        .route(
+            "/attributes/{id}/options/{option_id}",
+            patch(admin_catalog::patch_attribute_option)
+                .delete(admin_catalog::delete_attribute_option_handler),
+        )
+        .route(
+            "/attribute-sets",
+            get(admin_catalog::list_attribute_sets_handler).post(admin_catalog::post_attribute_set),
+        )
+        .route(
+            "/attribute-sets/{id}",
+            get(admin_catalog::get_attribute_set_handler)
+                .patch(admin_catalog::patch_attribute_set)
+                .delete(admin_catalog::delete_attribute_set_handler),
+        )
+        .route(
+            "/categories/tree",
+            get(admin_catalog::get_category_tree_handler),
+        )
+        .route("/categories", post(admin_catalog::post_category))
+        .route(
+            "/categories/{id}",
+            patch(admin_catalog::patch_category).delete(admin_catalog::delete_category_handler),
+        )
+        .route(
+            "/categories/{id}/move",
+            post(admin_catalog::post_move_category),
+        )
+        .route(
+            "/stores/{store_id}/root-category",
+            put(admin_catalog::put_store_root_category),
+        )
+        .route(
+            "/products",
+            get(admin_catalog::list_products).post(admin_catalog::post_product),
+        )
+        .route(
+            "/products/{id}",
+            get(admin_catalog::get_product)
+                .patch(admin_catalog::patch_product)
+                .delete(admin_catalog::delete_product),
+        )
+        .route(
+            "/products/{id}/archive",
+            post(admin_catalog::post_archive_product),
+        )
+        .route(
+            "/products/{id}/prices",
+            post(admin_catalog::post_product_price),
+        )
+        .route(
+            "/products/{id}/prices/{price_id}",
+            delete(admin_catalog::delete_product_price_handler),
+        )
+        .route(
+            "/products/{id}/promotions",
+            post(admin_catalog::post_product_promotion),
+        )
+        .route(
+            "/products/{id}/promotions/{promotion_id}",
+            delete(admin_catalog::delete_product_promotion_handler),
+        )
+        .route(
+            "/products/{id}/media",
+            // Axum's `Multipart` extractor caps bodies at 2 MB by default: raise it for this route
+            // only so real phone photos up to `MAX_MEDIA_UPLOAD_BYTES` reach the WebP pipeline.
+            post(admin_catalog::post_product_media).layer(DefaultBodyLimit::max(
+                admin_catalog::MEDIA_UPLOAD_BODY_LIMIT_BYTES,
+            )),
+        )
+        .route(
+            "/products/{id}/media/reorder",
+            put(admin_catalog::put_reorder_product_media),
+        )
+        .route(
+            "/products/{id}/media/{media_id}",
+            patch(admin_catalog::patch_product_media)
+                .delete(admin_catalog::delete_product_media_handler),
+        )
+        .route_layer(middleware::from_fn(security::require_admin_csrf_header))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            security::rate_limit_api,
+        ))
+}
+
+/// Build the unified Gelyan HTTP router (`/health`, `/media/*`, `/api/store/v1/*`, authenticated `/api/admin/v1/*`,
+/// optional [`ApiModuleExtension`] sub-routers, and optional static `/admin` SPA serving).
+pub fn build_app_router(
+    state: AppState,
+    extensions: &[&dyn ApiModuleExtension],
+    admin_static_dir: Option<PathBuf>,
+) -> Router {
+    let mut router = Router::new()
+        .route("/health", get(health::get_health))
+        .route("/media/{*key}", get(media_static::get_media_blob))
+        .nest("/api/store/v1", storefront_routes(&state))
+        .nest("/api/admin/v1", admin_routes(&state));
+
+    for ext in extensions {
+        router = router.merge(ext.routes());
+    }
+
+    if let Some(dir) = admin_static_dir {
+        router = router.merge(static_admin::build_static_admin_router(dir));
+    }
+
+    router = router.fallback(error::not_found_fallback);
+    apply_common_layers(router, state)
+}
+
+/// Build the public Storefront-only HTTP router (`/health` + `/api/store/v1/*`, never mounts `/api/admin/v1/*`).
+pub fn build_storefront_router(state: AppState) -> Router {
+    build_storefront_router_with_extensions(state, &[])
+}
+
+/// Build the public Storefront HTTP router and mount optional [`ApiModuleExtension`] sub-routers.
+pub fn build_storefront_router_with_extensions(
+    state: AppState,
+    extensions: &[&dyn ApiModuleExtension],
+) -> Router {
+    let mut router = Router::new()
+        .route("/health", get(health::get_health))
+        .route("/media/{*key}", get(media_static::get_media_blob))
+        .nest("/api/store/v1", storefront_routes(&state))
+        .fallback(error::not_found_fallback);
+
+    for ext in extensions {
+        router = router.merge(ext.routes());
+    }
+
+    apply_common_layers(router, state)
+}
+
+/// Build the Admin HTTP router (`/health` + authenticated & CSRF-protected `/api/admin/v1/*`).
+pub fn build_admin_router(state: AppState) -> Router {
+    let router = Router::new()
+        .route("/health", get(health::get_health))
+        .nest("/api/admin/v1", admin_routes(&state))
+        .fallback(error::not_found_fallback);
+
+    apply_common_layers(router, state)
+}
+
+fn apply_common_layers(router: Router<AppState>, state: AppState) -> Router {
+    let x_request_id = HeaderName::from_static("x-request-id");
+    router
+        .layer(PropagateRequestIdLayer::new(x_request_id.clone()))
+        .layer(
+            TraceLayer::new_for_http().make_span_with(move |request: &Request<_>| {
+                let request_id = request
+                    .headers()
+                    .get("x-request-id")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("missing");
+                tracing::info_span!(
+                    "http_request",
+                    method = %request.method(),
+                    uri = %request.uri().path(),
+                    request_id = %request_id,
+                )
+            }),
+        )
+        .layer(SetRequestIdLayer::new(x_request_id, MakeUuidV7RequestId))
+        .layer(middleware::from_fn(sanitize_request_id))
+        .with_state(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::to_bytes;
+    use axum::http::{Method, StatusCode};
+    use gelyan_types::ProblemDetails;
+    use tower::ServiceExt;
+
+    use super::*;
+
+    #[test]
+    fn request_id_validator_accepts_safe_tokens_and_rejects_untrusted_values() {
+        assert!(is_valid_request_id("0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8b9c"));
+        assert!(is_valid_request_id("req_123.abc-XYZ"));
+        assert!(!is_valid_request_id(""));
+        assert!(!is_valid_request_id("has space"));
+        assert!(!is_valid_request_id("inject\"json"));
+        assert!(!is_valid_request_id(&"a".repeat(129)));
+    }
+
+    #[tokio::test]
+    async fn admin_csrf_middleware_blocks_mutations_without_header_and_allows_reads() {
+        let app = Router::new()
+            .route(
+                "/api/admin/v1/test",
+                get(|| async { StatusCode::OK }).post(|| async { StatusCode::OK }),
+            )
+            .route_layer(middleware::from_fn(security::require_admin_csrf_header));
+
+        // GET without CSRF header -> allowed
+        let resp_get = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri("/api/admin/v1/test")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_get.status(), StatusCode::OK);
+
+        // POST without CSRF header -> 403 csrf_header_missing
+        let resp_post_no_csrf = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/admin/v1/test")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_post_no_csrf.status(), StatusCode::FORBIDDEN);
+        let bytes = to_bytes(resp_post_no_csrf.into_body(), 16 * 1024)
+            .await
+            .unwrap();
+        let problem: ProblemDetails = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(problem.problem_type, "urn:gelyan:error:csrf_header_missing");
+
+        // POST with valid X-Gelyan-Client -> allowed
+        let resp_post_csrf = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/admin/v1/test")
+                    .header(CSRF_CLIENT_HEADER, "gelyan-admin")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_post_csrf.status(), StatusCode::OK);
+    }
+}

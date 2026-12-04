@@ -1,10 +1,10 @@
 import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { CuppedoAPIService, type StorefrontSearchHitDto } from '@cuppedo/sdk-angular';
+import { GelyanAPIService, type StorefrontSearchHitDto } from '@gelyan/sdk-angular';
 import { firstValueFrom } from 'rxjs';
 
 @Component({
-  selector: 'cup-search-bar',
+  selector: 'gelyan-search-bar',
   imports: [RouterLink],
   template: `
     <div class="relative w-full max-w-md">
@@ -114,7 +114,7 @@ import { firstValueFrom } from 'rxjs';
   `,
 })
 export class SearchBarComponent {
-  private readonly api = inject(CuppedoAPIService);
+  private readonly api = inject(GelyanAPIService);
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
 

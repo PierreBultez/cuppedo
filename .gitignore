@@ -30,7 +30,7 @@ snapshots/
 # Local media uploads & dev runner state
 /var/
 /storage/
-/.cuppedo-dev/
+/.gelyan-dev/
 
 # OS & Editor files
 .DS_Store

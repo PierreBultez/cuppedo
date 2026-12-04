@@ -1,11 +1,11 @@
-# Cuppedo
+# Gelyan
 
 > 🇫🇷 **[Lire en français (README.fr.md)](README.fr.md)** — *Designed in France for native French & European e-commerce compliance.*
 
-**Cuppedo** is an open-source, high-performance e-commerce engine being built from scratch in **Rust** (`Tokio` + `Axum` + `sqlx` 0.9 + **PostgreSQL 18+**) with a modern **Angular v22** Admin back-office and SSR storefront.
+**Gelyan** is an open-source, high-performance e-commerce engine being built from scratch in **Rust** (`Tokio` + `Axum` + `sqlx` 0.9 + **PostgreSQL 18+**) with a modern **Angular v22** Admin back-office and SSR storefront.
 
 > **Status**: Sprint 3 engineering complete (hybrid JSONB typed catalog & attribute sets, simple products with draft deletion / soft archival, dated promotions `WITHOUT OVERLAPS` & direct 30-day Omnibus pricing, GPSR / unit pricing / Art. L221-28, `ltree` categories with `a_lock_tree` & automatic 301 redirects on rename/move, `MediaStorage` + lossy WebP pipeline & drag-and-drop gallery, **Meilisearch CE** async indexing + instant storefront search bar, enriched demo fixture & one-command `npm run dev`). Storefront brand identity & design system are scheduled in a dedicated design session before Sprint 4.  
-> **Legal Disclaimer**: Cuppedo is designed around French and European e-commerce regulations, but its authors are not legal or tax counsel. Every merchant deploying Cuppedo in production remains responsible for legal validation, tax compliance, and French cash-register software rules (*BOI-TVA-DECLA-30-10-30*).
+> **Legal Disclaimer**: Gelyan is designed around French and European e-commerce regulations, but its authors are not legal or tax counsel. Every merchant deploying Gelyan in production remains responsible for legal validation, tax compliance, and French cash-register software rules (*BOI-TVA-DECLA-30-10-30*).
 
 ---
 
@@ -15,7 +15,7 @@
 - **Rust Reliability & Performance**: Compile-time verified SQL (`sqlx` + `time`/`jiff`, zero unmaintained `chrono`), zero floating-point money (`rust_decimal` with centralized commercial rounding `MidpointAwayFromZero` and `Money::display()`), atomic anti-overselling reservations in deterministic product order, and 3-phase idempotent order placement.
 - **Zero-Bloat Native Infrastructure**: Runs natively on a compiled Rust binary + **PostgreSQL 18+** + **Meilisearch Community Edition** (native Rust binary, MIT) + Node.js SSR for the storefront. **Zero Docker required.**
 - **API-First & Anti-Waterfall**: OpenAPI 3.1 contract (`utoipa` 6) auto-generating both a framework-agnostic `fetch` SDK (`packages/sdk-core`) and an Angular v22 `httpResource` SDK (`packages/sdk-angular`) via **Orval 8**, with single-request cookieless SSR resolution (`GET /api/store/v1/resolve?path=...`).
-- **Rust-Native Extensibility**: Static Cargo crate composition via a zero-Axum stable trait crate (`cuppedo-ext`) and **declarative module configuration** rendered automatically in the Angular v22 Admin UI.
+- **Rust-Native Extensibility**: Static Cargo crate composition via a zero-Axum stable trait crate (`gelyan-ext`) and **declarative module configuration** rendered automatically in the Angular v22 Admin UI.
 
 ---
 
@@ -25,7 +25,7 @@
 | :--- | :--- |
 | **Backend** | Rust · Tokio · Axum · `sqlx` 0.9 · `utoipa` 6 · `rust_decimal` · `time` + `jiff` |
 | **Database** | PostgreSQL 18+ (`uuidv7()`, `WITHOUT OVERLAPS`, `JSONB`, `ltree`, `pg_trgm`) |
-| **Search & Facets** | **Meilisearch Community Edition** (native Rust binary, MIT) via `cuppedo-search-meilisearch` |
+| **Search & Facets** | **Meilisearch Community Edition** (native Rust binary, MIT) via `gelyan-search-meilisearch` |
 | **SDK Contract** | OpenAPI 3.1 → **Orval 8** (`packages/sdk-core` + `packages/sdk-angular`, TypeScript `~6.0`) |
 | **Admin UI** | Angular v22 · Angular Material & CDK v22 (MIT) · Tailwind CSS · Vitest |
 | **Storefront (v1.0)** | Angular v22 SSR (`@angular/ssr`, incremental hydration) · Tailwind CSS |

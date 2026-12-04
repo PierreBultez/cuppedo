@@ -1,0 +1,32 @@
+[package]
+name = "gelyan-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Axum HTTP layer, RFC 9457 Problem Details, ApiModuleExtension, and utoipa 6 OpenAPI contract for Gelyan"
+
+[dependencies]
+axum.workspace = true
+gelyan-core.workspace = true
+gelyan-ext.workspace = true
+gelyan-types.workspace = true
+http.workspace = true
+ipnet.workspace = true
+rust_decimal.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+time.workspace = true
+tokio.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+utoipa.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+gelyan-payment-bank-transfer.workspace = true
+gelyan-search-meilisearch.workspace = true
+image.workspace = true
+tokio.workspace = true

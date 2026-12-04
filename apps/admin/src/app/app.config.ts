@@ -10,7 +10,7 @@ import {
   ADMIN_NAV_ROUTES,
   type AdminNavRouteExtension,
   flattenAdminExtensions,
-} from '@cuppedo/admin-sdk';
+} from '@gelyan/admin-sdk';
 
 import { routes } from './app.routes';
 import { adminAuthGuard } from './core/admin-auth.guard';

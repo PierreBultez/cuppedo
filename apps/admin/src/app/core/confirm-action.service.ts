@@ -22,7 +22,7 @@ export interface ConfirmActionOptions {
 }
 
 @Component({
-  selector: 'cup-confirm-action-dialog',
+  selector: 'gelyan-confirm-action-dialog',
   imports: [MatButtonModule, MatDialogActions, MatDialogContent, MatDialogTitle],
   template: `
     <h2 mat-dialog-title>{{ data.title }}</h2>

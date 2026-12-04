@@ -1,0 +1,372 @@
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
+
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gelyan_api::{AppState, AppStateConfig, DEFAULT_TRUSTED_PROXIES, TrustedProxies};
+use gelyan_core::{AsyncWorker, ConfigService, LocalMediaStorage, MasterKey, WorkerConfig};
+use gelyan_ext::{GelyanBuilder, GelyanModule};
+use gelyan_payment_bank_transfer::{BankTransferConfig, BankTransferProvider};
+use gelyan_search_meilisearch::{MeilisearchConfig, MeilisearchEngine};
+use gelyan_types::GelyanError;
+use tokio::net::TcpListener;
+use tracing_subscriber::EnvFilter;
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    let _ = dotenvy::dotenv();
+    init_tracing();
+
+    match serve().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            tracing::error!(error = %err, "gelyan-server terminated with error");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn init_tracing() {
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("info,gelyan=debug,tower_http=info"));
+    let log_format = std::env::var("GELYAN_LOG_FORMAT").unwrap_or_else(|_| "json".to_owned());
+
+    if log_format.eq_ignore_ascii_case("pretty") {
+        tracing_subscriber::fmt().with_env_filter(filter).init();
+    } else {
+        tracing_subscriber::fmt()
+            .json()
+            .with_current_span(true)
+            .with_span_list(false)
+            .with_env_filter(filter)
+            .init();
+    }
+}
+
+fn parse_bool_env(raw: Option<String>, default: bool) -> bool {
+    match raw.as_deref().map(str::trim) {
+        Some(v) if !v.is_empty() => matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"),
+        _ => default,
+    }
+}
+
+fn load_master_key<F>(demo_mode: bool, get_env: F) -> Result<MasterKey, GelyanError>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    match get_env("GELYAN_MASTER_KEY")
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => MasterKey::parse(raw),
+        None if demo_mode => {
+            tracing::warn!(
+                "GELYAN_DEMO_MODE=true without GELYAN_MASTER_KEY: generating ephemeral dev master key (secrets will not survive restart)"
+            );
+            Ok(MasterKey::generate())
+        }
+        None => Err(GelyanError::Validation {
+            code: "missing_master_key".to_owned(),
+            message: "GELYAN_MASTER_KEY must be set outside GELYAN_DEMO_MODE=true (64 hex chars or 32-byte base64)".to_owned(),
+            fields: BTreeMap::new(),
+        }),
+    }
+}
+
+fn build_bank_transfer_provider<F>(
+    demo_mode: bool,
+    get_env: F,
+) -> Result<BankTransferProvider, GelyanError>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let mut cfg = if demo_mode {
+        BankTransferConfig::demo_defaults()
+    } else {
+        BankTransferConfig::unconfigured()
+    };
+
+    if let Some(v) = get_env("GELYAN_BANK_TRANSFER_ENABLED")
+        && !v.trim().is_empty()
+    {
+        cfg.enabled = matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes");
+    }
+    if let Some(v) = get_env("GELYAN_BANK_TRANSFER_ACCOUNT_HOLDER")
+        && !v.trim().is_empty()
+    {
+        cfg.account_holder = v;
+    }
+    if let Some(v) = get_env("GELYAN_BANK_TRANSFER_BANK_NAME")
+        && !v.trim().is_empty()
+    {
+        cfg.bank_name = v;
+    }
+    if let Some(v) = get_env("GELYAN_BANK_TRANSFER_IBAN")
+        && !v.trim().is_empty()
+    {
+        cfg.iban = v;
+    }
+    if let Some(v) = get_env("GELYAN_BANK_TRANSFER_BIC")
+        && !v.trim().is_empty()
+    {
+        cfg.bic = v;
+    }
+    if let Some(v) = get_env("GELYAN_BANK_TRANSFER_EXPIRATION_DAYS")
+        && let Ok(days) = v.trim().parse::<i64>()
+    {
+        cfg.expiration_days = days;
+    }
+    if let Some(v) = get_env("GELYAN_BANK_TRANSFER_INSTRUCTIONS")
+        && !v.trim().is_empty()
+    {
+        cfg.instructions_i18n = v;
+    }
+
+    BankTransferProvider::new(cfg)
+}
+
+fn resolve_admin_static_dir<F>(get_env: F) -> Option<PathBuf>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    if let Some(raw) = get_env("GELYAN_ADMIN_STATIC_DIR") {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
+            return None;
+        }
+        return Some(PathBuf::from(trimmed));
+    }
+    let default_dir = PathBuf::from("dist/admin/browser");
+    if default_dir.is_dir() {
+        Some(default_dir)
+    } else {
+        None
+    }
+}
+
+async fn serve() -> Result<(), GelyanError> {
+    let database_url = std::env::var("DATABASE_URL").map_err(|_| GelyanError::Validation {
+        code: "missing_database_url".to_owned(),
+        message: "DATABASE_URL environment variable must be set".to_owned(),
+        fields: BTreeMap::new(),
+    })?;
+
+    let bind_raw =
+        std::env::var("GELYAN_BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
+    let bind_addr: SocketAddr = bind_raw.parse().map_err(|err| GelyanError::Validation {
+        code: "invalid_bind_addr".to_owned(),
+        message: format!("invalid GELYAN_BIND_ADDR '{bind_raw}': {err}"),
+        fields: BTreeMap::new(),
+    })?;
+
+    let demo_mode = parse_bool_env(std::env::var("GELYAN_DEMO_MODE").ok(), false);
+    let cookie_secure = parse_bool_env(
+        std::env::var("GELYAN_COOKIE_SECURE").ok(),
+        !bind_addr.ip().is_loopback(),
+    );
+    let trusted_proxies_raw = std::env::var("GELYAN_TRUSTED_PROXIES")
+        .unwrap_or_else(|_| DEFAULT_TRUSTED_PROXIES.to_owned());
+    let trusted_proxies = TrustedProxies::parse(&trusted_proxies_raw)?;
+
+    let master_key = load_master_key(demo_mode, |k| std::env::var(k).ok())?;
+    let bank_transfer_base = build_bank_transfer_provider(demo_mode, |k| std::env::var(k).ok())?;
+    if demo_mode && std::env::var("GELYAN_BANK_TRANSFER_IBAN").is_err() {
+        tracing::warn!(
+            "GELYAN_DEMO_MODE=true without explicit bank transfer env vars: using synthetic demo IBAN/BIC"
+        );
+    }
+
+    let meilisearch = Arc::new(MeilisearchEngine::new(MeilisearchConfig {
+        base_url: std::env::var("MEILISEARCH_URL")
+            .unwrap_or_else(|_| "http://127.0.0.1:7700".to_owned()),
+        api_key: std::env::var("MEILISEARCH_API_KEY")
+            .ok()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty()),
+    }));
+
+    let pool = gelyan_core::connect_pool(&database_url, 16).await?;
+
+    // Collect validated ConfigSectionSchemas from registered modules to wire ConfigService first.
+    let mut schemas = Vec::new();
+    schemas.extend(bank_transfer_base.config_sections());
+    schemas.extend(meilisearch.config_sections());
+    let config_service = Arc::new(ConfigService::new(pool.clone(), master_key, schemas)?);
+
+    // Wire Bank Transfer provider to the live multi-scope ConfigService.
+    let bank_transfer = Arc::new(bank_transfer_base.with_config_resolver(config_service.clone()));
+
+    let media_dir = std::env::var("GELYAN_MEDIA_DIR")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| PathBuf::from("var/media"), PathBuf::from);
+    let media_storage = Arc::new(LocalMediaStorage::new(media_dir.clone()));
+
+    let registry = Arc::new(
+        GelyanBuilder::new()
+            .register_module(bank_transfer.clone())
+            .register_payment_provider(bank_transfer)
+            .register_module(meilisearch.clone())
+            .with_search_engine(meilisearch)
+            .with_media_storage(media_storage)
+            .build()?,
+    );
+
+    let state = AppState::new(
+        pool.clone(),
+        registry.clone(),
+        config_service,
+        AppStateConfig {
+            demo_mode,
+            trusted_proxies,
+            cookie_secure,
+            ..AppStateConfig::default()
+        },
+    );
+
+    let admin_static_dir = resolve_admin_static_dir(|k| std::env::var(k).ok());
+    let app = gelyan_api::build_app_router(state, &[], admin_static_dir.clone());
+
+    let listener = TcpListener::bind(bind_addr)
+        .await
+        .map_err(|err| GelyanError::Internal {
+            message: format!("failed to bind {bind_addr}: {err}"),
+        })?;
+
+    let worker_enabled = parse_bool_env(std::env::var("GELYAN_WORKER_ENABLED").ok(), true);
+    let poll_ms = std::env::var("GELYAN_WORKER_POLL_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(1_000)
+        .max(50);
+    let expiry_sweep_secs = std::env::var("GELYAN_EXPIRY_SWEEP_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(60)
+        .max(5);
+
+    tracing::info!(
+        bind_addr = %bind_addr,
+        demo_mode,
+        cookie_secure,
+        worker_enabled,
+        admin_static_dir = ?admin_static_dir,
+        modules_count = registry.modules().len(),
+        "gelyan-server started"
+    );
+
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        shutdown_signal().await;
+        let _ = shutdown_tx.send(true);
+    });
+
+    let mut http_shutdown_rx = shutdown_rx.clone();
+    let http_srv = async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(async move {
+            let _ = http_shutdown_rx.wait_for(|v| *v).await;
+        })
+        .await
+        .map_err(|err| GelyanError::Internal {
+            message: format!("HTTP server error: {err}"),
+        })
+    };
+
+    if worker_enabled {
+        let worker_cfg = WorkerConfig {
+            poll_interval: Duration::from_millis(poll_ms),
+            expiry_sweep_interval: Duration::from_secs(expiry_sweep_secs),
+            ..WorkerConfig::default()
+        };
+        let worker = AsyncWorker::new(pool, worker_cfg, &registry);
+        let worker_task = worker.run(shutdown_rx);
+        tokio::try_join!(http_srv, worker_task)?;
+    } else {
+        http_srv.await?;
+    }
+
+    Ok(())
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sig) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            let _ = sig.recv().await;
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => {},
+        () = terminate => {},
+    }
+
+    tracing::info!("shutdown signal received, draining connections and worker");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_demo_server_refuses_unconfigured_enabled_bank_transfer() {
+        let err = build_bank_transfer_provider(false, |_| None).unwrap_err();
+        match err {
+            GelyanError::Validation { code, .. } => {
+                assert_eq!(code, "invalid_bank_transfer_config");
+            }
+            other => panic!("expected Validation error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn non_demo_server_allows_explicitly_disabled_bank_transfer() {
+        let provider = build_bank_transfer_provider(false, |key| match key {
+            "GELYAN_BANK_TRANSFER_ENABLED" => Some("false".to_owned()),
+            _ => None,
+        })
+        .expect("disabled bank transfer should pass config validation");
+        assert!(!provider.config().enabled);
+    }
+
+    #[test]
+    fn demo_mode_provides_synthetic_demo_bank_transfer_defaults() {
+        let provider = build_bank_transfer_provider(true, |_| None)
+            .expect("demo mode should supply synthetic bank transfer defaults");
+        assert!(provider.config().enabled);
+        assert_eq!(provider.config().bic, "CUPPFR00XXX");
+    }
+
+    #[test]
+    fn non_demo_server_requires_valid_master_key() {
+        let err = load_master_key(false, |_| None).unwrap_err();
+        assert!(
+            matches!(err, GelyanError::Validation { code, .. } if code == "missing_master_key")
+        );
+
+        let valid_hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        assert!(load_master_key(false, |_| Some(valid_hex.to_owned())).is_ok());
+
+        // Demo mode falls back to ephemeral key cleanly
+        assert!(load_master_key(true, |_| None).is_ok());
+    }
+}

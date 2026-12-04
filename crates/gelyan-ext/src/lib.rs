@@ -1,0 +1,917 @@
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
+
+//! Stable, zero-Axum extension contracts for Gelyan modules.
+//!
+//! Domain crates (payment providers, shipping carriers, search engines, media storage,
+//! email transports, e-invoicing connectors) implement traits from this crate without
+//! coupling to Axum or any HTTP framework.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use gelyan_types::{ConfigSectionSchema, GelyanError, Money, Scope};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// Core descriptor implemented by every Gelyan module crate.
+pub trait GelyanModule: Send + Sync {
+    /// Stable snake_case identifier (e.g. `bank_transfer`, `search_meilisearch`).
+    fn id(&self) -> &'static str;
+
+    /// Human-readable display name.
+    fn name(&self) -> &'static str;
+
+    /// Semantic version of the module.
+    fn version(&self) -> &'static str;
+
+    /// Declarative configuration sections automatically rendered in the Admin UI.
+    fn config_sections(&self) -> Vec<ConfigSectionSchema> {
+        Vec::new()
+    }
+}
+
+/// Zero-Axum, zero-SQLx configuration reader passed to modules that read live
+/// multi-scope settings (`Store -> Channel -> Global -> Rust schema default`).
+#[async_trait]
+pub trait ConfigResolver: Send + Sync {
+    /// Resolve a non-secret configuration value for the given scope, falling back to the
+    /// field's schema `default_value` when no explicit row exists.
+    async fn get_value(
+        &self,
+        scope: Scope,
+        module_id: &str,
+        path: &str,
+    ) -> Result<Option<serde_json::Value>, GelyanError>;
+
+    /// Return only the EXPLICIT non-secret values stored for `module_id`, resolved with
+    /// `Store -> Channel -> Global` precedence, keyed by field path.
+    ///
+    /// Unlike [`Self::get_value`], schema `default_value`s are NEVER included: modules holding a
+    /// startup configuration (env vars, demo mode) must layer these explicit overrides on top of
+    /// it rather than letting schema defaults silently replace it. Implementations should resolve
+    /// the whole module in a single round-trip.
+    async fn get_module_values(
+        &self,
+        scope: Scope,
+        module_id: &str,
+    ) -> Result<std::collections::BTreeMap<String, serde_json::Value>, GelyanError>;
+
+    /// Resolve and decrypt a `Secret` configuration value for the given scope.
+    async fn get_secret(
+        &self,
+        scope: Scope,
+        module_id: &str,
+        path: &str,
+    ) -> Result<Option<String>, GelyanError>;
+}
+
+/// Context passed to a [`PaymentProvider`] during Phase 2 of `PlaceOrder`
+/// (always executed strictly outside any SQL transaction).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaymentInitiationContext {
+    pub order_id: Uuid,
+    pub order_number: String,
+    pub channel_id: Uuid,
+    pub store_id: Uuid,
+    pub attempt_number: i32,
+    pub grand_total: Money,
+    pub currency_minor_units: u32,
+}
+
+/// Offline wire-transfer instructions displayed to the shopper after placing an order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BankTransferInstructions {
+    pub account_holder: String,
+    pub bank_name: String,
+    pub iban: String,
+    pub bic: String,
+    /// Mandatory wire reference (`order_number`, e.g. `ORD-2026-000001`).
+    pub reference: String,
+    /// Formatted amount string produced via `Money::display_with_minor_units()`.
+    pub amount_display: String,
+    /// ISO 4217 currency code.
+    pub currency: String,
+    /// Human-readable payment instructions shown on confirmation.
+    pub instructions: String,
+}
+
+/// Outcome returned by [`PaymentProvider::initiate_payment`] during Phase 2.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaymentInitiationResult {
+    /// Optional external transaction/session identifier (e.g. Stripe `cs_...`).
+    pub provider_transaction_id: Option<String>,
+    /// Optional hosted redirect URL (Stripe Checkout Sessions in Sprint 4).
+    pub redirect_url: Option<String>,
+    /// Optional bank transfer instructions (Bank Transfer in Sprint 1).
+    pub bank_transfer_instructions: Option<BankTransferInstructions>,
+    /// Structured provider metadata persisted on `order_payments.metadata`.
+    pub metadata: serde_json::Value,
+}
+
+/// Payment provider extension trait (implemented by `gelyan-payment-*` crates).
+#[async_trait]
+pub trait PaymentProvider: Send + Sync {
+    /// Stable provider code stored in `order_payments.provider_code`.
+    fn code(&self) -> &'static str;
+
+    /// Human-readable payment method title.
+    fn title(&self) -> &str;
+
+    /// Whether the payment provider is currently enabled.
+    fn is_enabled(&self) -> bool {
+        true
+    }
+
+    /// Default order expiration window in seconds applied during Phase 1 (`orders.expires_at`).
+    fn order_expiration_seconds(&self) -> i64;
+
+    /// Scope-aware enabled check (defaults to [`Self::is_enabled`]).
+    async fn is_enabled_for_scope(
+        &self,
+        _channel_id: Uuid,
+        _store_id: Uuid,
+    ) -> Result<bool, GelyanError> {
+        Ok(self.is_enabled())
+    }
+
+    /// Scope-aware payment title resolution (defaults to [`Self::title`]).
+    async fn resolve_title(
+        &self,
+        _channel_id: Uuid,
+        _store_id: Uuid,
+    ) -> Result<String, GelyanError> {
+        Ok(self.title().to_owned())
+    }
+
+    /// Scope-aware unpaid order expiration window in seconds (defaults to [`Self::order_expiration_seconds`]).
+    async fn resolve_order_expiration_seconds(
+        &self,
+        _channel_id: Uuid,
+        _store_id: Uuid,
+    ) -> Result<i64, GelyanError> {
+        Ok(self.order_expiration_seconds())
+    }
+
+    /// Execute Phase 2 payment initiation outside any SQL transaction.
+    ///
+    /// Bank Transfer performs zero external HTTP calls and never marks an order paid;
+    /// Stripe creates a Checkout Session with per-attempt idempotency (Sprint 4).
+    async fn initiate_payment(
+        &self,
+        ctx: &PaymentInitiationContext,
+    ) -> Result<PaymentInitiationResult, GelyanError>;
+}
+
+/// Out-of-home pick-up point / relay location descriptor (French/EU relay delivery, P1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PickupPoint {
+    pub id: String,
+    pub carrier_code: String,
+    pub name: String,
+    pub street_line1: String,
+    pub city: String,
+    pub postcode: String,
+    pub country_code: String,
+}
+
+/// Shipping carrier extension trait (implemented by `gelyan-shipping-*` crates).
+#[async_trait]
+pub trait ShippingCarrier: Send + Sync {
+    /// Stable carrier code stored in `carts` / `orders`.
+    fn code(&self) -> &'static str;
+
+    /// Human-readable carrier name.
+    fn title(&self) -> &'static str;
+
+    /// Whether this carrier supports out-of-home pick-up points / relays.
+    fn supports_pickup_points(&self) -> bool {
+        false
+    }
+}
+
+/// Indexed catalog document for store-scoped search engines (e.g. Meilisearch CE).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchDocument {
+    pub product_id: Uuid,
+    pub sku: String,
+    pub name: String,
+    pub slug: String,
+    /// Canonical storefront path (e.g. `hoodie-essentiel-gelyan-noir`).
+    #[serde(default)]
+    pub path: String,
+    /// Short localized product teaser.
+    #[serde(default)]
+    pub short_description: Option<String>,
+    /// Integer minor units for deterministic range filtering and sorting.
+    pub price_minor: i64,
+    /// Pre-formatted commercial price string produced by `Money::display()`.
+    pub price_display: String,
+    /// ISO 4217 currency code.
+    pub currency: String,
+    /// Stock availability flag (never exposes exact warehouse quantity).
+    #[serde(default)]
+    pub in_stock: bool,
+    /// Assigned category UUIDs for filtering.
+    #[serde(default)]
+    pub category_ids: Vec<Uuid>,
+    /// Localized category names for full-text search.
+    #[serde(default)]
+    pub category_names: Vec<String>,
+    /// Optional primary image public path (e.g. `/media/products/.../main.webp`).
+    #[serde(default)]
+    pub image_url: Option<String>,
+    /// Flattened filterable & searchable attributes.
+    pub attributes: serde_json::Value,
+}
+
+/// Index-level settings synchronized from `attribute_definitions` (`is_searchable`, `is_filterable`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SearchIndexSettings {
+    pub searchable_attributes: Vec<String>,
+    pub filterable_attributes: Vec<String>,
+    pub sortable_attributes: Vec<String>,
+}
+
+/// Storefront search request parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SearchQuery {
+    pub store_code: String,
+    pub query: String,
+    pub limit: usize,
+    pub offset: usize,
+}
+
+/// Storefront search response payload.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SearchResults {
+    pub hits: Vec<SearchDocument>,
+    pub estimated_total_hits: usize,
+}
+
+/// Search engine extension trait (`gelyan-search-meilisearch` in P0/P1, optional OpenSearch in P2).
+#[async_trait]
+pub trait SearchEngine: Send + Sync {
+    /// Synchronize searchable, filterable, and sortable attributes for a store index.
+    async fn configure_index(
+        &self,
+        _store_code: &str,
+        _settings: &SearchIndexSettings,
+    ) -> Result<(), GelyanError> {
+        Ok(())
+    }
+
+    /// Index or update a batch of documents for a specific store code.
+    async fn upsert_documents(
+        &self,
+        store_code: &str,
+        documents: &[SearchDocument],
+    ) -> Result<(), GelyanError>;
+
+    /// Delete documents by product ID from a store index.
+    async fn delete_documents(
+        &self,
+        store_code: &str,
+        product_ids: &[Uuid],
+    ) -> Result<(), GelyanError>;
+
+    /// Remove all documents from a store index before a full reindex.
+    async fn clear_index(&self, _store_code: &str) -> Result<(), GelyanError> {
+        Ok(())
+    }
+
+    /// Execute a storefront search query.
+    async fn search(&self, query: &SearchQuery) -> Result<SearchResults, GelyanError>;
+}
+
+/// No-op [`SearchEngine`] test double for unit and integration tests without a live Meilisearch daemon.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoopSearchEngine;
+
+#[async_trait]
+impl SearchEngine for NoopSearchEngine {
+    async fn configure_index(
+        &self,
+        _store_code: &str,
+        _settings: &SearchIndexSettings,
+    ) -> Result<(), GelyanError> {
+        Ok(())
+    }
+
+    async fn upsert_documents(
+        &self,
+        _store_code: &str,
+        _documents: &[SearchDocument],
+    ) -> Result<(), GelyanError> {
+        Ok(())
+    }
+
+    async fn delete_documents(
+        &self,
+        _store_code: &str,
+        _product_ids: &[Uuid],
+    ) -> Result<(), GelyanError> {
+        Ok(())
+    }
+
+    async fn clear_index(&self, _store_code: &str) -> Result<(), GelyanError> {
+        Ok(())
+    }
+
+    async fn search(&self, _query: &SearchQuery) -> Result<SearchResults, GelyanError> {
+        Ok(SearchResults::default())
+    }
+}
+
+/// Binary media storage trait (local disk in P0, S3/R2 in P2).
+#[async_trait]
+pub trait MediaStorage: Send + Sync {
+    async fn put(
+        &self,
+        storage_key: &str,
+        bytes: Vec<u8>,
+        mime_type: &str,
+    ) -> Result<(), GelyanError>;
+
+    async fn get(&self, storage_key: &str) -> Result<Option<Vec<u8>>, GelyanError>;
+
+    async fn delete(&self, storage_key: &str) -> Result<(), GelyanError>;
+}
+
+/// Transactional email message payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmailMessage {
+    pub to: String,
+    pub subject: String,
+    pub text_body: String,
+    pub html_body: Option<String>,
+}
+
+/// Transactional email transport trait (`lettre` in P1; suppressed in Demo Mode).
+#[async_trait]
+pub trait EmailTransport: Send + Sync {
+    async fn send(&self, message: &EmailMessage) -> Result<(), GelyanError>;
+}
+
+/// E-invoicing PA / PDP connector trait (DGFiP v3.2 / AFNOR XP Z12-013 target).
+#[async_trait]
+pub trait EInvoicingProvider: Send + Sync {
+    fn code(&self) -> &'static str;
+}
+
+/// Mutable hook context passed to [`CartHook::after_recalculate`].
+///
+/// Modules may inspect recalculated cart totals and attach namespaced payloads under
+/// `extension_data[module_id]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CartHookContext {
+    pub cart_id: Uuid,
+    pub channel_id: Uuid,
+    pub store_id: Uuid,
+    pub destination_country: String,
+    pub item_count: usize,
+    pub grand_total: Money,
+    pub extension_data: serde_json::Value,
+}
+
+impl CartHookContext {
+    /// Write a namespaced payload under `extension_data[module_id]`.
+    pub fn set_module_data(&mut self, module_id: &str, payload: serde_json::Value) {
+        if !self.extension_data.is_object() {
+            self.extension_data = serde_json::json!({});
+        }
+        if let Some(obj) = self.extension_data.as_object_mut() {
+            obj.insert(module_id.to_owned(), payload);
+        }
+    }
+}
+
+/// Lifecycle hook invoked during cart recalculation.
+///
+/// **Contract**: hooks run INSIDE the cart's SQL transaction (row lock + pooled connection held),
+/// so they MUST be pure in-memory logic: no HTTP, SMTP, file, or database I/O. The core enforces a
+/// 2-second timeout and rejects writes outside `extension_data[<hook id>]` (use
+/// `ctx.set_module_data(self.id(), …)`). Defer any external work to an [`OrderEventSubscriber`].
+#[async_trait]
+pub trait CartHook: Send + Sync {
+    fn id(&self) -> &'static str;
+
+    /// Invoked after cart totals are recalculated; may validate rules or enrich `extension_data`.
+    async fn after_recalculate(&self, _ctx: &mut CartHookContext) -> Result<(), GelyanError> {
+        Ok(())
+    }
+}
+
+/// Mutable hook context passed to [`CheckoutHook::before_place_order`].
+///
+/// Modules may enforce custom checkout pre-conditions or attach namespaced payloads under
+/// `extension_data[module_id]` that are persisted atomically on `orders.extension_data`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckoutHookContext {
+    pub cart_id: Uuid,
+    pub channel_id: Uuid,
+    pub store_id: Uuid,
+    pub customer_email: String,
+    pub payment_provider_code: String,
+    pub grand_total: Money,
+    pub extension_data: serde_json::Value,
+}
+
+impl CheckoutHookContext {
+    /// Write a namespaced payload under `extension_data[module_id]`.
+    pub fn set_module_data(&mut self, module_id: &str, payload: serde_json::Value) {
+        if !self.extension_data.is_object() {
+            self.extension_data = serde_json::json!({});
+        }
+        if let Some(obj) = self.extension_data.as_object_mut() {
+            obj.insert(module_id.to_owned(), payload);
+        }
+    }
+}
+
+/// Lifecycle hook invoked during checkout validation before Phase 1 commits the order.
+///
+/// **Contract**: runs INSIDE `PlaceOrder` Phase 1 (cart row lock held, before stock reservation),
+/// so it MUST NOT perform external I/O (AGENTS.md: never call external APIs inside a SQL
+/// transaction). The core enforces a 2-second timeout and namespacing on
+/// `extension_data[<hook id>]`. External calls belong in an [`OrderEventSubscriber`].
+#[async_trait]
+pub trait CheckoutHook: Send + Sync {
+    fn id(&self) -> &'static str;
+
+    /// Invoked prior to committing an order; returning `Err` aborts checkout cleanly.
+    async fn before_place_order(&self, _ctx: &mut CheckoutHookContext) -> Result<(), GelyanError> {
+        Ok(())
+    }
+}
+
+/// Domain order event kinds emitted via the transactional `async_jobs` outbox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrderEventKind {
+    Placed,
+    Paid,
+    Canceled,
+    Expired,
+}
+
+impl OrderEventKind {
+    /// Parse an outbox `async_jobs.job_type` string into an [`OrderEventKind`].
+    #[must_use]
+    pub fn from_job_type(job_type: &str) -> Option<Self> {
+        match job_type {
+            "order.placed" => Some(Self::Placed),
+            "order.paid" => Some(Self::Paid),
+            "order.canceled" => Some(Self::Canceled),
+            "order.expired" => Some(Self::Expired),
+            _ => None,
+        }
+    }
+
+    /// Canonical `async_jobs.job_type` string for this event.
+    #[must_use]
+    pub const fn job_type(self) -> &'static str {
+        match self {
+            Self::Placed => "order.placed",
+            Self::Paid => "order.paid",
+            Self::Canceled => "order.canceled",
+            Self::Expired => "order.expired",
+        }
+    }
+}
+
+/// Domain order event dispatched asynchronously to registered [`OrderEventSubscriber`]s.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrderEvent {
+    pub kind: OrderEventKind,
+    pub order_id: Uuid,
+    pub order_number: String,
+    pub payload: serde_json::Value,
+}
+
+/// Subscriber invoked asynchronously on domain order events from the `SKIP LOCKED` worker.
+///
+/// **Delivery is at-least-once**: if any subscriber fails (or the worker crashes mid-job), the
+/// event is redelivered to EVERY subscriber on retry. Implementations MUST be idempotent, e.g. by
+/// deduplicating on `(order_id, kind)` before sending an email or calling an external system.
+#[async_trait]
+pub trait OrderEventSubscriber: Send + Sync {
+    fn id(&self) -> &'static str;
+
+    /// Handle an order lifecycle event; returning `Err` schedules exponential-backoff retry.
+    async fn on_order_event(&self, _event: &OrderEvent) -> Result<(), GelyanError> {
+        Ok(())
+    }
+}
+
+/// Immutable, validated registry of all registered Gelyan modules, providers, schemas, and hooks.
+///
+/// Constructed via [`GelyanBuilder::build`], which guarantees every [`ConfigSectionSchema`]
+/// passes [`ConfigSectionSchema::validate`] and rejects duplicate IDs at startup.
+#[derive(Default)]
+pub struct GelyanRegistry {
+    modules: Vec<Arc<dyn GelyanModule>>,
+    config_sections: Vec<ConfigSectionSchema>,
+    payment_providers: BTreeMap<&'static str, Arc<dyn PaymentProvider>>,
+    shipping_carriers: BTreeMap<&'static str, Arc<dyn ShippingCarrier>>,
+    search_engine: Option<Arc<dyn SearchEngine>>,
+    media_storage: Option<Arc<dyn MediaStorage>>,
+    cart_hooks: Vec<Arc<dyn CartHook>>,
+    checkout_hooks: Vec<Arc<dyn CheckoutHook>>,
+    order_event_subscribers: Vec<Arc<dyn OrderEventSubscriber>>,
+}
+
+impl std::fmt::Debug for GelyanRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let module_ids: Vec<&str> = self.modules.iter().map(|m| m.id()).collect();
+        let payment_codes: Vec<&str> = self.payment_providers.keys().copied().collect();
+        let carrier_codes: Vec<&str> = self.shipping_carriers.keys().copied().collect();
+        f.debug_struct("GelyanRegistry")
+            .field("modules", &module_ids)
+            .field("config_sections_count", &self.config_sections.len())
+            .field("payment_providers", &payment_codes)
+            .field("shipping_carriers", &carrier_codes)
+            .field("cart_hooks_count", &self.cart_hooks.len())
+            .field("checkout_hooks_count", &self.checkout_hooks.len())
+            .field(
+                "order_event_subscribers_count",
+                &self.order_event_subscribers.len(),
+            )
+            .finish()
+    }
+}
+
+impl GelyanRegistry {
+    /// All registered module descriptors in registration order.
+    #[must_use]
+    pub fn modules(&self) -> &[Arc<dyn GelyanModule>] {
+        &self.modules
+    }
+
+    /// All validated declarative configuration sections across registered modules.
+    #[must_use]
+    pub fn config_sections(&self) -> &[ConfigSectionSchema] {
+        &self.config_sections
+    }
+
+    /// Look up a registered payment provider by its stable code (e.g. `"bank_transfer"`).
+    #[must_use]
+    pub fn payment_provider(&self, code: &str) -> Option<Arc<dyn PaymentProvider>> {
+        self.payment_providers.get(code).cloned()
+    }
+
+    /// Iterate over all registered payment providers.
+    pub fn payment_providers(&self) -> impl Iterator<Item = &Arc<dyn PaymentProvider>> {
+        self.payment_providers.values()
+    }
+
+    /// Look up a registered shipping carrier by its stable code.
+    #[must_use]
+    pub fn shipping_carrier(&self, code: &str) -> Option<Arc<dyn ShippingCarrier>> {
+        self.shipping_carriers.get(code).cloned()
+    }
+
+    /// Active search engine (if registered).
+    #[must_use]
+    pub fn search_engine(&self) -> Option<Arc<dyn SearchEngine>> {
+        self.search_engine.clone()
+    }
+
+    /// Active media storage backend (if registered).
+    #[must_use]
+    pub fn media_storage(&self) -> Option<Arc<dyn MediaStorage>> {
+        self.media_storage.clone()
+    }
+
+    /// Registered cart recalculation hooks in deterministic execution order.
+    #[must_use]
+    pub fn cart_hooks(&self) -> &[Arc<dyn CartHook>] {
+        &self.cart_hooks
+    }
+
+    /// Registered checkout validation hooks in deterministic execution order.
+    #[must_use]
+    pub fn checkout_hooks(&self) -> &[Arc<dyn CheckoutHook>] {
+        &self.checkout_hooks
+    }
+
+    /// Registered asynchronous order event subscribers.
+    #[must_use]
+    pub fn order_event_subscribers(&self) -> &[Arc<dyn OrderEventSubscriber>] {
+        &self.order_event_subscribers
+    }
+}
+
+/// Zero-Axum startup builder assembling and validating Gelyan modules, hooks, and config schemas.
+#[derive(Default)]
+pub struct GelyanBuilder {
+    modules: Vec<Arc<dyn GelyanModule>>,
+    payment_providers: Vec<Arc<dyn PaymentProvider>>,
+    shipping_carriers: Vec<Arc<dyn ShippingCarrier>>,
+    search_engine: Option<Arc<dyn SearchEngine>>,
+    media_storage: Option<Arc<dyn MediaStorage>>,
+    cart_hooks: Vec<Arc<dyn CartHook>>,
+    checkout_hooks: Vec<Arc<dyn CheckoutHook>>,
+    order_event_subscribers: Vec<Arc<dyn OrderEventSubscriber>>,
+}
+
+impl GelyanBuilder {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Register a [`GelyanModule`] descriptor (and its declarative [`ConfigSectionSchema`]s).
+    #[must_use]
+    pub fn register_module(mut self, module: Arc<dyn GelyanModule>) -> Self {
+        self.modules.push(module);
+        self
+    }
+
+    /// Register a [`PaymentProvider`] implementation.
+    #[must_use]
+    pub fn register_payment_provider(mut self, provider: Arc<dyn PaymentProvider>) -> Self {
+        self.payment_providers.push(provider);
+        self
+    }
+
+    /// Register a [`ShippingCarrier`] implementation.
+    #[must_use]
+    pub fn register_shipping_carrier(mut self, carrier: Arc<dyn ShippingCarrier>) -> Self {
+        self.shipping_carriers.push(carrier);
+        self
+    }
+
+    /// Register the active [`SearchEngine`] implementation.
+    #[must_use]
+    pub fn with_search_engine(mut self, engine: Arc<dyn SearchEngine>) -> Self {
+        self.search_engine = Some(engine);
+        self
+    }
+
+    /// Register the active [`MediaStorage`] implementation.
+    #[must_use]
+    pub fn with_media_storage(mut self, storage: Arc<dyn MediaStorage>) -> Self {
+        self.media_storage = Some(storage);
+        self
+    }
+
+    /// Register a [`CartHook`] invoked during cart recalculation.
+    #[must_use]
+    pub fn register_cart_hook(mut self, hook: Arc<dyn CartHook>) -> Self {
+        self.cart_hooks.push(hook);
+        self
+    }
+
+    /// Register a [`CheckoutHook`] invoked before `PlaceOrder` commits.
+    #[must_use]
+    pub fn register_checkout_hook(mut self, hook: Arc<dyn CheckoutHook>) -> Self {
+        self.checkout_hooks.push(hook);
+        self
+    }
+
+    /// Register an [`OrderEventSubscriber`] invoked asynchronously by the `SKIP LOCKED` worker.
+    #[must_use]
+    pub fn register_order_event_subscriber(
+        mut self,
+        subscriber: Arc<dyn OrderEventSubscriber>,
+    ) -> Self {
+        self.order_event_subscribers.push(subscriber);
+        self
+    }
+
+    /// Validate all module descriptors, declarative [`ConfigSectionSchema`]s, and uniqueness
+    /// invariants, returning an immutable [`GelyanRegistry`].
+    pub fn build(self) -> Result<GelyanRegistry, GelyanError> {
+        let mut seen_modules = BTreeSet::new();
+        let mut seen_paths: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut config_sections = Vec::new();
+
+        for module in &self.modules {
+            let mod_id = module.id();
+            if !seen_modules.insert(mod_id) {
+                return Err(GelyanError::Validation {
+                    code: "duplicate_module_id".to_owned(),
+                    message: format!("duplicate GelyanModule id '{mod_id}'"),
+                    fields: BTreeMap::new(),
+                });
+            }
+
+            for section in module.config_sections() {
+                if section.module_id != mod_id {
+                    let mut fields = BTreeMap::new();
+                    fields.insert(
+                        "module_id".to_owned(),
+                        vec![format!(
+                            "section module_id '{}' must match GelyanModule::id() '{mod_id}'",
+                            section.module_id
+                        )],
+                    );
+                    return Err(GelyanError::Validation {
+                        code: "invalid_config_schema".to_owned(),
+                        message: format!(
+                            "config section '{}' declares mismatched module_id '{}'",
+                            section.section_id, section.module_id
+                        ),
+                        fields,
+                    });
+                }
+
+                section.validate()?;
+
+                for field in &section.fields {
+                    if !seen_paths.insert((section.module_id.clone(), field.path.clone())) {
+                        let mut fields = BTreeMap::new();
+                        fields.insert(
+                            field.path.clone(),
+                            vec!["duplicate config path within module".to_owned()],
+                        );
+                        return Err(GelyanError::Validation {
+                            code: "invalid_config_schema".to_owned(),
+                            message: format!(
+                                "duplicate config field '{}.{}'",
+                                section.module_id, field.path
+                            ),
+                            fields,
+                        });
+                    }
+                }
+
+                config_sections.push(section);
+            }
+        }
+
+        let mut payment_providers = BTreeMap::new();
+        for provider in self.payment_providers {
+            let code = provider.code();
+            if payment_providers.insert(code, provider).is_some() {
+                return Err(GelyanError::Validation {
+                    code: "duplicate_payment_provider".to_owned(),
+                    message: format!("duplicate PaymentProvider code '{code}'"),
+                    fields: BTreeMap::new(),
+                });
+            }
+        }
+
+        let mut shipping_carriers = BTreeMap::new();
+        for carrier in self.shipping_carriers {
+            let code = carrier.code();
+            if shipping_carriers.insert(code, carrier).is_some() {
+                return Err(GelyanError::Validation {
+                    code: "duplicate_shipping_carrier".to_owned(),
+                    message: format!("duplicate ShippingCarrier code '{code}'"),
+                    fields: BTreeMap::new(),
+                });
+            }
+        }
+
+        let mut seen_cart_hooks = BTreeSet::new();
+        for hook in &self.cart_hooks {
+            if !seen_cart_hooks.insert(hook.id()) {
+                return Err(GelyanError::Validation {
+                    code: "duplicate_cart_hook".to_owned(),
+                    message: format!("duplicate CartHook id '{}'", hook.id()),
+                    fields: BTreeMap::new(),
+                });
+            }
+        }
+
+        let mut seen_checkout_hooks = BTreeSet::new();
+        for hook in &self.checkout_hooks {
+            if !seen_checkout_hooks.insert(hook.id()) {
+                return Err(GelyanError::Validation {
+                    code: "duplicate_checkout_hook".to_owned(),
+                    message: format!("duplicate CheckoutHook id '{}'", hook.id()),
+                    fields: BTreeMap::new(),
+                });
+            }
+        }
+
+        let mut seen_subscribers = BTreeSet::new();
+        for subscriber in &self.order_event_subscribers {
+            if !seen_subscribers.insert(subscriber.id()) {
+                return Err(GelyanError::Validation {
+                    code: "duplicate_order_event_subscriber".to_owned(),
+                    message: format!("duplicate OrderEventSubscriber id '{}'", subscriber.id()),
+                    fields: BTreeMap::new(),
+                });
+            }
+        }
+
+        Ok(GelyanRegistry {
+            modules: self.modules,
+            config_sections,
+            payment_providers,
+            shipping_carriers,
+            search_engine: self.search_engine,
+            media_storage: self.media_storage,
+            cart_hooks: self.cart_hooks,
+            checkout_hooks: self.checkout_hooks,
+            order_event_subscribers: self.order_event_subscribers,
+        })
+    }
+}
+
+/// Helper converting [`Money`] into `(price_minor, price_display)` for search indexing.
+#[must_use]
+pub fn money_to_search_price(money: Money, minor_units: u32) -> Option<(i64, String)> {
+    let minor = money.to_minor_units(minor_units)?;
+    let display = money.display_with_minor_units(minor_units);
+    Some((minor, display))
+}
+
+#[cfg(test)]
+mod tests {
+    use gelyan_types::{ConfigFieldSchema, ConfigFieldType, ScopeLevel};
+
+    use super::*;
+
+    struct BadSecretModule;
+    impl GelyanModule for BadSecretModule {
+        fn id(&self) -> &'static str {
+            "bad_secret"
+        }
+        fn name(&self) -> &'static str {
+            "Bad Secret"
+        }
+        fn version(&self) -> &'static str {
+            "0.1.0"
+        }
+        fn config_sections(&self) -> Vec<ConfigSectionSchema> {
+            vec![ConfigSectionSchema {
+                module_id: "bad_secret".to_owned(),
+                section_id: "main".to_owned(),
+                label: "Main".to_owned(),
+                description: None,
+                scope_level: ScopeLevel::Global,
+                fields: vec![ConfigFieldSchema {
+                    path: "secret_token".to_owned(),
+                    label: "Secret Token".to_owned(),
+                    description: None,
+                    field_type: ConfigFieldType::Secret,
+                    required: true,
+                    default_value: Some(serde_json::json!("leaked")),
+                    options: Vec::new(),
+                    min: None,
+                    max: None,
+                }],
+            }]
+        }
+    }
+
+    struct GoodModule;
+    impl GelyanModule for GoodModule {
+        fn id(&self) -> &'static str {
+            "good_mod"
+        }
+        fn name(&self) -> &'static str {
+            "Good Module"
+        }
+        fn version(&self) -> &'static str {
+            "0.1.0"
+        }
+        fn config_sections(&self) -> Vec<ConfigSectionSchema> {
+            vec![ConfigSectionSchema {
+                module_id: "good_mod".to_owned(),
+                section_id: "general".to_owned(),
+                label: "General".to_owned(),
+                description: None,
+                scope_level: ScopeLevel::Store,
+                fields: vec![ConfigFieldSchema {
+                    path: "enabled".to_owned(),
+                    label: "Enabled".to_owned(),
+                    description: None,
+                    field_type: ConfigFieldType::Boolean,
+                    required: false,
+                    default_value: Some(serde_json::json!(true)),
+                    options: Vec::new(),
+                    min: None,
+                    max: None,
+                }],
+            }]
+        }
+    }
+
+    #[test]
+    fn builder_rejects_invalid_config_schema_and_duplicate_modules() {
+        let err = GelyanBuilder::new()
+            .register_module(Arc::new(BadSecretModule))
+            .build()
+            .unwrap_err();
+        assert!(matches!(err, GelyanError::Validation { .. }));
+
+        let dup = GelyanBuilder::new()
+            .register_module(Arc::new(GoodModule))
+            .register_module(Arc::new(GoodModule))
+            .build()
+            .unwrap_err();
+        assert!(matches!(dup, GelyanError::Validation { .. }));
+
+        let registry = GelyanBuilder::new()
+            .register_module(Arc::new(GoodModule))
+            .build()
+            .expect("valid module must build cleanly");
+        assert_eq!(registry.modules().len(), 1);
+        assert_eq!(registry.config_sections().len(), 1);
+    }
+}

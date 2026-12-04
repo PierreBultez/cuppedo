@@ -2,7 +2,7 @@ import { isPlatformBrowser, isPlatformServer } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { effect, inject, PLATFORM_ID, RESPONSE_INIT, type Signal } from '@angular/core';
 import { Router } from '@angular/router';
-import type { ResolveRouteResponseDto } from '@cuppedo/sdk-angular';
+import type { ResolveRouteResponseDto } from '@gelyan/sdk-angular';
 
 /** Storefront entity kinds that own a page prefix. */
 export type StorefrontPageKind = 'product' | 'category';

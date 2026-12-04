@@ -1,14 +1,14 @@
-# Cuppedo Clippy Guardrails
+# Gelyan Clippy Guardrails
 # Enforces exact decimal arithmetic and centralized commercial rounding (MidpointAwayFromZero).
 
 disallowed-types = [
-    { path = "f32", reason = "Floating-point types are forbidden in Cuppedo; use rust_decimal::Decimal or cuppedo_types::Money instead." },
-    { path = "f64", reason = "Floating-point types are forbidden in Cuppedo; use rust_decimal::Decimal or cuppedo_types::Money instead." },
+    { path = "f32", reason = "Floating-point types are forbidden in Gelyan; use rust_decimal::Decimal or gelyan_types::Money instead." },
+    { path = "f64", reason = "Floating-point types are forbidden in Gelyan; use rust_decimal::Decimal or gelyan_types::Money instead." },
 ]
 
 disallowed-methods = [
-    { path = "rust_decimal::Decimal::round_dp", reason = "Decimal::round_dp uses banker's rounding (MidpointNearestEven); use cuppedo_types::money::round_currency instead." },
-    { path = "rust_decimal::Decimal::round", reason = "Decimal::round uses banker's rounding (MidpointNearestEven); use cuppedo_types::money::round_currency instead." },
-    { path = "rust_decimal::Decimal::round_sf", reason = "Use cuppedo_types::money::round_currency for monetary rounding." },
-    { path = "rust_decimal::Decimal::round_dp_with_strategy", reason = "Direct rounding is restricted to cuppedo_types::money::round_currency." },
+    { path = "rust_decimal::Decimal::round_dp", reason = "Decimal::round_dp uses banker's rounding (MidpointNearestEven); use gelyan_types::money::round_currency instead." },
+    { path = "rust_decimal::Decimal::round", reason = "Decimal::round uses banker's rounding (MidpointNearestEven); use gelyan_types::money::round_currency instead." },
+    { path = "rust_decimal::Decimal::round_sf", reason = "Use gelyan_types::money::round_currency for monetary rounding." },
+    { path = "rust_decimal::Decimal::round_dp_with_strategy", reason = "Direct rounding is restricted to gelyan_types::money::round_currency." },
 ]

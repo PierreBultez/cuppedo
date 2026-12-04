@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO product_translations (\n            product_id, store_id, name, slug,\n            short_description, description, meta_title, meta_description, attributes_i18n\n        )\n        VALUES (\n            $1, $2,\n            'Lookbook Printemps-Été — Édition Imprimée',\n            $3,\n            'Livre photographique relié 96 pages (TVA réduite 5,5 % livre).',\n            'Édition imprimée en France sur papier FSC, soumise au taux réduit de TVA 5,5 % applicable au livre pour valider les paniers multi-taux EN 16931.',\n            'Lookbook Printemps-Été — Édition Imprimée | Boutique Démo Gelyan',\n            'Livre photo 96 pages à TVA réduite 5,5 %.',\n            '{\"care_instructions\": \"Conserver à l''abri de l''humidité\"}'::jsonb\n        )\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c647b322caaa23db9e79e00e47f4b34613f2264ec19c8e53bc1e681325b37208"
+}

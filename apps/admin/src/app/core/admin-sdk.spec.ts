@@ -3,8 +3,8 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { Component, input } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { provideAdminExtension } from '@cuppedo/admin-sdk';
-import type { AdminOrderDetailDto } from '@cuppedo/sdk-angular';
+import { provideAdminExtension } from '@gelyan/admin-sdk';
+import type { AdminOrderDetailDto } from '@gelyan/sdk-angular';
 
 import { AppComponent } from '../app.component';
 import { OrderDetailPageComponent } from '../pages/order-detail-page.component';
@@ -12,20 +12,20 @@ import { OrdersListPageComponent } from '../pages/orders-list-page.component';
 import { AdminAuthService } from './admin-auth.service';
 
 @Component({
-  selector: 'cup-test-ext-page',
+  selector: 'gelyan-test-ext-page',
   template: `<p>Custom Extension Screen</p>`,
 })
 class TestExtensionPageComponent {}
 
 @Component({
-  selector: 'cup-test-order-tab',
+  selector: 'gelyan-test-order-tab',
   template: `<div data-testid="ext-order-tab">ERP Sync: {{ order().order_number }}</div>`,
 })
 class TestOrderTabComponent {
   readonly order = input.required<AdminOrderDetailDto>();
 }
 
-describe('@cuppedo/admin-sdk Standalone DI extension tokens', () => {
+describe('@gelyan/admin-sdk Standalone DI extension tokens', () => {
   let httpMock: HttpTestingController;
 
   beforeEach(async () => {
@@ -75,11 +75,11 @@ describe('@cuppedo/admin-sdk Standalone DI extension tokens', () => {
   it('renders ADMIN_NAV_ROUTES in AppComponent, TABLE_EXTRA_COLUMNS in OrdersList, and ORDER_DETAIL_TABS in OrderDetail', async () => {
     // 1. Authenticate AdminAuthService so AppComponent shows nav bar
     const auth = TestBed.inject(AdminAuthService);
-    const loginPromise = auth.login('admin@cuppedo.test', 'StrongPassword!2026');
+    const loginPromise = auth.login('admin@gelyan.test', 'StrongPassword!2026');
     httpMock.expectOne('/api/admin/v1/auth/login').flush({
       admin: {
         id: '0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8b01',
-        email: 'admin@cuppedo.test',
+        email: 'admin@gelyan.test',
         first_name: 'Ada',
         last_name: 'Lovelace',
         role_code: 'super_admin',

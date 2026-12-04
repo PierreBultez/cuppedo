@@ -561,148 +561,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cuppedo-api"
-version = "0.1.0"
-dependencies = [
- "axum",
- "cuppedo-core",
- "cuppedo-ext",
- "cuppedo-payment-bank-transfer",
- "cuppedo-search-meilisearch",
- "cuppedo-types",
- "http",
- "image",
- "ipnet",
- "rust_decimal",
- "serde",
- "serde_json",
- "sqlx",
- "time",
- "tokio",
- "tower",
- "tower-http",
- "tracing",
- "utoipa",
- "uuid",
-]
-
-[[package]]
-name = "cuppedo-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "cuppedo-api",
- "cuppedo-core",
- "cuppedo-search-meilisearch",
- "cuppedo-types",
- "dotenvy",
- "serde_json",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "cuppedo-core"
-version = "0.1.0"
-dependencies = [
- "aes-gcm",
- "argon2",
- "async-trait",
- "base64 0.22.1",
- "cuppedo-ext",
- "cuppedo-payment-bank-transfer",
- "cuppedo-types",
- "image",
- "ipnet",
- "jiff",
- "proptest",
- "rand 0.9.5",
- "rust_decimal",
- "serde",
- "serde_json",
- "sha2",
- "sqlx",
- "thiserror",
- "time",
- "tokio",
- "tracing",
- "uuid",
- "webp",
-]
-
-[[package]]
-name = "cuppedo-ext"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "cuppedo-types",
- "serde",
- "serde_json",
- "uuid",
-]
-
-[[package]]
-name = "cuppedo-payment-bank-transfer"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "cuppedo-ext",
- "cuppedo-types",
- "rust_decimal",
- "serde",
- "serde_json",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "cuppedo-search-meilisearch"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "cuppedo-ext",
- "cuppedo-types",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "cuppedo-server"
-version = "0.1.0"
-dependencies = [
- "axum",
- "cuppedo-api",
- "cuppedo-core",
- "cuppedo-ext",
- "cuppedo-payment-bank-transfer",
- "cuppedo-search-meilisearch",
- "cuppedo-types",
- "dotenvy",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "cuppedo-types"
-version = "0.1.0"
-dependencies = [
- "jiff",
- "proptest",
- "rust_decimal",
- "serde",
- "serde_json",
- "thiserror",
- "time",
- "utoipa",
- "uuid",
-]
-
-[[package]]
 name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -943,6 +801,148 @@ dependencies = [
  "memchr",
  "pin-project-lite",
  "slab",
+]
+
+[[package]]
+name = "gelyan-api"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "gelyan-core",
+ "gelyan-ext",
+ "gelyan-payment-bank-transfer",
+ "gelyan-search-meilisearch",
+ "gelyan-types",
+ "http",
+ "image",
+ "ipnet",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "time",
+ "tokio",
+ "tower",
+ "tower-http",
+ "tracing",
+ "utoipa",
+ "uuid",
+]
+
+[[package]]
+name = "gelyan-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "dotenvy",
+ "gelyan-api",
+ "gelyan-core",
+ "gelyan-search-meilisearch",
+ "gelyan-types",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "gelyan-core"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "argon2",
+ "async-trait",
+ "base64 0.22.1",
+ "gelyan-ext",
+ "gelyan-payment-bank-transfer",
+ "gelyan-types",
+ "image",
+ "ipnet",
+ "jiff",
+ "proptest",
+ "rand 0.9.5",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "thiserror",
+ "time",
+ "tokio",
+ "tracing",
+ "uuid",
+ "webp",
+]
+
+[[package]]
+name = "gelyan-ext"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "gelyan-types",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "gelyan-payment-bank-transfer"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "gelyan-ext",
+ "gelyan-types",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "gelyan-search-meilisearch"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "gelyan-ext",
+ "gelyan-types",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "gelyan-server"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "dotenvy",
+ "gelyan-api",
+ "gelyan-core",
+ "gelyan-ext",
+ "gelyan-payment-bank-transfer",
+ "gelyan-search-meilisearch",
+ "gelyan-types",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "gelyan-types"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "proptest",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+ "utoipa",
+ "uuid",
 ]
 
 [[package]]

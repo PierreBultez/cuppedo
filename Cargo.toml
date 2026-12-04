@@ -1,14 +1,14 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/cuppedo-types",
-    "crates/cuppedo-ext",
-    "crates/cuppedo-core",
-    "crates/cuppedo-api",
-    "crates/cuppedo-cli",
-    "crates/cuppedo-server",
-    "crates/cuppedo-search-meilisearch",
-    "crates/cuppedo-payment-bank-transfer",
+    "crates/gelyan-types",
+    "crates/gelyan-ext",
+    "crates/gelyan-core",
+    "crates/gelyan-api",
+    "crates/gelyan-cli",
+    "crates/gelyan-server",
+    "crates/gelyan-search-meilisearch",
+    "crates/gelyan-payment-bank-transfer",
 ]
 
 [workspace.package]
@@ -18,12 +18,12 @@ license = "MIT OR Apache-2.0"
 rust-version = "1.94"
 
 [workspace.dependencies]
-cuppedo-types = { path = "crates/cuppedo-types", version = "0.1.0" }
-cuppedo-ext = { path = "crates/cuppedo-ext", version = "0.1.0" }
-cuppedo-core = { path = "crates/cuppedo-core", version = "0.1.0" }
-cuppedo-api = { path = "crates/cuppedo-api", version = "0.1.0" }
-cuppedo-search-meilisearch = { path = "crates/cuppedo-search-meilisearch", version = "0.1.0" }
-cuppedo-payment-bank-transfer = { path = "crates/cuppedo-payment-bank-transfer", version = "0.1.0" }
+gelyan-types = { path = "crates/gelyan-types", version = "0.1.0" }
+gelyan-ext = { path = "crates/gelyan-ext", version = "0.1.0" }
+gelyan-core = { path = "crates/gelyan-core", version = "0.1.0" }
+gelyan-api = { path = "crates/gelyan-api", version = "0.1.0" }
+gelyan-search-meilisearch = { path = "crates/gelyan-search-meilisearch", version = "0.1.0" }
+gelyan-payment-bank-transfer = { path = "crates/gelyan-payment-bank-transfer", version = "0.1.0" }
 
 aes-gcm = "0.10"
 argon2 = { version = "0.5", features = ["std"] }

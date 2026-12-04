@@ -3,7 +3,7 @@ import { Router, RouterLink } from '@angular/router';
 import {
   resolveStorefrontPathResource,
   type StorefrontProductDetailDto,
-} from '@cuppedo/sdk-angular';
+} from '@gelyan/sdk-angular';
 
 import { CartStateService } from '../core/cart-state.service';
 import { bindStorefrontRouteStatus } from '../core/storefront-route';
@@ -17,7 +17,7 @@ interface TierRow {
 }
 
 @Component({
-  selector: 'cup-product-page',
+  selector: 'gelyan-product-page',
   imports: [RouterLink],
   template: `
     <nav aria-label="Fil d'Ariane" class="mb-6 text-sm text-stone-600">

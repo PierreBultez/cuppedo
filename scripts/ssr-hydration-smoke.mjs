@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Cuppedo Sprint 1 — Automated SSR Hydration & HTTP_TRANSFER_CACHE_ORIGIN_MAP Smoke Test
+ * Gelyan Sprint 1 — Automated SSR Hydration & HTTP_TRANSFER_CACHE_ORIGIN_MAP Smoke Test
  *
  * Proves end-to-end against the real compiled Angular v22 SSR server (`dist/storefront-angular/server/server.mjs`):
  *   1. `allowedHosts` rejects forged Host headers (`400 Bad Request`).
@@ -28,7 +28,7 @@ if (!existsSync(SSR_ENTRY)) {
   process.exit(1);
 }
 
-const DEMO_SLUG = 'hoodie-essentiel-cuppedo-noir';
+const DEMO_SLUG = 'hoodie-essentiel-gelyan-noir';
 
 const BOOTSTRAP_PAYLOAD = {
   store_id: '0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8b01',
@@ -48,8 +48,8 @@ const BOOTSTRAP_PAYLOAD = {
   featured_products: [
     {
       id: '0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8b99',
-      sku: 'CUP-HOODIE-001',
-      name: 'Hoodie Essentiel Cuppedo — Noir',
+      sku: 'GLY-HOODIE-001',
+      name: 'Hoodie Essentiel Gelyan — Noir',
       slug: DEMO_SLUG,
       path: DEMO_SLUG,
       short_description: 'Coton biologique épais 420 g/m².',
@@ -71,9 +71,9 @@ const RESOLVE_PAYLOAD = {
   canonical_path: DEMO_SLUG,
   product: {
     id: '0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8b99',
-    sku: 'CUP-HOODIE-001',
+    sku: 'GLY-HOODIE-001',
     product_type: 'simple',
-    name: 'Hoodie Essentiel Cuppedo — Noir',
+    name: 'Hoodie Essentiel Gelyan — Noir',
     slug: DEMO_SLUG,
     path: DEMO_SLUG,
     short_description: 'Coton biologique épais 420 g/m².',
@@ -200,7 +200,7 @@ const apiServer = createServer((req, res) => {
   }
 
   res.writeHead(404, { 'content-type': 'application/json' });
-  res.end(JSON.stringify({ type: 'urn:cuppedo:error:not_found', status: 404 }));
+  res.end(JSON.stringify({ type: 'urn:gelyan:error:not_found', status: 404 }));
 });
 
 const apiPort = await listenEphemeral(apiServer);
@@ -218,8 +218,8 @@ const ssrProc = spawn(process.execPath, [SSR_ENTRY], {
     ...process.env,
     HOST: '127.0.0.1',
     PORT: String(ssrPort),
-    CUPPEDO_API_INTERNAL_URL: internalApiOrigin,
-    CUPPEDO_PUBLIC_ORIGIN: publicSsrOrigin,
+    GELYAN_API_INTERNAL_URL: internalApiOrigin,
+    GELYAN_PUBLIC_ORIGIN: publicSsrOrigin,
     NG_ALLOWED_HOSTS: 'localhost,127.0.0.1,[::1]',
   },
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -327,7 +327,7 @@ try {
 
   const html = await ssrRes.text();
   assert.ok(
-    html.includes('Hoodie Essentiel Cuppedo — Noir'),
+    html.includes('Hoodie Essentiel Gelyan — Noir'),
     'SSR HTML must contain server-rendered product title',
   );
   assert.ok(html.includes('89.90'), 'SSR HTML must contain server-rendered product price');
@@ -404,7 +404,7 @@ try {
 
   const hydratedText = page.mainFrame.document.body?.textContent ?? '';
   assert.ok(
-    hydratedText.includes('Hoodie Essentiel Cuppedo — Noir'),
+    hydratedText.includes('Hoodie Essentiel Gelyan — Noir'),
     'Hydrated DOM must keep rendered product title',
   );
 

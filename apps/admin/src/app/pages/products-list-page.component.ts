@@ -6,17 +6,17 @@ import { MatTableModule } from '@angular/material/table';
 import { RouterLink } from '@angular/router';
 import {
   type AdminProductSummaryDto,
-  CuppedoAPIService,
+  GelyanAPIService,
   type ListAdminProductsParams,
   listAdminProductsResource,
-} from '@cuppedo/sdk-angular';
+} from '@gelyan/sdk-angular';
 import { firstValueFrom } from 'rxjs';
 
 import { formatAdminApiError } from '../core/admin-error';
 import { ConfirmActionService } from '../core/confirm-action.service';
 
 @Component({
-  selector: 'cup-admin-products-list',
+  selector: 'gelyan-admin-products-list',
   imports: [MatButtonModule, MatCardModule, MatChipsModule, MatTableModule, RouterLink],
   template: `
     <section aria-labelledby="products-heading" class="space-y-6">
@@ -47,7 +47,7 @@ import { ConfirmActionService } from '../core/confirm-action.service';
               type="search"
               [value]="searchQuery()"
               (input)="searchQuery.set($any($event.target).value)"
-              placeholder="ex: CUP-HOODIE-001 ou chaussure…"
+              placeholder="ex: GLY-HOODIE-001 ou chaussure…"
               class="mt-1 w-full rounded border border-slate-300 px-3 py-1.5 text-sm"
             />
           </div>
@@ -209,7 +209,7 @@ import { ConfirmActionService } from '../core/confirm-action.service';
   `,
 })
 export class ProductsListPageComponent {
-  private readonly api = inject(CuppedoAPIService);
+  private readonly api = inject(GelyanAPIService);
   private readonly confirmAction = inject(ConfirmActionService);
 
   protected readonly displayedColumns = ['sku', 'name', 'status', 'price', 'stock', 'actions'];

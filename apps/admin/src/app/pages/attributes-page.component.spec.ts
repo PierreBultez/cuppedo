@@ -13,7 +13,7 @@ describe('AttributesPageComponent', () => {
   function configureWithRole(roleCode: 'super_admin' | 'operator') {
     const adminSig = signal({
       id: '0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8b01',
-      email: roleCode === 'operator' ? 'ops@cuppedo.local' : 'owner@cuppedo.local',
+      email: roleCode === 'operator' ? 'ops@gelyan.local' : 'owner@gelyan.local',
       first_name: 'Test',
       last_name: 'Admin',
       role_code: roleCode,

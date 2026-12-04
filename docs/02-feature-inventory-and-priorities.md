@@ -1,4 +1,4 @@
-# Cuppedo — Functional Feature Inventory & Priority Roadmap
+# Gelyan — Functional Feature Inventory & Priority Roadmap
 
 > **Purpose**: Domain feature catalog grounded in public e-commerce documentation and French/EU regulations, strictly aligned with [05-roadmap-and-sprints.md](05-roadmap-and-sprints.md).  
 > **Clean Room Reminder**: Reference module names locate **public functional documentation** only ([sources.md](../sources.md)). Implementation agents never read PHP source code from `magento/magento2`.
@@ -13,7 +13,7 @@
 | **P1** | **v1.0 Merchant Production Ready & Default Demo Storefront** *(v0.4 → v1.0)* | Configurables & swatches, **basic CSV import (products/prices/stock)**, **1 French pick-up point / relay carrier**, buyer B2B SIREN/VAT fields, DB-locked Factur-X (PDF/A-3 + XMP) invoices & credit memos, shipments (`delivered_at` retention extension), login-free 2-step withdrawal (*« Renoncer au contrat ici »*, Art. D221-5) + exclusions (Art. L221-28), two-tier GDPR erasure & data export, guest order tracking, transactional emails, customer accounts, promo codes, Meilisearch search & facets, legal CMS pages, **Demo Storefront Sprint (`P1.5`)**, Admin 2FA/audit, backup/restore runbook, WCAG 2.1 AA / RGAA. |
 | **Target Q1–Q2 2027** | **Statutory Calendar Objective** | **French E-Invoicing PA / PDP Connector Crate** (DGFiP v3.2 / AFNOR XP Z12-013) ahead of Sept 2027 SME/micro mandate *(contingent on completing P0 + P1.2)*. |
 | **P2** | **Growth & Full Platform Parity** *(v1.x)* | Storefronts #2 (**Nuxt/Vue**) & #3 (**Next.js/React**) on `packages/sdk-core`, **immutable hash-chained payment journal** (anti-fraud ledger), Adyen/bank PSP & additional carriers (Colissimo, PayPal…), full multi-store/multi-currency Admin UI, Tier Prices & Customer Group pricing, advanced multi-entity CSV Import/Export, full CMS blocks / light Page Builder, multi-role RBAC, Bundles/Grouped/Downloadable/Custom Options, Catalog Price Rules, DEEE (`Weee`), MSI multi-warehouse, Reviews/Wishlist/Newsletter/Reports, ERP Webhooks & API keys, optional OpenSearch (Apache-2.0) adapter. |
-| **P3** | **Enterprise & B2B** *(v2.x)* | Optional `cuppedo-b2b` crate (companies, negotiated quotes, shared catalogs, credit limits), full RMA, Gift Cards, Store Credit, Loyalty Points, Content Staging, optional GraphQL, optional `cuppedo-mcp`. |
+| **P3** | **Enterprise & B2B** *(v2.x)* | Optional `gelyan-b2b` crate (companies, negotiated quotes, shared catalogs, credit limits), full RMA, Gift Cards, Store Credit, Loyalty Points, Content Staging, optional GraphQL, optional `gelyan-mcp`. |
 | **Excluded** | **Out of Scope / Replaced** | Legacy architecture or legally problematic defaults explicitly dropped. |
 
 *Reference Tags: `[OSS]` = Magento Open Source public docs; `[OSS-SeparateRepo]` = Separate OSS repo docs; `[AdobeCommerce]` = Proprietary Adobe Commerce feature; `[FR/EU]` = French/EU compliance feature.*
@@ -22,12 +22,12 @@
 
 ## 1. Scope, Legal Entities & Configuration
 
-| Feature | Reference | Priority | Cuppedo Design Notes |
+| Feature | Reference | Priority | Gelyan Design Notes |
 | :--- | :--- | :---: | :--- |
 | 2-level Scope (`channels` → `stores`) + `stores.root_category_id` + `product_channels` | `Magento_Store` `[OSS]` | **P0** | Built into schema from Sprint 0. |
 | Legal Entities (`legal_entities`: SIREN/SIRET, VAT, `timezone`, **fiscal year-end**, **Art. 293 B VAT exemption**) | `[FR/EU]` | **P0** | Drives fiscal-year-end 10y retention, Jan 1 sequence rollover (`jiff`), Art. 293 B mention, & e-invoicing metadata. |
 | Reference Tables: `countries` (`is_eu_vat_territory` excl. DOM) & `currencies` (`minor_units`) | `Magento_Directory` `[OSS]` | **P0** | Separates EU political membership from EU VAT Directive territory. |
-| Declarative typed module configuration (`cuppedo-ext` + `AES-256-GCM` secrets) | `Magento_Config` `[OSS]` | **P0** | Automatically rendered in Angular v22 Admin (zero rebuild). |
+| Declarative typed module configuration (`gelyan-ext` + `AES-256-GCM` secrets) | `Magento_Config` `[OSS]` | **P0** | Automatically rendered in Angular v22 Admin (zero rebuild). |
 | Atomic annual UPSERT sequences per legal entity & fiscal year | `Magento_SalesSequence` `[OSS]` | **P0** | Year embedded in document number; gapless strict on invoices & credit memos. |
 | Internationalization (i18n) & storefront/catalog translations | `Magento_Translation` `[OSS]` | **P1** | `product_translations` (`attributes_i18n`) + UI i18n bundles. |
 | Full Multi-Store / Multi-Domain / Multi-Currency Admin Management | `Magento_Store` `[OSS]` | **P2** | Multi-domain routing + exchange rate snapshot on orders. |
@@ -36,7 +36,7 @@
 
 ## 2. Catalog, Attributes, Products, GPSR & Legal Product Metadata
 
-| Feature | Reference | Priority | Cuppedo Design Notes |
+| Feature | Reference | Priority | Gelyan Design Notes |
 | :--- | :--- | :---: | :--- |
 | Typed Attribute Registry (`attribute_definitions`, `attribute_options`, `attribute_sets`) | `Magento_Eav`, `Magento_Catalog` `[OSS]` | **P0** | Hybrid PostgreSQL model: global `products.attributes` + translatable `product_translations.attributes_i18n`. |
 | Simple Products (SKU, status, visibility, weight, **unit pricing `unit_measure`/`unit_quantity`**, **withdrawal exclusion Art. L221-28**, GPSR) | `Magento_Catalog` `[OSS]` `[FR/EU]` | **P0** | Draft products with zero orders/active price history can be deleted (freeing SKU); sold products soft-archived. |
@@ -52,11 +52,11 @@
 
 ## 3. Routing, Search, Facets & SEO
 
-| Feature | Reference | Priority | Cuppedo Design Notes |
+| Feature | Reference | Priority | Gelyan Design Notes |
 | :--- | :--- | :---: | :--- |
 | Canonical `route_aliases` (`is_system_managed`) + 301 on rename & category move + Cookieless `/resolve` | `Magento_UrlRewrite` `[OSS]` | **P0** | Configured with `HTTP_TRANSFER_CACHE_ORIGIN_MAP` & no `no-store`/`private`/`Set-Cookie` for Angular SSR reuse. |
 | SSR SEO Metadata (`<title>`, `<meta>`, `canonical`, JSON-LD `Product` & `BreadcrumbList`) | `Magento_Catalog` `[OSS]` | **P0** | Angular v22 SSR (`allowedHosts` explicit). |
-| Instant Typo-Tolerant Search (**Meilisearch Community Edition** via `cuppedo-search-meilisearch`) | `Magento_CatalogSearch` `[OSS]` | **P0** *(indexing + search bar)* / **P1** *(full page & facets)* | `SearchEngine` trait: **Meilisearch CE (MIT)** synced via `async_jobs` (1 index/store, `price_minor` + `price_display`); optional **OpenSearch** (Apache-2.0) in P2. |
+| Instant Typo-Tolerant Search (**Meilisearch Community Edition** via `gelyan-search-meilisearch`) | `Magento_CatalogSearch` `[OSS]` | **P0** *(indexing + search bar)* / **P1** *(full page & facets)* | `SearchEngine` trait: **Meilisearch CE (MIT)** synced via `async_jobs` (1 index/store, `price_minor` + `price_display`); optional **OpenSearch** (Apache-2.0) in P2. |
 | Faceted Navigation, `robots.txt` & Automatic XML Sitemap | `Magento_LayeredNavigation`, `Magento_Sitemap` `[OSS]` | **P1** | Native Meilisearch facet distribution + streamed Rust XML sitemap. |
 | Search Synonyms & Query Redirects | `Magento_Search` `[OSS]` | **P2** | Native Meilisearch synonym rules + custom redirects. |
 
@@ -64,7 +64,7 @@
 
 ## 4. Inventory, Pricing, EN 16931 VAT & Promotions
 
-| Feature | Reference | Priority | Cuppedo Design Notes |
+| Feature | Reference | Priority | Gelyan Design Notes |
 | :--- | :--- | :---: | :--- |
 | Atomic Warehouse Stock (`inventory_items.reserved_qty`) + Append-Only `inventory_reservations` | `Magento_CatalogInventory` `[OSS]`, `Magento_Inventory*` `[OSS-SeparateRepo]` | **P0** | Ascending `product_id` lock order enforced on **every** reserve, cancel, expire, and shipment release (0 overselling, 0 deadlocks). |
 | EN 16931 VAT Engine, Art. 293 B Exemption & EU OSS €10,000 Tracking | `Magento_Tax` `[OSS]` `[FR/EU]` | **P0** | Spec **before Sprint 1**; `MidpointAwayFromZero` via `round_currency` & `Money::display()`; `is_eu_vat_territory`. |
@@ -76,22 +76,22 @@
 
 ## 5. Cart, Checkout, Payments & Shipping
 
-| Feature | Reference | Priority | Cuppedo Design Notes |
+| Feature | Reference | Priority | Gelyan Design Notes |
 | :--- | :--- | :---: | :--- |
 | Guest Cart (`custom_options_hash` SHA-256 anti-double-click, full `Cart` returned on mutation) | `Magento_Quote` `[OSS]` | **P0** | Works cleanly even for long `custom_options` > 2.7 KB. |
 | Guest Checkout (Art. L221-14 *« Commande avec obligation de paiement »*, CGV snapshot, buyer B2B SIREN/VAT fields) | `Magento_Checkout`, `Magento_CheckoutAgreements` `[OSS]` `[FR/EU]` | **P0** | Rejects total drift (`409 PRICE_CHANGED`); captures optional B2B buyer SIREN/VAT for 2027 e-invoicing. |
-| **Bank Transfer** (`cuppedo-payment-bank-transfer`) & **Stripe** (`cuppedo-payment-stripe` Checkout Sessions) | `Magento_Payment` `[OSS]` | **P0** | Bank Transfer manual fund confirmation; Stripe `attempt_number`, `expires_at >= 31 min`, prior-session expiration, `payment_refunds` guard in Sprint 4. *(No cash-register exemption claimed for Stripe.)* |
-| **Standard Shipping** (`cuppedo-shipping-standard`: Flat Rate, Free Shipping, EU Table Rates) | `Magento_Shipping`, `Magento_OfflineShipping` `[OSS]` | **P0** | Declarative config schema rendered automatically in Admin. |
+| **Bank Transfer** (`gelyan-payment-bank-transfer`) & **Stripe** (`gelyan-payment-stripe` Checkout Sessions) | `Magento_Payment` `[OSS]` | **P0** | Bank Transfer manual fund confirmation; Stripe `attempt_number`, `expires_at >= 31 min`, prior-session expiration, `payment_refunds` guard in Sprint 4. *(No cash-register exemption claimed for Stripe.)* |
+| **Standard Shipping** (`gelyan-shipping-standard`: Flat Rate, Free Shipping, EU Table Rates) | `Magento_Shipping`, `Magento_OfflineShipping` `[OSS]` | **P0** | Declarative config schema rendered automatically in Admin. |
 | **French Pick-Up Point / Relay Delivery** (`PickupPoint` capability in `ShippingCarrier` + 1 relay crate) | `[FR/EU]` | **P1** | Essential for French market (~50% of parcels delivered out-of-home). |
 | **Immutable Hash-Chained Payment Journal** (anti-fraud ledger, Dolibarr model) | `[FR/EU]` (`BOI-TVA-DECLA-30-10-30`) | **P2** | Prepares for P3 gift cards/store credit and optional third-party certification. |
-| Adyen / Bank PSP Crates, PayPal, Vault Tokenization & Additional Carriers (Colissimo, DHL, UPS) | `Magento_Paypal`, `Magento_Vault`, `Magento_Dhl` `[OSS]` | **P2** | Open-source crates on `cuppedo-ext` (note: Adyen & bank PSPs are *établissements de crédit* under BOFiP § 35). |
+| Adyen / Bank PSP Crates, PayPal, Vault Tokenization & Additional Carriers (Colissimo, DHL, UPS) | `Magento_Paypal`, `Magento_Vault`, `Magento_Dhl` `[OSS]` | **P2** | Open-source crates on `gelyan-ext` (note: Adyen & bank PSPs are *établissements de crédit* under BOFiP § 35). |
 | Persistent Cart, Gift Messages & Multishipping | `Magento_Persistent`, `Magento_GiftMessage`, `Magento_Multishipping` `[OSS]` | **P2 / P3** | Optional enhancements. |
 
 ---
 
 ## 6. Sales, Orthogonal Order Axes, Immutable Factur-X Accounting & Withdrawals
 
-| Feature | Reference | Priority | Cuppedo Design Notes |
+| Feature | Reference | Priority | Gelyan Design Notes |
 | :--- | :--- | :---: | :--- |
 | Orders with **3 Orthogonal Axes** (`order_status`, `payment_status`, `fulfillment_status`), `contract_snapshot`, SQL-computed 10y fiscal-year-end `retention_until`, & `payment_refunds` | `Magento_Sales`, `Magento_OrderCancellation` `[OSS]` `[FR/EU]` | **P0** | Original Clean Room state model; `payment_refunds` added in Sprint 4 for Stripe late-webhook safety; guest tracking token. |
 | **Immutable Factur-X (PDF/A-3 + XMP) Invoices & Credit Memos** (hardened headers + line triggers + deferred consistency trigger) | `Magento_Sales` `[OSS]` `[FR/EU]` | **P1** | `created_xid` + `issued_at = now()` server-enforced; `pdf_storage_key` + `pdf_sha256`; XMP post-processing + CI Factur-X validator. |
@@ -104,17 +104,17 @@
 
 ## 7. Customers, Two-Tier GDPR, Storefront, Admin & Operations
 
-| Feature | Reference | Priority | Cuppedo Design Notes |
+| Feature | Reference | Priority | Gelyan Design Notes |
 | :--- | :--- | :---: | :--- |
-| Back-Office Admin (`apps/admin` + `@cuppedo/admin-sdk` — Angular v22 + Material/CDK v22) | `Magento_Backend` `[OSS]` | **P0** | Declarative module config (zero rebuild) + compiled `@cuppedo/admin-sdk` slots. |
-| **Official Storefront #1 & Default Theme** (`apps/storefront-angular` — Angular v22 SSR + Sprint 3 Design System + P1.5 Demo Store `cuppedo-cli demo install`) | `Magento_Theme` `[OSS]` | **P0** *(core & Design System)* / **P1** *(Demo Store Sprint P1.5 & WCAG AA)* | Original streetwear brand/theme (Sprint 3), CC0 demo assets, empty-DB guard, demo mode (`noindex`, Stripe test keys, zero external email), 5.5% VAT book, >30d promo, OOS variant. |
+| Back-Office Admin (`apps/admin` + `@gelyan/admin-sdk` — Angular v22 + Material/CDK v22) | `Magento_Backend` `[OSS]` | **P0** | Declarative module config (zero rebuild) + compiled `@gelyan/admin-sdk` slots. |
+| **Official Storefront #1 & Default Theme** (`apps/storefront-angular` — Angular v22 SSR + Sprint 3 Design System + P1.5 Demo Store `gelyan-cli demo install`) | `Magento_Theme` `[OSS]` | **P0** *(core & Design System)* / **P1** *(Demo Store Sprint P1.5 & WCAG AA)* | Original streetwear brand/theme (Sprint 3), CC0 demo assets, empty-DB guard, demo mode (`noindex`, Stripe test keys, zero external email), 5.5% VAT book, >30d promo, OOS variant. |
 | Customer Accounts, Guest Order Tracking, **Two-Tier GDPR (Immediate Erasure + Data Export + Post-Retention Legal Archive Anonymization)** & Contact Form | `Magento_Customer`, `Magento_Contact` `[OSS]` `[FR/EU]` | **P1** | Immediate erasure of account/addresses/carts + JSON export; coupled anonymization of all order/invoice PII after `retention_until` + controlled comment redaction. |
 | **Basic CSV Import (Products, Prices & Stock)** | `Magento_CatalogImportExport` `[OSS]` | **P1** | Essential v1.0 merchant onboarding tool. |
 | Transactional Emails (`lettre` + MiniJinja via `async_jobs`), Essential Legal CMS Pages (CGV, Mentions, Confidentialité, Médiateur, Retours) | `Magento_Email`, `Magento_Cms` `[OSS]` `[FR/EU]` | **P1** | Async outbox worker; zero external email in Demo Mode. |
-| CI Pipeline (`fmt`, `clippy`, `cargo deny check licenses advisories`, `sqlx::test`, Orval sync, npm audit), CLI (`cuppedo-cli`), Admin Auth & `SKIP LOCKED` Worker | `bin/magento`, `Magento_User`, `Magento_Cron` `[OSS]` | **P0** | `cuppedo_migrator` DB owner + Migration 1 `GRANT SELECT ON ALL TABLES` (incl. `_sqlx_migrations_core`) + `ALTER DEFAULT PRIVILEGES`. |
+| CI Pipeline (`fmt`, `clippy`, `cargo deny check licenses advisories`, `sqlx::test`, Orval sync, npm audit), CLI (`gelyan-cli`), Admin Auth & `SKIP LOCKED` Worker | `bin/magento`, `Magento_User`, `Magento_Cron` `[OSS]` | **P0** | `gelyan_migrator` DB owner + Migration 1 `GRANT SELECT ON ALL TABLES` (incl. `_sqlx_migrations_core`) + `ALTER DEFAULT PRIVILEGES`. |
 | Admin 2FA (TOTP), Audit Log, Anti-bot & **PostgreSQL 18 Backup/Restore Runbook** | `Magento_TwoFactorAuth` `[OSS-SeparateRepo]` | **P1** | Tested `pg_dump`/`pg_restore` (Europe/Paris DST-safe) + PITR runbook. |
 | Official Storefronts #2 (**Nuxt/Vue**) & #3 (**Next.js/React**), Granular RBAC, Advanced CSV, Page Builder, Reviews/Wishlist/Newsletter/Reports, ERP Webhooks, LoginAsCustomer | `Magento_Authorization`, `Magento_Reports`, `Magento_LoginAsCustomer` `[OSS]` | **P2** | Built on stabilized v1.0 OpenAPI + `packages/sdk-core`. |
-| Suite B2B (`cuppedo-b2b`), Gift Cards, Store Credit, Loyalty, Content Staging, Optional GraphQL & `cuppedo-mcp` | `[AdobeCommerce]` | **P3** | Long-term enterprise extensions. |
+| Suite B2B (`gelyan-b2b`), Gift Cards, Store Credit, Loyalty, Content Staging, Optional GraphQL & `gelyan-mcp` | `[AdobeCommerce]` | **P3** | Long-term enterprise extensions. |
 
 ---
 
@@ -122,6 +122,6 @@
 
 | Element | Decision | Reason |
 | :--- | :---: | :--- |
-| **MySQL EAV, XML DI, Luma / Knockout / LESS / UI Components XML, SOAP, `SendFriend`** | **Replaced / Dropped** | Replaced by PostgreSQL 18+ hybrid model, `cuppedo-ext`, Angular v22 + Material/CDK v22, and REST/OpenAPI + Orval 8. |
+| **MySQL EAV, XML DI, Luma / Knockout / LESS / UI Components XML, SOAP, `SendFriend`** | **Replaced / Dropped** | Replaced by PostgreSQL 18+ hybrid model, `gelyan-ext`, Angular v22 + Material/CDK v22, and REST/OpenAPI + Orval 8. |
 | **Check & Cash-on-Delivery payments + software tax attestation in core** | **Dropped** | Legal risk (BOFiP § 35 / § 287); merchant remains responsible (immutable payment ledger added in P2). |
 | **`chrono`, PrimeNG 22+, Meilisearch Enterprise binary, Docker / Varnish / RabbitMQ / JVM Search required** | **Dropped** | Replaced by `time` + `jiff`, Angular Material/CDK v22 (MIT), Meilisearch CE (MIT), and 100% native PostgreSQL 18+. |

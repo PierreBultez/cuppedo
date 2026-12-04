@@ -1,11 +1,11 @@
-# Cuppedo
+# Gelyan
 
 > 🇬🇧 **[Read in English (README.md)](README.md)** — *La documentation technique (`docs/`) et les directives agents (`AGENTS.md`) sont rédigées en anglais (*English-first*) pour faciliter les contributions open source.*
 
-**Cuppedo** est un moteur e-commerce open-source haute performance, conçu en France **from scratch en Rust** (`Tokio` + `Axum` + `sqlx` 0.9 + **PostgreSQL 18+**) et accompagné d'un back-office d'administration et d'un storefront SSR modernes en **Angular v22**.
+**Gelyan** est un moteur e-commerce open-source haute performance, conçu en France **from scratch en Rust** (`Tokio` + `Axum` + `sqlx` 0.9 + **PostgreSQL 18+**) et accompagné d'un back-office d'administration et d'un storefront SSR modernes en **Angular v22**.
 
 > **Statut** : Sprint 3 technique terminé (catalogue hybride JSONB typé & jeux d'attributs, produits simples avec suppression de brouillons / archivage doux, promotions datées `WITHOUT OVERLAPS` & calcul Omnibus 30 jours direct, GPSR / prix unitaire / art. L221-28, catégories `ltree` avec `a_lock_tree` & redirections 301 automatiques au renommage/déplacement, `MediaStorage` + pipeline WebP lossy & réordonnancement drag & drop, **Meilisearch CE** indexé via worker asynchrone + barre de recherche instantanée storefront, jeu de démo enrichi & `npm run dev` complet). L'identité de marque et le design system du storefront font l'objet d'une session dédiée avant le Sprint 4.  
-> **Avertissement juridique** : Cuppedo est conçu autour des réglementations e-commerce françaises et européennes, mais ses auteurs ne sont pas juristes ni fiscalistes. Chaque marchand déployant Cuppedo en production reste responsable de la validation juridique, fiscale et des obligations liées aux logiciels de caisse (*BOI-TVA-DECLA-30-10-30*).
+> **Avertissement juridique** : Gelyan est conçu autour des réglementations e-commerce françaises et européennes, mais ses auteurs ne sont pas juristes ni fiscalistes. Chaque marchand déployant Gelyan en production reste responsable de la validation juridique, fiscale et des obligations liées aux logiciels de caisse (*BOI-TVA-DECLA-30-10-30*).
 
 ---
 
@@ -15,7 +15,7 @@
 - **Fiabilité & vitesse de Rust** : SQL vérifié à la compilation (`sqlx` + `time`/`jiff`, sans `chrono` non maintenu), zéro flottant pour l'argent (`rust_decimal`, arrondi commercial unique `MidpointAwayFromZero` et formatage exclusif via `Money::display()`), réservations atomiques anti-survente en ordre trié et passage de commande idempotent en 3 temps.
 - **Infrastructure native sobre (zéro Docker)** : binaire Rust compilé + **PostgreSQL 18+** + **Meilisearch Community Edition** (binaire natif Rust, MIT) + serveur SSR Node pour le storefront.
 - **API-First & Anti-Waterfall** : contrat OpenAPI 3.1 (`utoipa` 6) générant un SDK `fetch` agnostique (`packages/sdk-core`) et un SDK Angular v22 `httpResource` (`packages/sdk-angular`) via **Orval 8**, avec résolution complète d'une page boutique en **1 seul appel API sans cookie** (`GET /api/store/v1/resolve?path=...`).
-- **Extensibilité Rust native** : composition statique par crates Cargo via un crate stable sans Axum (`cuppedo-ext`) et **configuration déclarative des modules** rendue automatiquement dans l'Admin Angular v22.
+- **Extensibilité Rust native** : composition statique par crates Cargo via un crate stable sans Axum (`gelyan-ext`) et **configuration déclarative des modules** rendue automatiquement dans l'Admin Angular v22.
 
 ---
 
@@ -25,7 +25,7 @@
 | :--- | :--- |
 | **Backend** | Rust · Tokio · Axum · `sqlx` 0.9 · `utoipa` 6 · `rust_decimal` · `time` + `jiff` |
 | **Base de données** | PostgreSQL 18+ (`uuidv7()`, `WITHOUT OVERLAPS`, `JSONB`, `ltree`, `pg_trgm`) |
-| **Recherche & Facettes** | **Meilisearch Community Edition** (binaire natif Rust, MIT) via `cuppedo-search-meilisearch` |
+| **Recherche & Facettes** | **Meilisearch Community Edition** (binaire natif Rust, MIT) via `gelyan-search-meilisearch` |
 | **Contrat SDK** | OpenAPI 3.1 → **Orval 8** (`packages/sdk-core` + `packages/sdk-angular`, TypeScript `~6.0`) |
 | **Back-Office Admin** | Angular v22 · Angular Material & CDK v22 (MIT) · Tailwind CSS · Vitest |
 | **Storefront (v1.0)** | Angular v22 SSR (`@angular/ssr`, hydratation incrémentale) · Tailwind CSS |

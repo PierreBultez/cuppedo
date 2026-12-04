@@ -3,13 +3,13 @@ import { Router } from '@angular/router';
 import {
   type AdminAuthResponseDto,
   type AdminUserDto,
-  CuppedoAPIService,
-} from '@cuppedo/sdk-angular';
+  GelyanAPIService,
+} from '@gelyan/sdk-angular';
 import { firstValueFrom } from 'rxjs';
 
 @Service()
 export class AdminAuthService {
-  private readonly api = inject(CuppedoAPIService);
+  private readonly api = inject(GelyanAPIService);
   private readonly router = inject(Router);
 
   private readonly _admin = signal<AdminUserDto | null>(null);

@@ -17,15 +17,15 @@ describe('ConfirmActionService', () => {
   async function answerWith(buttonLabel: string): Promise<boolean> {
     const service = TestBed.inject(ConfirmActionService);
     const answer = service.confirm({
-      title: 'Supprimer le brouillon « CUP-1 » ?',
+      title: 'Supprimer le brouillon « GLY-1 » ?',
       message: 'Action irréversible.',
       confirmLabel: 'Supprimer définitivement',
       destructive: true,
     });
     await new Promise((resolve) => setTimeout(resolve));
     TestBed.tick();
-    const dialog = document.querySelector('cup-confirm-action-dialog') as HTMLElement;
-    expect(dialog.textContent).toContain('Supprimer le brouillon « CUP-1 » ?');
+    const dialog = document.querySelector('gelyan-confirm-action-dialog') as HTMLElement;
+    expect(dialog.textContent).toContain('Supprimer le brouillon « GLY-1 » ?');
     expect(dialog.textContent).toContain('Action irréversible.');
     const button = Array.from(dialog.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === buttonLabel,

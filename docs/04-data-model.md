@@ -1,6 +1,6 @@
-# Cuppedo — Foundational Data Model (PostgreSQL 18+)
+# Gelyan — Foundational Data Model (PostgreSQL 18+)
 
-> **Status**: v1.0 Pre-Sprint 0 Baseline — Renamed to **Cuppedo**; includes fiscal-year-end SQL-computed 10y retention (Art. L123-22 & L213-1), orthogonal 3-axis order status, full PII coupled anonymization + controlled comment redaction, SHA-256 `cart_items.custom_options_hash`, server-stamped `created_xid` + `issued_at = now()` line lock, deferred invoice/credit-memo line consistency triggers, Factur-X `pdf_storage_key`/`pdf_sha256` one-way columns, `[S4]` `payment_refunds`, and `[P1]` `shipments` with `delivered_at` retention extension  
+> **Status**: v1.0 Pre-Sprint 0 Baseline — Renamed to **Gelyan**; includes fiscal-year-end SQL-computed 10y retention (Art. L123-22 & L213-1), orthogonal 3-axis order status, full PII coupled anonymization + controlled comment redaction, SHA-256 `cart_items.custom_options_hash`, server-stamped `created_xid` + `issued_at = now()` line lock, deferred invoice/credit-memo line consistency triggers, Factur-X `pdf_storage_key`/`pdf_sha256` one-way columns, `[S4]` `payment_refunds`, and `[P1]` `shipments` with `delivered_at` retention extension  
 > **References**: [01-vision-and-scope.md](01-vision-and-scope.md) · [02-feature-inventory-and-priorities.md](02-feature-inventory-and-priorities.md) · [03-technical-architecture.md](03-technical-architecture.md) · [sources.md](../sources.md)
 
 > **IMPORTANT — Sprint-Phased Migrations**: This document is the **target blueprint** for P0 and P1. **Do NOT create all tables in a single Sprint 0 migration.** Each table below is tagged (`[S0]`, `[S2]`, `[S3]`, `[S4]`, `[P1]`) and is introduced in its respective sprint migration *only after* its functional specification in `docs/specs/` is written.
@@ -12,7 +12,7 @@
 | Rule | Convention | Rationale |
 | :--- | :--- | :--- |
 | **Database Engine** | **PostgreSQL 18+** (`ltree`, `pg_trgm`, `btree_gist`) | Native `uuidv7()` and `WITHOUT OVERLAPS`; zero Docker, zero RabbitMQ/JVM search required in v0/v1 (storefront search & facets run on native **Meilisearch Community Edition**). |
-| **DB Roles (Least Privilege)** | `cuppedo_migrator` owns the database (can install trusted extensions like `ltree`) and grants `cuppedo_app` runtime DML **inside Migration 1** (`GRANT SELECT ON ALL TABLES` + `ALTER DEFAULT PRIVILEGES`) — **no `TRUNCATE`/`DROP`/`ALTER`**, and append-only ledgers revoke `UPDATE`/`DELETE` | Works identically in production AND `#[sqlx::test]` databases (including visibility of `_sqlx_migrations_core`), while blocking runtime code from rewriting audit ledgers or bypassing accounting triggers. |
+| **DB Roles (Least Privilege)** | `gelyan_migrator` owns the database (can install trusted extensions like `ltree`) and grants `gelyan_app` runtime DML **inside Migration 1** (`GRANT SELECT ON ALL TABLES` + `ALTER DEFAULT PRIVILEGES`) — **no `TRUNCATE`/`DROP`/`ALTER`**, and append-only ledgers revoke `UPDATE`/`DELETE` | Works identically in production AND `#[sqlx::test]` databases (including visibility of `_sqlx_migrations_core`), while blocking runtime code from rewriting audit ledgers or bypassing accounting triggers. |
 | **Primary Keys** | `UUID PRIMARY KEY DEFAULT uuidv7()` | Time-ordered UUIDv7 for optimal B-Tree locality and opaque external IDs. |
 | **Money & Tax Rates** | `NUMERIC(19, 4)` + `currency_code CHAR(3)` ; rates `NUMERIC(7, 4)` | Mapped to `rust_decimal::Decimal`. Zero floating-point SQL types. |
 | **Quantities & Stock** | `NUMERIC(16, 4)` | Supports whole units, fractional quantities, and high-volume warehouses without hitting the `< 100M` ceiling of `NUMERIC(12, 4)`. |
@@ -26,15 +26,15 @@
 
 ```text
 -- Production & Local Cluster Setup (executed once by DBA / native setup script, outside sqlx migrations):
-CREATE ROLE cuppedo_migrator LOGIN;
-CREATE ROLE cuppedo_app LOGIN;
-CREATE DATABASE cuppedo OWNER cuppedo_migrator;
--- Owning the database allows cuppedo_migrator to install trusted extensions (ltree, pg_trgm, btree_gist).
+CREATE ROLE gelyan_migrator LOGIN;
+CREATE ROLE gelyan_app LOGIN;
+CREATE DATABASE gelyan OWNER gelyan_migrator;
+-- Owning the database allows gelyan_migrator to install trusted extensions (ltree, pg_trgm, btree_gist).
 
 -- DEV & CI ONLY (NEVER grant CREATEDB or membership in production):
--- Required so #[sqlx::test] can create/drop isolated ephemeral databases and switch to cuppedo_app during tests:
-ALTER ROLE cuppedo_migrator CREATEDB;
-GRANT cuppedo_app TO cuppedo_migrator;
+-- Required so #[sqlx::test] can create/drop isolated ephemeral databases and switch to gelyan_app during tests:
+ALTER ROLE gelyan_migrator CREATEDB;
+GRANT gelyan_app TO gelyan_migrator;
 
 -- Per-database GRANT / ALTER DEFAULT PRIVILEGES / REVOKE statements live INSIDE sqlx Migration 1 below
 -- so both production databases and ephemeral #[sqlx::test] databases receive identical least-privilege grants.
@@ -108,14 +108,14 @@ CREATE EXTENSION IF NOT EXISTS btree_gist; -- Required for PostgreSQL 18 WITHOUT
 -- [S0] Per-database role privileges INSIDE Migration 1 (applies to production AND #[sqlx::test] DBs)
 DO $$
 BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cuppedo_app') THEN
-        GRANT USAGE ON SCHEMA public TO cuppedo_app;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'gelyan_app') THEN
+        GRANT USAGE ON SCHEMA public TO gelyan_app;
         -- Covers pre-existing tables created by sqlx BEFORE Migration 1 runs (e.g., _sqlx_migrations_core)
-        GRANT SELECT ON ALL TABLES IN SCHEMA public TO cuppedo_app;
+        GRANT SELECT ON ALL TABLES IN SCHEMA public TO gelyan_app;
         ALTER DEFAULT PRIVILEGES IN SCHEMA public
-            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO cuppedo_app;
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO gelyan_app;
         ALTER DEFAULT PRIVILEGES IN SCHEMA public
-            GRANT USAGE, SELECT ON SEQUENCES TO cuppedo_app;
+            GRANT USAGE, SELECT ON SEQUENCES TO gelyan_app;
     END IF;
 END $$;
 
@@ -322,7 +322,7 @@ CREATE TABLE sequences (
 > - **Dated promotions** live in **`product_promotions`** (no collision with open-ended base prices in `product_prices`), with DB `CHECK` constraints rejecting `'infinity'`/`'-infinity'`.
 > - **Omnibus 30-day lowest price** is evaluated **directly from `product_prices` + `product_promotions`** (supplemented by `price_history`) anchored to `promo_chain_start`, so a missed worker tick never yields a wrong reference price.
 > - **Draft product deletion**: `price_history` rows are only written once a product transitions to `active`, allowing never-activated `draft` products (with zero orders) to be deleted cleanly and freeing their SKU.
-> - **Storefront search & facets** run on native **Meilisearch Community Edition** (`cuppedo-search-meilisearch`, 1 index/store) synchronized via `async_jobs`.
+> - **Storefront search & facets** run on native **Meilisearch Community Edition** (`gelyan-search-meilisearch`, 1 index/store) synchronized via `async_jobs`.
 
 ```sql
 -- [S0 / S3] Categories (full-UUID ltree labels + trigger-synchronized sibling slug uniqueness)
@@ -674,7 +674,7 @@ CREATE INDEX idx_product_promotions_channel ON product_promotions (channel_id);
 CREATE INDEX idx_product_promotions_currency ON product_promotions (currency_code);
 CREATE INDEX idx_product_promotions_group ON product_promotions (customer_group_id);
 
--- [S0] Append-only Price History (EU Omnibus audit — ON DELETE RESTRICT + REVOKE UPDATE/DELETE for cuppedo_app)
+-- [S0] Append-only Price History (EU Omnibus audit — ON DELETE RESTRICT + REVOKE UPDATE/DELETE for gelyan_app)
 -- Rules:
 --   1. Written ONLY once a product transitions to/is 'active' (never-activated drafts remain deletable).
 --   2. Omnibus 30-day reference is computed directly from product_prices + product_promotions + price_history
@@ -1182,7 +1182,7 @@ CREATE UNIQUE INDEX idx_payment_refunds_provider_id
     ON payment_refunds (provider_code, provider_refund_id)
     WHERE provider_refund_id IS NOT NULL;
 
--- [S0] Order Status History (append-only for cuppedo_app; controlled GDPR comment redaction via SECURITY DEFINER function)
+-- [S0] Order Status History (append-only for gelyan_app; controlled GDPR comment redaction via SECURITY DEFINER function)
 CREATE TABLE order_status_history (
     id                   UUID PRIMARY KEY DEFAULT uuidv7(),
     order_id             UUID NOT NULL REFERENCES orders(id) ON DELETE RESTRICT,
@@ -1202,7 +1202,7 @@ CREATE TABLE order_status_history (
 CREATE INDEX idx_order_history_order ON order_status_history (order_id, created_at);
 CREATE INDEX idx_order_history_admin ON order_status_history (created_by_admin_id);
 
--- Controlled GDPR redaction for historical comments: callable by cuppedo_app ONLY after the parent order is anonymized
+-- Controlled GDPR redaction for historical comments: callable by gelyan_app ONLY after the parent order is anonymized
 CREATE OR REPLACE FUNCTION redact_order_history_comments(p_order_id UUID)
 RETURNS INTEGER
 LANGUAGE plpgsql
@@ -1238,9 +1238,9 @@ REVOKE EXECUTE ON FUNCTION redact_order_history_comments(UUID) FROM PUBLIC;
 -- [S0] Lock append-only audit ledgers against runtime UPDATE / DELETE / TRUNCATE
 DO $$
 BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cuppedo_app') THEN
-        REVOKE UPDATE, DELETE, TRUNCATE ON price_history, inventory_reservations, order_status_history FROM cuppedo_app;
-        GRANT EXECUTE ON FUNCTION redact_order_history_comments(UUID) TO cuppedo_app;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'gelyan_app') THEN
+        REVOKE UPDATE, DELETE, TRUNCATE ON price_history, inventory_reservations, order_status_history FROM gelyan_app;
+        GRANT EXECUTE ON FUNCTION redact_order_history_comments(UUID) TO gelyan_app;
     END IF;
 END $$;
 
@@ -1670,8 +1670,8 @@ CREATE CONSTRAINT TRIGGER trg_credit_memos_verify_lines
 -- [P1] Revoke DELETE and TRUNCATE on immutable accounting tables from runtime role
 DO $$
 BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cuppedo_app') THEN
-        REVOKE DELETE, TRUNCATE ON invoices, invoice_items, credit_memos, credit_memo_items FROM cuppedo_app;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'gelyan_app') THEN
+        REVOKE DELETE, TRUNCATE ON invoices, invoice_items, credit_memos, credit_memo_items FROM gelyan_app;
     END IF;
 END $$;
 

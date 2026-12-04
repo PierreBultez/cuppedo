@@ -13,8 +13,8 @@ import {
   type AdminDetailTabExtension,
   flattenAdminExtensions,
   ORDER_DETAIL_TABS,
-} from '@cuppedo/admin-sdk';
-import { CuppedoAPIService, getAdminOrderResource } from '@cuppedo/sdk-angular';
+} from '@gelyan/admin-sdk';
+import { GelyanAPIService, getAdminOrderResource } from '@gelyan/sdk-angular';
 import { firstValueFrom } from 'rxjs';
 
 import {
@@ -30,7 +30,7 @@ interface ConfirmWireModel {
 }
 
 @Component({
-  selector: 'cup-admin-order-detail',
+  selector: 'gelyan-admin-order-detail',
   imports: [
     FormRoot,
     FormField,
@@ -303,7 +303,7 @@ interface ConfirmWireModel {
 export class OrderDetailPageComponent {
   readonly id = input.required<string>();
 
-  private readonly api = inject(CuppedoAPIService);
+  private readonly api = inject(GelyanAPIService);
   private readonly dialog = inject(MatDialog);
   private readonly tabGroups = inject(ORDER_DETAIL_TABS, { optional: true }) as
     | readonly (readonly AdminDetailTabExtension[])[]
@@ -398,7 +398,7 @@ export class OrderDetailPageComponent {
 
     await this.cancelOrder(
       orderId,
-      result.reason || 'Annulation manuelle depuis Cuppedo Admin',
+      result.reason || 'Annulation manuelle depuis Gelyan Admin',
     );
   }
 

@@ -14,7 +14,7 @@ import { buildForwardedFor } from './app/core/forwarded-for';
 
 const browserDistFolder = resolve(import.meta.dirname, '../browser');
 const internalApiOrigin = (
-  process.env['CUPPEDO_API_INTERNAL_URL'] ?? 'http://127.0.0.1:8080'
+  process.env['GELYAN_API_INTERNAL_URL'] ?? 'http://127.0.0.1:8080'
 ).replace(/\/+$/, '');
 const MAX_PROXY_BODY_BYTES = 1_048_576; // 1 MiB cap for proxied storefront API payloads
 
@@ -25,7 +25,7 @@ const MAX_PROXY_BODY_BYTES = 1_048_576; // 1 MiB cap for proxied storefront API 
  * discarded and replaced by the real TCP peer address so shoppers can never spoof their IP.
  */
 const trustIncomingForwardedFor = ['1', 'true', 'yes'].includes(
-  (process.env['CUPPEDO_SSR_TRUST_FORWARDED_FOR'] ?? '').trim().toLowerCase(),
+  (process.env['GELYAN_SSR_TRUST_FORWARDED_FOR'] ?? '').trim().toLowerCase(),
 );
 
 function forwardedForOf(req: IncomingMessage): string | undefined {
@@ -122,7 +122,7 @@ async function proxyApiRequest(
       res.writeHead(413, { 'content-type': 'application/problem+json' });
       res.end(
         JSON.stringify({
-          type: 'urn:cuppedo:error:payload_too_large',
+          type: 'urn:gelyan:error:payload_too_large',
           title: 'Payload Too Large',
           status: 413,
           detail: `request body exceeds ${MAX_PROXY_BODY_BYTES} byte limit`,
@@ -143,7 +143,7 @@ async function proxyApiRequest(
         res.writeHead(413, { 'content-type': 'application/problem+json' });
         res.end(
           JSON.stringify({
-            type: 'urn:cuppedo:error:payload_too_large',
+            type: 'urn:gelyan:error:payload_too_large',
             title: 'Payload Too Large',
             status: 413,
             detail: `request body exceeds ${MAX_PROXY_BODY_BYTES} byte limit`,
@@ -200,7 +200,7 @@ async function handleNodeRequest(req: IncomingMessage, res: ServerResponse): Pro
     res.writeHead(400, { 'content-type': 'application/problem+json' });
     res.end(
       JSON.stringify({
-        type: 'urn:cuppedo:error:invalid_path',
+        type: 'urn:gelyan:error:invalid_path',
         title: 'Bad Request',
         status: 400,
         detail: 'path traversal sequences are forbidden',
@@ -211,7 +211,7 @@ async function handleNodeRequest(req: IncomingMessage, res: ServerResponse): Pro
 
   let parsedUrl: URL;
   try {
-    parsedUrl = new URL(rawUrl, 'http://cuppedo.local');
+    parsedUrl = new URL(rawUrl, 'http://gelyan.local');
   } catch {
     res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
     res.end('Bad Request');
@@ -225,7 +225,7 @@ async function handleNodeRequest(req: IncomingMessage, res: ServerResponse): Pro
     res.writeHead(404, { 'content-type': 'application/problem+json' });
     res.end(
       JSON.stringify({
-        type: 'urn:cuppedo:error:not_found',
+        type: 'urn:gelyan:error:not_found',
         title: 'Not Found',
         status: 404,
         detail: 'admin API is not exposed on the storefront server',
@@ -283,7 +283,7 @@ if (isMainModule(import.meta.url)) {
 
   server.listen(port, host, () => {
     console.log(
-      `Cuppedo Angular v22 SSR server listening on http://${host}:${port} (internal API: ${internalApiOrigin})`,
+      `Gelyan Angular v22 SSR server listening on http://${host}:${port} (internal API: ${internalApiOrigin})`,
     );
   });
 }

@@ -4,7 +4,7 @@ import { RouterLink } from '@angular/router';
 import { CartStateService } from '../core/cart-state.service';
 
 @Component({
-  selector: 'cup-cart-page',
+  selector: 'gelyan-cart-page',
   imports: [RouterLink],
   template: `
     <section aria-labelledby="cart-title">

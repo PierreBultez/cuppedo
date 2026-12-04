@@ -18,7 +18,7 @@ export interface ConfirmCancelDialogResult {
 }
 
 @Component({
-  selector: 'cup-confirm-cancel-dialog',
+  selector: 'gelyan-confirm-cancel-dialog',
   imports: [MatButtonModule, MatDialogActions, MatDialogContent, MatDialogTitle],
   template: `
     <h2 mat-dialog-title>Annuler la commande {{ data.orderNumber }} ?</h2>

@@ -1,0 +1,1180 @@
+//! OpenAPI 3.1 (`utoipa` 6) DTOs for Sprint 3 Catalog, Pricing/Omnibus, Categories,
+//! Media, and Storefront Search endpoints.
+//!
+//! All monetary amounts remain strictly JSON strings (`Money` / `String`), never JSON numbers.
+
+use gelyan_core::{
+    AdminProductDetail, AdminProductSummary, AttributeDefinitionView, AttributeOptionView,
+    AttributeSetItemView, AttributeSetView, CategoryDetailView, CategoryTreeNode,
+    CategoryTreeResponse, OmnibusReferenceView, PriceHistoryView, ProductCategoryLinkView,
+    ProductChannelView, ProductInventoryView, ProductMediaView, ProductPriceView,
+    ProductPromotionView, ProductTranslationView, StorefrontCategoryDetail, TaxClassView,
+    UnitPriceDisplay,
+};
+use gelyan_ext::{SearchDocument, SearchResults};
+use gelyan_types::{CurrencyCode, Money};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::dto::{StorefrontProductSummaryDto, format_rfc3339};
+
+// ============================================================================
+// Shared Omnibus, Unit Price, Media & Search DTOs
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OmnibusReferenceDto {
+    pub is_on_sale: bool,
+    pub current_price: Money,
+    pub current_price_display: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference_price: Option<Money>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference_price_display: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub promo_chain_start: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_start: Option<String>,
+    pub show_discount_badge: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub discount_percent: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compliance_warning: Option<String>,
+}
+
+impl From<OmnibusReferenceView> for OmnibusReferenceDto {
+    fn from(v: OmnibusReferenceView) -> Self {
+        Self {
+            is_on_sale: v.is_on_sale,
+            current_price: v.current_price,
+            current_price_display: v.current_price_display,
+            reference_price: v.reference_price,
+            reference_price_display: v.reference_price_display,
+            promo_chain_start: v.promo_chain_start.map(format_rfc3339),
+            window_start: v.window_start.map(format_rfc3339),
+            show_discount_badge: v.show_discount_badge,
+            discount_percent: v.discount_percent,
+            compliance_warning: v.compliance_warning,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct UnitPriceDisplayDto {
+    pub unit_price: Money,
+    pub unit_price_display: String,
+    pub reference_unit: String,
+}
+
+impl From<UnitPriceDisplay> for UnitPriceDisplayDto {
+    fn from(v: UnitPriceDisplay) -> Self {
+        Self {
+            unit_price: v.unit_price,
+            unit_price_display: v.unit_price_display,
+            reference_unit: v.reference_unit,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ProductMediaDto {
+    pub id: Uuid,
+    pub product_id: Uuid,
+    pub storage_key: String,
+    pub url: String,
+    pub mime_type: String,
+    #[schema(value_type = Object)]
+    pub alt_i18n: serde_json::Value,
+    pub role: String,
+    pub position: i32,
+    pub created_at: String,
+}
+
+impl From<ProductMediaView> for ProductMediaDto {
+    fn from(v: ProductMediaView) -> Self {
+        Self {
+            id: v.id,
+            product_id: v.product_id,
+            storage_key: v.storage_key,
+            url: v.url,
+            mime_type: v.mime_type,
+            alt_i18n: v.alt_i18n,
+            role: v.role,
+            position: v.position,
+            created_at: format_rfc3339(v.created_at),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct StorefrontCategoryDetailDto {
+    pub id: Uuid,
+    pub name: String,
+    pub slug: String,
+    pub canonical_path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meta_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meta_description: Option<String>,
+    pub products: Vec<StorefrontProductSummaryDto>,
+}
+
+impl From<StorefrontCategoryDetail> for StorefrontCategoryDetailDto {
+    fn from(v: StorefrontCategoryDetail) -> Self {
+        Self {
+            id: v.id,
+            name: v.name,
+            slug: v.slug,
+            canonical_path: v.canonical_path,
+            description: v.description,
+            meta_title: v.meta_title,
+            meta_description: v.meta_description,
+            products: v.products.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct StorefrontSearchHitDto {
+    pub product_id: Uuid,
+    pub sku: String,
+    pub name: String,
+    pub slug: String,
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub short_description: Option<String>,
+    /// Integer minor units for deterministic range filtering and sorting.
+    pub price_minor: i64,
+    /// Pre-formatted commercial price string produced by `Money::display()`.
+    pub price_display: String,
+    pub currency: String,
+    pub in_stock: bool,
+    pub category_ids: Vec<Uuid>,
+    pub category_names: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_url: Option<String>,
+    #[schema(value_type = Object)]
+    pub attributes: serde_json::Value,
+}
+
+impl From<SearchDocument> for StorefrontSearchHitDto {
+    fn from(v: SearchDocument) -> Self {
+        Self {
+            product_id: v.product_id,
+            sku: v.sku,
+            name: v.name,
+            path: if v.path.is_empty() {
+                v.slug.clone()
+            } else {
+                v.path
+            },
+            slug: v.slug,
+            short_description: v.short_description,
+            price_minor: v.price_minor,
+            price_display: v.price_display,
+            currency: v.currency,
+            in_stock: v.in_stock,
+            category_ids: v.category_ids,
+            category_names: v.category_names,
+            image_url: v.image_url,
+            attributes: v.attributes,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct StorefrontSearchResponseDto {
+    pub query: String,
+    pub hits: Vec<StorefrontSearchHitDto>,
+    pub estimated_total_hits: usize,
+}
+
+impl StorefrontSearchResponseDto {
+    #[must_use]
+    pub fn from_results(query: String, res: SearchResults) -> Self {
+        Self {
+            query,
+            hits: res.hits.into_iter().map(Into::into).collect(),
+            estimated_total_hits: res.estimated_total_hits,
+        }
+    }
+}
+
+// ============================================================================
+// Admin Tax Classes & Hybrid Attributes DTOs
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminTaxClassDto {
+    pub id: Uuid,
+    pub code: String,
+    pub name: String,
+    pub class_type: String,
+}
+
+impl From<TaxClassView> for AdminTaxClassDto {
+    fn from(v: TaxClassView) -> Self {
+        Self {
+            id: v.id,
+            code: v.code,
+            name: v.name,
+            class_type: v.class_type,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminTaxClassesResponseDto {
+    pub items: Vec<AdminTaxClassDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminAttributeOptionDto {
+    pub id: Uuid,
+    pub attribute_id: Uuid,
+    pub code: String,
+    #[schema(value_type = Object)]
+    pub label_i18n: serde_json::Value,
+    pub swatch_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub swatch_value: Option<String>,
+    pub sort_order: i32,
+}
+
+impl From<AttributeOptionView> for AdminAttributeOptionDto {
+    fn from(v: AttributeOptionView) -> Self {
+        Self {
+            id: v.id,
+            attribute_id: v.attribute_id,
+            code: v.code,
+            label_i18n: v.label_i18n,
+            swatch_type: v.swatch_type,
+            swatch_value: v.swatch_value,
+            sort_order: v.sort_order,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminAttributeDefinitionDto {
+    pub id: Uuid,
+    pub code: String,
+    #[schema(value_type = Object)]
+    pub label_i18n: serde_json::Value,
+    pub data_type: String,
+    pub is_translatable: bool,
+    pub is_filterable: bool,
+    pub is_searchable: bool,
+    pub is_variant_axis: bool,
+    pub is_required: bool,
+    pub sort_order: i32,
+    pub created_at: String,
+    pub options: Vec<AdminAttributeOptionDto>,
+}
+
+impl From<AttributeDefinitionView> for AdminAttributeDefinitionDto {
+    fn from(v: AttributeDefinitionView) -> Self {
+        Self {
+            id: v.id,
+            code: v.code,
+            label_i18n: v.label_i18n,
+            data_type: v.data_type,
+            is_translatable: v.is_translatable,
+            is_filterable: v.is_filterable,
+            is_searchable: v.is_searchable,
+            is_variant_axis: v.is_variant_axis,
+            is_required: v.is_required,
+            sort_order: v.sort_order,
+            created_at: format_rfc3339(v.created_at),
+            options: v.options.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminAttributeListResponseDto {
+    pub items: Vec<AdminAttributeDefinitionDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CreateAdminAttributeRequestDto {
+    pub code: String,
+    #[schema(value_type = Object)]
+    pub label_i18n: serde_json::Value,
+    pub data_type: String,
+    #[serde(default)]
+    pub is_translatable: bool,
+    #[serde(default)]
+    pub is_filterable: bool,
+    #[serde(default)]
+    pub is_searchable: bool,
+    #[serde(default)]
+    pub is_variant_axis: bool,
+    #[serde(default)]
+    pub is_required: bool,
+    #[serde(default)]
+    pub sort_order: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct UpdateAdminAttributeRequestDto {
+    #[serde(default)]
+    #[schema(value_type = Option<Object>)]
+    pub label_i18n: Option<serde_json::Value>,
+    #[serde(default)]
+    pub is_filterable: Option<bool>,
+    #[serde(default)]
+    pub is_searchable: Option<bool>,
+    #[serde(default)]
+    pub is_variant_axis: Option<bool>,
+    #[serde(default)]
+    pub is_required: Option<bool>,
+    #[serde(default)]
+    pub sort_order: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CreateAdminAttributeOptionRequestDto {
+    pub code: String,
+    #[schema(value_type = Object)]
+    pub label_i18n: serde_json::Value,
+    #[serde(default = "default_swatch_type")]
+    pub swatch_type: String,
+    #[serde(default)]
+    pub swatch_value: Option<String>,
+    #[serde(default)]
+    pub sort_order: i32,
+}
+
+fn default_swatch_type() -> String {
+    "text".to_owned()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct UpdateAdminAttributeOptionRequestDto {
+    #[serde(default)]
+    #[schema(value_type = Option<Object>)]
+    pub label_i18n: Option<serde_json::Value>,
+    #[serde(default)]
+    pub swatch_type: Option<String>,
+    #[serde(default)]
+    pub swatch_value: Option<String>,
+    #[serde(default)]
+    pub clear_swatch_value: bool,
+    #[serde(default)]
+    pub sort_order: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminAttributeSetItemDto {
+    pub attribute_id: Uuid,
+    pub attribute_code: String,
+    pub group_name: String,
+    pub sort_order: i32,
+    pub attribute: AdminAttributeDefinitionDto,
+}
+
+impl From<AttributeSetItemView> for AdminAttributeSetItemDto {
+    fn from(v: AttributeSetItemView) -> Self {
+        Self {
+            attribute_id: v.attribute_id,
+            attribute_code: v.attribute_code,
+            group_name: v.group_name,
+            sort_order: v.sort_order,
+            attribute: v.attribute.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminAttributeSetDto {
+    pub id: Uuid,
+    pub code: String,
+    pub name: String,
+    pub created_at: String,
+    pub items: Vec<AdminAttributeSetItemDto>,
+}
+
+impl From<AttributeSetView> for AdminAttributeSetDto {
+    fn from(v: AttributeSetView) -> Self {
+        Self {
+            id: v.id,
+            code: v.code,
+            name: v.name,
+            created_at: format_rfc3339(v.created_at),
+            items: v.items.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminAttributeSetListResponseDto {
+    pub items: Vec<AdminAttributeSetDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminAttributeSetItemInputDto {
+    pub attribute_id: Uuid,
+    #[serde(default = "default_group_name")]
+    pub group_name: String,
+    #[serde(default)]
+    pub sort_order: i32,
+}
+
+fn default_group_name() -> String {
+    "general".to_owned()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CreateAdminAttributeSetRequestDto {
+    pub code: String,
+    pub name: String,
+    #[serde(default)]
+    pub items: Vec<AdminAttributeSetItemInputDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct UpdateAdminAttributeSetRequestDto {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub items: Option<Vec<AdminAttributeSetItemInputDto>>,
+}
+
+// ============================================================================
+// Admin Categories (`ltree`) DTOs
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminCategoryTreeNodeDto {
+    pub id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<Uuid>,
+    pub ltree_path: String,
+    pub depth: i32,
+    pub position: i32,
+    pub is_active: bool,
+    pub include_in_menu: bool,
+    pub is_store_root: bool,
+    pub name: String,
+    pub slug: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub canonical_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meta_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meta_description: Option<String>,
+    pub product_count: i64,
+    #[schema(no_recursion)]
+    pub children: Vec<AdminCategoryTreeNodeDto>,
+}
+
+impl From<CategoryTreeNode> for AdminCategoryTreeNodeDto {
+    fn from(v: CategoryTreeNode) -> Self {
+        Self {
+            id: v.id,
+            parent_id: v.parent_id,
+            ltree_path: v.ltree_path,
+            depth: v.depth,
+            position: v.position,
+            is_active: v.is_active,
+            include_in_menu: v.include_in_menu,
+            is_store_root: v.is_store_root,
+            name: v.name,
+            slug: v.slug,
+            canonical_path: v.canonical_path,
+            description: v.description,
+            meta_title: v.meta_title,
+            meta_description: v.meta_description,
+            product_count: v.product_count,
+            children: v.children.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminCategoryTreeResponseDto {
+    pub store_id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root_category_id: Option<Uuid>,
+    pub roots: Vec<AdminCategoryTreeNodeDto>,
+}
+
+impl From<CategoryTreeResponse> for AdminCategoryTreeResponseDto {
+    fn from(v: CategoryTreeResponse) -> Self {
+        Self {
+            store_id: v.store_id,
+            root_category_id: v.root_category_id,
+            roots: v.roots.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminCategoryDetailDto {
+    pub id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<Uuid>,
+    pub ltree_path: String,
+    pub position: i32,
+    pub is_active: bool,
+    pub include_in_menu: bool,
+    pub store_id: Uuid,
+    pub name: String,
+    pub slug: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub canonical_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meta_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meta_description: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub redirects_generated: usize,
+}
+
+impl From<CategoryDetailView> for AdminCategoryDetailDto {
+    fn from(v: CategoryDetailView) -> Self {
+        Self {
+            id: v.id,
+            parent_id: v.parent_id,
+            ltree_path: v.ltree_path,
+            position: v.position,
+            is_active: v.is_active,
+            include_in_menu: v.include_in_menu,
+            store_id: v.store_id,
+            name: v.name,
+            slug: v.slug,
+            canonical_path: v.canonical_path,
+            description: v.description,
+            meta_title: v.meta_title,
+            meta_description: v.meta_description,
+            created_at: format_rfc3339(v.created_at),
+            updated_at: format_rfc3339(v.updated_at),
+            redirects_generated: v.redirects_generated,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CreateAdminCategoryRequestDto {
+    pub store_id: Uuid,
+    #[serde(default)]
+    pub parent_id: Option<Uuid>,
+    #[serde(default)]
+    pub position: Option<i32>,
+    #[serde(default = "default_true")]
+    pub is_active: bool,
+    #[serde(default = "default_true")]
+    pub include_in_menu: bool,
+    pub name: String,
+    pub slug: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub meta_title: Option<String>,
+    #[serde(default)]
+    pub meta_description: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct UpdateAdminCategoryRequestDto {
+    pub store_id: Uuid,
+    #[serde(default)]
+    pub position: Option<i32>,
+    #[serde(default)]
+    pub is_active: Option<bool>,
+    #[serde(default)]
+    pub include_in_menu: Option<bool>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub slug: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub clear_description: bool,
+    #[serde(default)]
+    pub meta_title: Option<String>,
+    #[serde(default)]
+    pub clear_meta_title: bool,
+    #[serde(default)]
+    pub meta_description: Option<String>,
+    #[serde(default)]
+    pub clear_meta_description: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct MoveAdminCategoryRequestDto {
+    pub store_id: Uuid,
+    pub new_parent_id: Uuid,
+    #[serde(default)]
+    pub new_position: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct SetStoreRootCategoryRequestDto {
+    pub root_category_id: Uuid,
+}
+
+// ============================================================================
+// Admin Products, Prices, Promotions & Media DTOs
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminProductChannelDto {
+    pub channel_id: Uuid,
+    pub channel_code: String,
+    pub channel_name: String,
+    pub is_enabled: bool,
+}
+
+impl From<ProductChannelView> for AdminProductChannelDto {
+    fn from(v: ProductChannelView) -> Self {
+        Self {
+            channel_id: v.channel_id,
+            channel_code: v.channel_code,
+            channel_name: v.channel_name,
+            is_enabled: v.is_enabled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminProductTranslationDto {
+    pub store_id: Uuid,
+    pub store_code: String,
+    pub name: String,
+    pub slug: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub short_description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meta_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meta_description: Option<String>,
+    #[schema(value_type = Object)]
+    pub attributes_i18n: serde_json::Value,
+}
+
+impl From<ProductTranslationView> for AdminProductTranslationDto {
+    fn from(v: ProductTranslationView) -> Self {
+        Self {
+            store_id: v.store_id,
+            store_code: v.store_code,
+            name: v.name,
+            slug: v.slug,
+            short_description: v.short_description,
+            description: v.description,
+            meta_title: v.meta_title,
+            meta_description: v.meta_description,
+            attributes_i18n: v.attributes_i18n,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminProductCategoryLinkDto {
+    pub category_id: Uuid,
+    pub position: i32,
+}
+
+impl From<ProductCategoryLinkView> for AdminProductCategoryLinkDto {
+    fn from(v: ProductCategoryLinkView) -> Self {
+        Self {
+            category_id: v.category_id,
+            position: v.position,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminProductInventoryDto {
+    pub source_code: String,
+    pub quantity: String,
+    pub reserved_qty: String,
+    pub available_qty: String,
+    pub manage_stock: bool,
+    pub allow_backorder: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub low_stock_threshold: Option<String>,
+}
+
+impl From<ProductInventoryView> for AdminProductInventoryDto {
+    fn from(v: ProductInventoryView) -> Self {
+        Self {
+            source_code: v.source_code,
+            quantity: v.quantity,
+            reserved_qty: v.reserved_qty,
+            available_qty: v.available_qty,
+            manage_stock: v.manage_stock,
+            allow_backorder: v.allow_backorder,
+            low_stock_threshold: v.low_stock_threshold,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminProductPriceDto {
+    pub id: Uuid,
+    pub product_id: Uuid,
+    pub channel_id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub customer_group_id: Option<Uuid>,
+    pub min_qty: String,
+    pub currency_code: CurrencyCode,
+    pub tax_included: bool,
+    pub price: Money,
+    pub price_display: String,
+    pub valid_from: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub valid_to: Option<String>,
+    pub updated_at: String,
+}
+
+impl From<ProductPriceView> for AdminProductPriceDto {
+    fn from(v: ProductPriceView) -> Self {
+        Self {
+            id: v.id,
+            product_id: v.product_id,
+            channel_id: v.channel_id,
+            customer_group_id: v.customer_group_id,
+            min_qty: v.min_qty,
+            currency_code: v.currency_code,
+            tax_included: v.tax_included,
+            price: v.price,
+            price_display: v.price_display,
+            valid_from: format_rfc3339(v.valid_from),
+            valid_to: v.valid_to.map(format_rfc3339),
+            updated_at: format_rfc3339(v.updated_at),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminProductPromotionDto {
+    pub id: Uuid,
+    pub product_id: Uuid,
+    pub channel_id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub customer_group_id: Option<Uuid>,
+    pub currency_code: CurrencyCode,
+    pub tax_included: bool,
+    pub promotional_price: Money,
+    pub promotional_price_display: String,
+    pub valid_from: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub valid_to: Option<String>,
+    pub created_at: String,
+}
+
+impl From<ProductPromotionView> for AdminProductPromotionDto {
+    fn from(v: ProductPromotionView) -> Self {
+        Self {
+            id: v.id,
+            product_id: v.product_id,
+            channel_id: v.channel_id,
+            customer_group_id: v.customer_group_id,
+            currency_code: v.currency_code,
+            tax_included: v.tax_included,
+            promotional_price: v.promotional_price,
+            promotional_price_display: v.promotional_price_display,
+            valid_from: format_rfc3339(v.valid_from),
+            valid_to: v.valid_to.map(format_rfc3339),
+            created_at: format_rfc3339(v.created_at),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminPriceHistoryDto {
+    pub id: Uuid,
+    pub product_id: Uuid,
+    pub channel_id: Uuid,
+    pub currency_code: CurrencyCode,
+    pub tax_included: bool,
+    pub effective_price: Money,
+    pub effective_price_display: String,
+    pub recorded_at: String,
+}
+
+impl From<PriceHistoryView> for AdminPriceHistoryDto {
+    fn from(v: PriceHistoryView) -> Self {
+        Self {
+            id: v.id,
+            product_id: v.product_id,
+            channel_id: v.channel_id,
+            currency_code: v.currency_code,
+            tax_included: v.tax_included,
+            effective_price: v.effective_price,
+            effective_price_display: v.effective_price_display,
+            recorded_at: format_rfc3339(v.recorded_at),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminProductSummaryDto {
+    pub id: Uuid,
+    pub sku: String,
+    pub product_type: String,
+    pub status: String,
+    pub visibility: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slug: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub price_display: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub currency_code: Option<String>,
+    pub is_on_sale: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub available_qty: Option<String>,
+    pub manage_stock: bool,
+    pub can_delete: bool,
+    pub updated_at: String,
+}
+
+impl From<AdminProductSummary> for AdminProductSummaryDto {
+    fn from(v: AdminProductSummary) -> Self {
+        Self {
+            id: v.id,
+            sku: v.sku,
+            product_type: v.product_type,
+            status: v.status,
+            visibility: v.visibility,
+            name: v.name,
+            slug: v.slug,
+            price_display: v.price_display,
+            currency_code: v.currency_code,
+            is_on_sale: v.is_on_sale,
+            available_qty: v.available_qty,
+            manage_stock: v.manage_stock,
+            can_delete: v.can_delete,
+            updated_at: format_rfc3339(v.updated_at),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminProductListResponseDto {
+    pub items: Vec<AdminProductSummaryDto>,
+    pub total: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminProductDetailDto {
+    pub id: Uuid,
+    pub sku: String,
+    pub product_type: String,
+    pub attribute_set_id: Uuid,
+    pub tax_class_id: Uuid,
+    pub status: String,
+    pub visibility: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weight_grams: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit_measure: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit_quantity: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit_price: Option<UnitPriceDisplayDto>,
+    pub is_withdrawal_excluded: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub withdrawal_exclusion_reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Object>)]
+    pub gpsr_manufacturer: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Object>)]
+    pub gpsr_eu_responsible: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Object>)]
+    pub gpsr_safety_warnings_i18n: Option<serde_json::Value>,
+    #[schema(value_type = Object)]
+    pub attributes: serde_json::Value,
+    pub channels: Vec<AdminProductChannelDto>,
+    pub translations: Vec<AdminProductTranslationDto>,
+    pub categories: Vec<AdminProductCategoryLinkDto>,
+    pub inventory: AdminProductInventoryDto,
+    pub prices: Vec<AdminProductPriceDto>,
+    pub promotions: Vec<AdminProductPromotionDto>,
+    pub price_history: Vec<AdminPriceHistoryDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub omnibus: Option<OmnibusReferenceDto>,
+    pub media: Vec<ProductMediaDto>,
+    pub can_delete: bool,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl From<AdminProductDetail> for AdminProductDetailDto {
+    fn from(v: AdminProductDetail) -> Self {
+        Self {
+            id: v.id,
+            sku: v.sku,
+            product_type: v.product_type,
+            attribute_set_id: v.attribute_set_id,
+            tax_class_id: v.tax_class_id,
+            status: v.status,
+            visibility: v.visibility,
+            weight_grams: v.weight_grams,
+            unit_measure: v.unit_measure,
+            unit_quantity: v.unit_quantity,
+            unit_price: v.unit_price.map(Into::into),
+            is_withdrawal_excluded: v.is_withdrawal_excluded,
+            withdrawal_exclusion_reason: v.withdrawal_exclusion_reason,
+            gpsr_manufacturer: v.gpsr_manufacturer,
+            gpsr_eu_responsible: v.gpsr_eu_responsible,
+            gpsr_safety_warnings_i18n: v.gpsr_safety_warnings_i18n,
+            attributes: v.attributes,
+            channels: v.channels.into_iter().map(Into::into).collect(),
+            translations: v.translations.into_iter().map(Into::into).collect(),
+            categories: v.categories.into_iter().map(Into::into).collect(),
+            inventory: v.inventory.into(),
+            prices: v.prices.into_iter().map(Into::into).collect(),
+            promotions: v.promotions.into_iter().map(Into::into).collect(),
+            price_history: v.price_history.into_iter().map(Into::into).collect(),
+            omnibus: v.omnibus.map(Into::into),
+            media: v.media.into_iter().map(Into::into).collect(),
+            can_delete: v.can_delete,
+            created_at: format_rfc3339(v.created_at),
+            updated_at: format_rfc3339(v.updated_at),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminProductChannelInputDto {
+    pub channel_id: Uuid,
+    pub is_enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminProductTranslationInputDto {
+    pub store_id: Uuid,
+    pub name: String,
+    pub slug: String,
+    #[serde(default)]
+    pub short_description: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub meta_title: Option<String>,
+    #[serde(default)]
+    pub meta_description: Option<String>,
+    #[serde(default = "empty_json_object")]
+    #[schema(value_type = Object)]
+    pub attributes_i18n: serde_json::Value,
+}
+
+fn empty_json_object() -> serde_json::Value {
+    serde_json::Value::Object(serde_json::Map::new())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminProductInventoryInputDto {
+    /// Decimal string (e.g. `"25"`).
+    pub quantity: String,
+    #[serde(default = "default_true")]
+    pub manage_stock: bool,
+    #[serde(default)]
+    pub allow_backorder: bool,
+    #[serde(default)]
+    pub low_stock_threshold: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CreateAdminProductPriceRequestDto {
+    pub channel_id: Uuid,
+    #[serde(default)]
+    pub customer_group_id: Option<Uuid>,
+    #[serde(default = "default_one_str")]
+    pub min_qty: String,
+    pub currency_code: CurrencyCode,
+    #[serde(default = "default_true")]
+    pub tax_included: bool,
+    /// Decimal price string (e.g. `"89.90"` — never a JSON float).
+    pub price: String,
+    /// RFC 3339 start timestamp (defaults to `now()` when omitted). On a published product it
+    /// must not be in the past (`422 period_starts_in_past`, 5-minute clock-skew tolerance).
+    #[serde(default)]
+    pub valid_from: Option<String>,
+    /// Optional RFC 3339 end timestamp (`null` = open-ended; `'infinity'` is forbidden).
+    #[serde(default)]
+    pub valid_to: Option<String>,
+    #[serde(default = "default_true")]
+    pub close_overlapping_open: bool,
+}
+
+fn default_one_str() -> String {
+    "1".to_owned()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CreateAdminProductPromotionRequestDto {
+    pub channel_id: Uuid,
+    #[serde(default)]
+    pub customer_group_id: Option<Uuid>,
+    pub currency_code: CurrencyCode,
+    #[serde(default = "default_true")]
+    pub tax_included: bool,
+    /// Decimal promotional price string (e.g. `"69.90"`).
+    pub promotional_price: String,
+    /// RFC 3339 start timestamp (defaults to `now()` when omitted). On a published product it
+    /// must not be in the past (`422 period_starts_in_past`, 5-minute clock-skew tolerance).
+    #[serde(default)]
+    pub valid_from: Option<String>,
+    /// Optional RFC 3339 end timestamp (`null` = open-ended).
+    #[serde(default)]
+    pub valid_to: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CreateAdminProductRequestDto {
+    pub sku: String,
+    pub attribute_set_id: Uuid,
+    pub tax_class_id: Uuid,
+    #[serde(default = "default_draft_status")]
+    pub status: String,
+    #[serde(default = "default_visibility")]
+    pub visibility: String,
+    #[serde(default)]
+    pub weight_grams: Option<i32>,
+    #[serde(default)]
+    pub unit_measure: Option<String>,
+    #[serde(default)]
+    pub unit_quantity: Option<String>,
+    #[serde(default)]
+    pub is_withdrawal_excluded: bool,
+    #[serde(default)]
+    pub withdrawal_exclusion_reason: Option<String>,
+    #[serde(default)]
+    #[schema(value_type = Option<Object>)]
+    pub gpsr_manufacturer: Option<serde_json::Value>,
+    #[serde(default)]
+    #[schema(value_type = Option<Object>)]
+    pub gpsr_eu_responsible: Option<serde_json::Value>,
+    #[serde(default)]
+    #[schema(value_type = Option<Object>)]
+    pub gpsr_safety_warnings_i18n: Option<serde_json::Value>,
+    #[serde(default = "empty_json_object")]
+    #[schema(value_type = Object)]
+    pub attributes: serde_json::Value,
+    #[serde(default)]
+    pub channels: Vec<AdminProductChannelInputDto>,
+    #[serde(default)]
+    pub translations: Vec<AdminProductTranslationInputDto>,
+    #[serde(default)]
+    pub category_ids: Vec<Uuid>,
+    #[serde(default)]
+    pub inventory: Option<AdminProductInventoryInputDto>,
+    #[serde(default)]
+    pub initial_price: Option<CreateAdminProductPriceRequestDto>,
+}
+
+fn default_draft_status() -> String {
+    "draft".to_owned()
+}
+
+fn default_visibility() -> String {
+    "catalog_search".to_owned()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct UpdateAdminProductRequestDto {
+    #[serde(default)]
+    pub attribute_set_id: Option<Uuid>,
+    #[serde(default)]
+    pub tax_class_id: Option<Uuid>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub visibility: Option<String>,
+    #[serde(default)]
+    pub weight_grams: Option<i32>,
+    #[serde(default)]
+    pub clear_weight_grams: bool,
+    #[serde(default)]
+    pub unit_measure: Option<String>,
+    #[serde(default)]
+    pub unit_quantity: Option<String>,
+    #[serde(default)]
+    pub clear_unit_pricing: bool,
+    #[serde(default)]
+    pub is_withdrawal_excluded: Option<bool>,
+    #[serde(default)]
+    pub withdrawal_exclusion_reason: Option<String>,
+    #[serde(default)]
+    pub clear_withdrawal_exclusion_reason: bool,
+    #[serde(default)]
+    #[schema(value_type = Option<Object>)]
+    pub gpsr_manufacturer: Option<serde_json::Value>,
+    #[serde(default)]
+    pub clear_gpsr_manufacturer: bool,
+    #[serde(default)]
+    #[schema(value_type = Option<Object>)]
+    pub gpsr_eu_responsible: Option<serde_json::Value>,
+    #[serde(default)]
+    pub clear_gpsr_eu_responsible: bool,
+    #[serde(default)]
+    #[schema(value_type = Option<Object>)]
+    pub gpsr_safety_warnings_i18n: Option<serde_json::Value>,
+    #[serde(default)]
+    pub clear_gpsr_safety_warnings_i18n: bool,
+    #[serde(default)]
+    #[schema(value_type = Option<Object>)]
+    pub attributes: Option<serde_json::Value>,
+    #[serde(default)]
+    pub channels: Option<Vec<AdminProductChannelInputDto>>,
+    #[serde(default)]
+    pub translations: Option<Vec<AdminProductTranslationInputDto>>,
+    #[serde(default)]
+    pub category_ids: Option<Vec<Uuid>>,
+    #[serde(default)]
+    pub inventory: Option<AdminProductInventoryInputDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct UpdateAdminProductMediaRequestDto {
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default)]
+    #[schema(value_type = Option<Object>)]
+    pub alt_i18n: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ReorderAdminProductMediaRequestDto {
+    pub media_ids: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminProductMediaListResponseDto {
+    pub items: Vec<ProductMediaDto>,
+}
+
+#[derive(Debug, ToSchema)]
+pub struct UploadAdminProductMediaFormDto {
+    /// Image binary (PNG, JPEG, WebP, or GIF; automatically resized and encoded to lossy WebP).
+    #[schema(format = Binary, value_type = String)]
+    pub file: Vec<u8>,
+    /// Optional media role (`main`, `gallery`, `thumbnail`, `swatch`).
+    pub role: Option<String>,
+    /// Optional JSON-encoded localized alt text object (e.g. `{"fr":"Vue face"}`).
+    pub alt_i18n: Option<String>,
+    /// Optional French alt text shortcut.
+    pub alt_fr: Option<String>,
+}

@@ -7,10 +7,10 @@ import { MatTabsModule } from '@angular/material/tabs';
 import {
   type AdminAttributeDefinitionDto,
   type AdminAttributeSetDto,
-  CuppedoAPIService,
+  GelyanAPIService,
   listAdminAttributeSetsResource,
   listAdminAttributesResource,
-} from '@cuppedo/sdk-angular';
+} from '@gelyan/sdk-angular';
 import { firstValueFrom } from 'rxjs';
 
 import { AdminAuthService } from '../core/admin-auth.service';
@@ -29,7 +29,7 @@ const ATTRIBUTE_DATA_TYPES = [
 ] as const;
 
 @Component({
-  selector: 'cup-admin-attributes-page',
+  selector: 'gelyan-admin-attributes-page',
   imports: [MatButtonModule, MatCardModule, MatChipsModule, MatDividerModule, MatTabsModule],
   template: `
     <section aria-labelledby="attributes-heading" class="space-y-6">
@@ -502,7 +502,7 @@ const ATTRIBUTE_DATA_TYPES = [
 })
 export class AttributesPageComponent {
   protected readonly auth = inject(AdminAuthService);
-  private readonly api = inject(CuppedoAPIService);
+  private readonly api = inject(GelyanAPIService);
   private readonly confirmAction = inject(ConfirmActionService);
 
   protected readonly dataTypes = ATTRIBUTE_DATA_TYPES;

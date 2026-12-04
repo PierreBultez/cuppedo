@@ -1,6 +1,6 @@
-# AGENTS.md — Cuppedo Development Guidelines
+# AGENTS.md — Gelyan Development Guidelines
 
-> Agent-agnostic rules for every AI assistant working on **Cuppedo**. Keep this file concise; the full design lives in `docs/` (single source of truth).
+> Agent-agnostic rules for every AI assistant working on **Gelyan**. Keep this file concise; the full design lives in `docs/` (single source of truth).
 
 ---
 
@@ -24,9 +24,9 @@
 ## 3. Non-Negotiable Technical & Legal Rules
 
 1. **Money & Rounding**:
-   - Use `cuppedo_types::Money` (`rust_decimal::Decimal` + ISO 4217 currency) serialized strictly as JSON **`string`**.
+   - Use `gelyan_types::Money` (`rust_decimal::Decimal` + ISO 4217 currency) serialized strictly as JSON **`string`**.
    - Single commercial rounding helper `round_currency` (`RoundingStrategy::MidpointAwayFromZero`) and single display formatter `Money::display()` (never `format!("{:.2}", dec)` which truncates `0.999 → "0.99"`).
-   - Enforce via `clippy.toml` (`disallowed-types` on `f32`/`f64`; `disallowed-methods` on `round_dp`, `round`, `round_sf`, `round_dp_with_strategy` outside `cuppedo-types`).
+   - Enforce via `clippy.toml` (`disallowed-types` on `f32`/`f64`; `disallowed-methods` on `round_dp`, `round`, `round_sf`, `round_dp_with_strategy` outside `gelyan-types`).
 2. **Dates & Timezones**: Use **`time`** (for `sqlx` & HTTP/OpenAPI) and **`jiff`** (for IANA timezones & DST-safe fiscal-year boundaries). **Never depend on `chrono`** (unmaintained `RUSTSEC-2026-0543`).
 3. **Zero Docker**: 100% native environment (local PostgreSQL 18+, native **Meilisearch Community Edition** MIT binary, Rust/Cargo, Node.js).
 4. **Concurrency & Payments**:
@@ -35,13 +35,13 @@
    - Default payment modules are **Bank Transfer + Stripe** (no check/COD). **Never claim cash-register exemption for Stripe** (Stripe is an EMI under `BOI-TVA-DECLA-30-10-30-20260325`).
 5. **Accounting Immutability & Two-Tier GDPR**:
    - Accounts, addresses, and carts are erasable immediately on GDPR request; legal accounting records (`orders`, `invoices`, `credit_memos`) move into restricted archive until SQL-computed `retention_until` (10 years from **fiscal year-end**, extended on deferred delivery), then are anonymized atomically across all PII columns.
-   - Follow hardened triggers, `created_xid` + `issued_at = now()` line locks, deferred invoice consistency triggers, and `cuppedo_migrator`/`cuppedo_app` roles specified in `docs/04-data-model.md`.
+   - Follow hardened triggers, `created_xid` + `issued_at = now()` line locks, deferred invoice consistency triggers, and `gelyan_migrator`/`gelyan_app` roles specified in `docs/04-data-model.md`.
 6. **Backend Crate Boundaries**:
-   - `cuppedo-types` (pure primitives) → `cuppedo-ext` (**zero Axum**) → `cuppedo-core` (services + `sqlx` 0.9, zero Axum) → `cuppedo-api` (Axum, `ApiModuleExtension`, `utoipa` 6, RFC 9457 `urn:cuppedo:error:<code>`).
+   - `gelyan-types` (pure primitives) → `gelyan-ext` (**zero Axum**) → `gelyan-core` (services + `sqlx` 0.9, zero Axum) → `gelyan-api` (Axum, `ApiModuleExtension`, `utoipa` 6, RFC 9457 `urn:gelyan:error:<code>`).
    - `#![deny(clippy::unwrap_used, clippy::expect_used)]` outside tests; commit `.sqlx/` and `sqlx.toml` per crate.
 7. **Frontend (Angular v22 + TypeScript `~6.0`)**:
    - 100% Standalone Components, default `OnPush` (**do not write explicit `OnPush`**), Signals, native Signal Forms (`form()`/`FormRoot`/`FormField`), `httpResource`, `inject()`, `@Service()`, native control flow, Vitest.
-   - Admin (`apps/admin`): **Angular Material + CDK v22** (MIT) + Tailwind CSS + publishable `packages/admin-sdk` (`@cuppedo/admin-sdk`).
+   - Admin (`apps/admin`): **Angular Material + CDK v22** (MIT) + Tailwind CSS + publishable `packages/admin-sdk` (`@gelyan/admin-sdk`).
    - Storefront (`apps/storefront-angular`): Angular v22 SSR (`allowedHosts`, `HTTP_TRANSFER_CACHE_ORIGIN_MAP`, cookieless `/resolve` without `no-store`/`private`/`Set-Cookie`), WCAG 2.1 AA / RGAA, Art. L221-14 checkout button, Art. D221-5 2-step withdrawal (*« Renoncer au contrat ici »*).
    - Consume only Orval 8 generated SDKs (`packages/sdk-angular` for Angular; `packages/sdk-core` for framework-agnostic `fetch`).
    - Query the pre-configured Angular CLI MCP server ([`.mcp.json`](.mcp.json): `npx -y @angular/cli@22 mcp`) via `search_documentation`, `get_best_practices`, `list_projects`.

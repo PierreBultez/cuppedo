@@ -19,12 +19,12 @@ describe('HomeComponent', () => {
     TestBed.inject(HttpTestingController)
       .expectOne('/api/store/v1/bootstrap')
       .flush(
-        { type: 'urn:cuppedo:error:service_unavailable', title: 'Unavailable', status: 503 },
+        { type: 'urn:gelyan:error:service_unavailable', title: 'Unavailable', status: 503 },
         { status: 503, statusText: 'Service Unavailable' },
       );
     await fixture.whenStable();
     // Reading `resource.value()` in an error state throws: the template must guard it.
     expect(() => fixture.detectChanges()).not.toThrow();
-    expect(fixture.nativeElement.textContent).toContain('Boutique Cuppedo');
+    expect(fixture.nativeElement.textContent).toContain('Boutique Gelyan');
   });
 });

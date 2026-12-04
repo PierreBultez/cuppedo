@@ -2,7 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Component, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { FormField, FormRoot, email, form, maxLength, pattern, required } from '@angular/forms/signals';
 import { Router, RouterLink } from '@angular/router';
-import { type StorefrontCountryDto, getStorefrontBootstrapResource } from '@cuppedo/sdk-angular';
+import { type StorefrontCountryDto, getStorefrontBootstrapResource } from '@gelyan/sdk-angular';
 
 import { CartStateService } from '../core/cart-state.service';
 
@@ -38,7 +38,7 @@ interface CheckoutFormModel {
 }
 
 @Component({
-  selector: 'cup-checkout-page',
+  selector: 'gelyan-checkout-page',
   imports: [FormRoot, FormField, RouterLink],
   template: `
     <section aria-labelledby="checkout-title">
@@ -533,12 +533,12 @@ export class CheckoutPageComponent implements OnInit {
     } catch (err) {
       if (err instanceof HttpErrorResponse && err.status === 409) {
         const problemType: string | undefined = err.error?.type;
-        if (problemType === 'urn:cuppedo:error:price_changed') {
+        if (problemType === 'urn:gelyan:error:price_changed') {
           await this.cartState.updateDestination(address.country_code, address.postcode);
           this.errorMsg.set(
             'Le montant du panier a évolué. Le récapitulatif a été actualisé ; veuillez vérifier puis confirmer à nouveau.',
           );
-        } else if (problemType === 'urn:cuppedo:error:out_of_stock') {
+        } else if (problemType === 'urn:gelyan:error:out_of_stock') {
           this.errorMsg.set('Stock insuffisant pour un ou plusieurs articles de votre panier.');
         } else {
           this.errorMsg.set(err.error?.detail ?? 'Conflit lors de la validation de la commande.');

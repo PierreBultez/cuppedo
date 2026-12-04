@@ -12,7 +12,7 @@ walkthrough** so the repository owner can verify the delivery by hand before the
   `Retest after fix` subsection listing only the scenarios impacted by that fix.
 - Every command must have been **executed by the author** on a disposable database before being
   published (no untested commands).
-- Use a disposable database (`cuppedo_dev` via `npm run dev`, or `cuppedo_manual`) so the owner's working `cuppedo` database is never
+- Use a disposable database (`gelyan_dev` via `npm run dev`, or `gelyan_manual`) so the owner's working `gelyan` database is never
   wiped, and ports that do not collide with other local projects (API `8090`, storefront `4200`).
 - Each scenario states **steps** and the **expected result**; scenarios needing a browser say so.
 - Keep it **linear and self-contained**: numbered steps in execution order, each command complete

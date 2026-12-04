@@ -1,7 +1,7 @@
-# Cuppedo Specification — EN 16931 VAT, Commercial Rounding, Territoriality & Omnibus Pricing
+# Gelyan Specification — EN 16931 VAT, Commercial Rounding, Territoriality & Omnibus Pricing
 
 > **Status**: Normative Specification (Pre-Sprint 1 Gate — Clean Room)  
-> **Target Crates**: `cuppedo-types` (primitives) · `cuppedo-core` (pricing, VAT, Omnibus, credit-memo proration)  
+> **Target Crates**: `gelyan-types` (primitives) · `gelyan-core` (pricing, VAT, Omnibus, credit-memo proration)  
 > **Cross-References**: [sources.md](../../sources.md) · [01-vision-and-scope.md](../01-vision-and-scope.md) · [03-technical-architecture.md](../03-technical-architecture.md) · [04-data-model.md](../04-data-model.md) · [05-roadmap-and-sprints.md](../05-roadmap-and-sprints.md)  
 > **Public Standards & Legal References**: EN 16931-1 (Electronic Invoicing Semantic Data Model & Rounding Rules) · EU VAT Directive 2006/112/EC (incl. Art. 59c €10,000 OSS threshold & Art. 79(b) discounts) · French CGI Art. 293 B (*Franchise en base de TVA*), Art. 262 / 294 (Exports & DOM), Art. 262 ter I (Intra-EU B2B supply) · EU Directive 2019/2161 (Omnibus) & European Commission Guidance 2021/C 526/02 · French Code de la consommation Art. L112-1-1 · ISO 4217 · ISO 3166-1 · RFC 2119.
 
@@ -9,22 +9,22 @@
 
 ## 0. Purpose, Normative Conventions & Clean Room Notice
 
-This specification defines the **normative mathematical, domain, and regulatory rules** for monetary representation, commercial rounding, EN 16931 VAT calculation, French Art. 293 B VAT exemption, EU VAT territoriality (including French DOM exclusion and the €10,000 OSS threshold), EU Omnibus 30-day reference pricing, cart discount allocation, and credit-memo proration in **Cuppedo**.
+This specification defines the **normative mathematical, domain, and regulatory rules** for monetary representation, commercial rounding, EN 16931 VAT calculation, French Art. 293 B VAT exemption, EU VAT territoriality (including French DOM exclusion and the €10,000 OSS threshold), EU Omnibus 30-day reference pricing, cart discount allocation, and credit-memo proration in **Gelyan**.
 
 - The keywords **MUST**, **MUST NOT**, **REQUIRED**, **SHALL**, **SHOULD**, and **MAY** are interpreted as described in RFC 2119.
-- **Clean Room Notice**: This specification is authored strictly from public European/French standards and locked Cuppedo architectural documents (`docs/01`–`05`). Implementation agents MUST implement Rust and SQL strictly from this document and `docs/` without consulting any external proprietary or copyleft/OSL-3.0 e-commerce codebase.
+- **Clean Room Notice**: This specification is authored strictly from public European/French standards and locked Gelyan architectural documents (`docs/01`–`05`). Implementation agents MUST implement Rust and SQL strictly from this document and `docs/` without consulting any external proprietary or copyleft/OSL-3.0 e-commerce codebase.
 
 ---
 
 ## 1. Monetary Representation, Commercial Rounding & Display
 
-### 1.1. Exact Monetary Primitives (`cuppedo-types`)
+### 1.1. Exact Monetary Primitives (`gelyan-types`)
 
-All monetary calculations in Cuppedo MUST use exact base-10 arithmetic (`rust_decimal::Decimal`). Binary floating-point types (`f32`, `f64`) are strictly forbidden across the workspace.
+All monetary calculations in Gelyan MUST use exact base-10 arithmetic (`rust_decimal::Decimal`). Binary floating-point types (`f32`, `f64`) are strictly forbidden across the workspace.
 
 | Layer | Representation | Normative Rule |
 | :--- | :--- | :--- |
-| **Rust Domain** | `cuppedo_types::money::Money` (`amount: Decimal`, `currency: CurrencyCode`) | `CurrencyCode` is a validated 3-letter ASCII uppercase ISO 4217 code (e.g., `EUR`, `USD`, `GBP`, `CHF`, `JPY`, `KWD`). |
+| **Rust Domain** | `gelyan_types::money::Money` (`amount: Decimal`, `currency: CurrencyCode`) | `CurrencyCode` is a validated 3-letter ASCII uppercase ISO 4217 code (e.g., `EUR`, `USD`, `GBP`, `CHF`, `JPY`, `KWD`). |
 | **JSON / OpenAPI** | `{ "amount": "19.99", "currency": "EUR" }` | `amount` MUST ALWAYS serialize and deserialize strictly as a JSON **`string`** (`#[serde(with = "rust_decimal::serde::str")]`), NEVER as a JSON number. |
 | **PostgreSQL** | `NUMERIC(19, 4)` + `CHAR(3)` (`currencies.code`) | Stores up to 4 decimal places for unit net prices (`unit_price_excl_tax`) and exact intermediate precision. |
 | **Tax Rates** | `NUMERIC(7, 4)` in **percentage points** | Stored as human percentage points (e.g., `20.0000` for 20%, `5.5000` for 5.5%, `2.1000` for 2.1%, `0.0000` for 0%). Conversion to mathematical multiplier: $r = \text{rate} / 100$ (exact `Decimal` division by `Decimal::from(100)`). |
@@ -36,7 +36,7 @@ All monetary calculations in Cuppedo MUST use exact base-10 arithmetic (`rust_de
 Every monetary rounding operation in the entire workspace MUST go through the single centralized helper:
 
 ```text
-cuppedo_types::money::round_currency(amount: Decimal, minor_units: u32) -> Decimal
+gelyan_types::money::round_currency(amount: Decimal, minor_units: u32) -> Decimal
 ```
 
 Normative properties of `round_currency`:
@@ -64,7 +64,7 @@ Normative properties:
 1. **Round-Before-Format**: MUST call `round_currency(self.amount, minor_units)` BEFORE converting to string, then pad/trim fractional digits to **exact** `minor_units` places (`0` decimal point when `minor_units == 0`).
 2. **Prohibition of `format!("{:.2}", dec)`**: Direct Rust precision formatting on `rust_decimal::Decimal` is **STRICTLY FORBIDDEN** because `rust_decimal`'s `fmt::Display` precision specifier **truncates** instead of rounding (`format!("{:.2}", 0.999)` yields `"0.99"`, whereas `Money::display()` yields `"1.00"`).
 3. **Integer Minor Units (Search / PSP)**: `Money::to_minor_units(self, minor_units: u32) -> Option<i64>` MUST round via `round_currency` first, then multiply by $10^{\text{minor\_units}}$ (`19.995 EUR` → `2000`, `1234.5 JPY` → `1235`). Used for Meilisearch `price_minor` and Stripe `unit_amount`.
-4. **Locale-Aware Customer Display (owner decision 2026-12-04, implemented in Sprint 4)**: customer-facing display strings are produced by a locale-aware formatter in `cuppedo-types` built on top of the rounded value above (never a client-side reformatting of raw amounts): `fr-FR` → `79,90 €` / `1 299,00 €` (decimal comma, U+202F narrow no-break space for thousands and before the symbol), `en-*` → `€79.90`. See `docs/05-roadmap-and-sprints.md` Sprint 4.
+4. **Locale-Aware Customer Display (owner decision 2026-12-04, implemented in Sprint 4)**: customer-facing display strings are produced by a locale-aware formatter in `gelyan-types` built on top of the rounded value above (never a client-side reformatting of raw amounts): `fr-FR` → `79,90 €` / `1 299,00 €` (decimal comma, U+202F narrow no-break space for thousands and before the symbol), `en-*` → `€79.90`. See `docs/05-roadmap-and-sprints.md` Sprint 4.
 
 ### 1.4. Machine-Enforced `clippy.toml` Guardrails
 
@@ -74,7 +74,7 @@ Normative properties:
   - `rust_decimal::Decimal::round_dp`
   - `rust_decimal::Decimal::round`
   - `rust_decimal::Decimal::round_sf`
-  - `rust_decimal::Decimal::round_dp_with_strategy` (only permitted inside `cuppedo_types::money::round_currency` via `#[allow(clippy::disallowed_methods)]`).
+  - `rust_decimal::Decimal::round_dp_with_strategy` (only permitted inside `gelyan_types::money::round_currency` via `#[allow(clippy::disallowed_methods)]`).
 
 ---
 
@@ -86,9 +86,9 @@ Under **EN 16931-1** (Business Rules `BR-S-08`, `BR-S-09`, `BR-CO-14`, `BR-CO-15
 - VAT MUST NOT be calculated by summing independently rounded per-line VAT amounts (which causes systematic multi-cent drift across quantities and baskets).
 - Instead, all taxable entries (product lines **and** shipping) MUST be **grouped by `(vat_category_code, tax_rate)`**, VAT MUST be calculated **once per rate group on the group total**, and per-line amounts MUST be allocated deterministically so that line sums match group and document headers **to the exact minor unit**.
 
-### 2.2. EN 16931 VAT Category Codes Used by Cuppedo
+### 2.2. EN 16931 VAT Category Codes Used by Gelyan
 
-| `vat_category_code` | EN 16931 / UNCL5305 Meaning | Typical Cuppedo Trigger | Rate |
+| `vat_category_code` | EN 16931 / UNCL5305 Meaning | Typical Gelyan Trigger | Rate |
 | :---: | :--- | :--- | :---: |
 | `S` | Standard / Reduced / Super-reduced taxable rate | Normal taxable supply (FR 20%, 10%, 5.5%, 2.1%, or EU OSS destination rates) | `> 0` |
 | `E` | Exempt from tax (**requires `BT-120` reason text and/or `BT-121` code**) | Seller `legal_entities.is_vat_exempt = TRUE` (**Art. 293 B CGI**, `VATEX-FR-FRANCHISE` — see Section 2.3.1) **OR** VAT-exempt product class (`product_exempt`, e.g., Art. 261 CGI, `tax_classes.vat_category_code = 'E'`) | `0` |
@@ -120,7 +120,7 @@ Given `(legal_entity, channel, destination_country, destination_region, destinat
      - The category of a `rate == 0` rule is read from the **product tax class** (`tax_classes.vat_category_code`, Section 2.3.1) — NEVER inferred from the rate alone.
      - If `rate == 0` AND `tax_classes.vat_category_code = 'E'` (exempt class such as `product_exempt`): MUST emit **`vat_category_code = 'E'`** with `exemption_mention = tax_classes.exemption_mention` (`BT-120`, mandatory, e.g., statutory CGI Art. 261 mention) and `exemption_reason_code = tax_classes.exemption_reason_code` (`BT-121`, e.g., `VATEX-EU-132`) so Factur-X P1.2 passes EN 16931 `BR-E-10`.
      - If `rate == 0` AND `tax_classes.vat_category_code = 'Z'` (explicitly zero-rated taxable class, e.g., `product_zero_rated`): emit `vat_category_code = 'Z'`.
-     - If `rate == 0` AND `tax_classes.vat_category_code` is `NULL` or `'S'`: configuration error → fail closed (`CuppedoError::Internal` / `500`, logged server-side), exactly like a missing rule.
+     - If `rate == 0` AND `tax_classes.vat_category_code` is `NULL` or `'S'`: configuration error → fail closed (`GelyanError::Internal` / `500`, logged server-side), exactly like a missing rule.
      - If `rate > 0` AND `tax_classes.vat_category_code IN ('E', 'Z')`: configuration error → fail closed.
 
 #### 2.3.1. Schema Support for EN 16931 Categories & Exemption Reasons (Sprint 4 Migration)
@@ -140,8 +140,8 @@ ALTER TABLE tax_classes
 
 - The baseline seed MUST then set `product_standard`, `product_reduced_10`, `product_reduced_5_5`, `product_super_reduced_2_1` → `'S'`, and `product_exempt` → `'E'` with a non-empty French statutory mention; a `product_zero_rated` class (`'Z'`) MAY be seeded but is not required for French domestic sales.
 - Categories `G` (export) and `K` (intra-EU B2B) are **never** stored on `tax_classes`: they result exclusively from territoriality and buyer status (Section 2.3, steps 2–3). Category `E` for Art. 293 B comes from `legal_entities.is_vat_exempt`, not from `tax_classes`.
-- **Art. 293 B reason code**: the seller-level franchise uses `exemption_reason_code = 'VATEX-FR-FRANCHISE'` (French-specific entry of the CEF VATEX code list for *franchise en base*). `VATEX-EU-O` is FORBIDDEN with category `E`. **P1.2 gate**: before Factur-X ships, every `(vat_category_code, exemption_reason_code)` pair emitted by Cuppedo MUST be validated against the current CEF VATEX code list and the EN 16931 / Factur-X Schematron validator (`sources.md`); if `VATEX-FR-FRANCHISE` is not accepted by the validator version in use, the P1.2 spec (`invoicing-and-credit-memos.md`) MUST record the accepted alternative before implementation.
-   - Missing rule for a configured active country MUST fail closed with `CuppedoError::Internal` / `500` (logging detailed diagnostics server-side while returning a generic RFC 9457 `detail` to clients; never silently defaulting to `0%`).
+- **Art. 293 B reason code**: the seller-level franchise uses `exemption_reason_code = 'VATEX-FR-FRANCHISE'` (French-specific entry of the CEF VATEX code list for *franchise en base*). `VATEX-EU-O` is FORBIDDEN with category `E`. **P1.2 gate**: before Factur-X ships, every `(vat_category_code, exemption_reason_code)` pair emitted by Gelyan MUST be validated against the current CEF VATEX code list and the EN 16931 / Factur-X Schematron validator (`sources.md`); if `VATEX-FR-FRANCHISE` is not accepted by the validator version in use, the P1.2 spec (`invoicing-and-credit-memos.md`) MUST record the accepted alternative before implementation.
+   - Missing rule for a configured active country MUST fail closed with `GelyanError::Internal` / `500` (logging detailed diagnostics server-side while returning a generic RFC 9457 `detail` to clients; never silently defaulting to `0%`).
 6. **Shipping VAT Rate**:
    - Shipping uses its configured `shipping_tax_class_id` (defaulting to `product_standard` in P0), resolved through steps 1–5 above, so shipping is automatically `0%` under Art. 293 B (`E`), DOM/export (`G`), or intra-EU B2B (`K`), and enters its matching `(vat_category_code, tax_rate)` group alongside product lines.
    - *(Note: optional proportional shipping-rate splitting across mixed-rate baskets is deferred to P2 because `invoices` models a single `shipping_excl_tax` + `shipping_tax_amount` line in v1.0; merchants shipping mixed 20% + 5.5% goods under standard French practice tax shipping at the standard 20% rate).*
@@ -161,7 +161,7 @@ This algorithm is used in **three** places: (a) HT-mode VAT allocation, (b) TTC-
 **Algorithm**:
 1. Partition out zero-share entries ($x_e == 0$): they receive exact allocation `0` (at scale $d$) and are **excluded** from remainder distribution (so a zero-price line can never receive a phantom cent).
 2. For each positive entry $e$ ($x_e > 0$):
-   - Compute truncated floor at scale $d$ (exact, without invoking banned rounding methods — e.g., `trunc` via integer division of scaled `Decimal` or `floor_minor_units` inside `cuppedo-types`):
+   - Compute truncated floor at scale $d$ (exact, without invoking banned rounding methods — e.g., `trunc` via integer division of scaled `Decimal` or `floor_minor_units` inside `gelyan-types`):
      $$f_e = \frac{\lfloor x_e \cdot 10^d \rfloor}{10^d}$$
    - Compute fractional remainder:
      $$\rho_e = x_e - f_e \in [0, 10^{-d})$$
@@ -341,7 +341,7 @@ When `legal_entities.is_vat_exempt == TRUE`:
    - `orders.contract_snapshot.seller` MUST persist `is_vat_exempt: true` and `vat_exemption_mention`.
    - `invoices.seller_snapshot` and `credit_memos.seller_snapshot` (P1.2) MUST persist `is_vat_exempt: true` and `vat_exemption_mention`, and render the mention prominently on the Factur-X PDF and XML (`BT-120`).
 4. **Storefront UX**: When `is_vat_exempt == TRUE`, cart, checkout, and order confirmation MUST display `vat_exemption_mention` and MUST NOT display misleading "dont TVA" tax lines.
-5. **Multi-Entity Coexistence**: Because `is_vat_exempt` is strictly scoped to `legal_entities` (linked via `channels.legal_entity_id`), a single Cuppedo deployment MAY simultaneously run an Art. 293 B exempt micro-enterprise on Channel A and a standard VAT-registered SAS on Channel B with zero cross-contamination.
+5. **Multi-Entity Coexistence**: Because `is_vat_exempt` is strictly scoped to `legal_entities` (linked via `channels.legal_entity_id`), a single Gelyan deployment MAY simultaneously run an Art. 293 B exempt micro-enterprise on Channel A and a standard VAT-registered SAS on Channel B with zero cross-contamination.
 6. **Mid-Year Threshold Crossing (Operational Rule)**: If a merchant exceeds the statutory Art. 293 B turnover ceiling and switches `legal_entities.is_vat_exempt` from `TRUE` to `FALSE`, the change applies strictly prospectively to new carts/orders; all previously created `orders`, `invoices`, and `credit_memos` retain their immutable snapshots.
 
 ---
@@ -350,7 +350,7 @@ When `legal_entities.is_vat_exempt == TRUE`:
 
 ### 5.1. EU VAT Directive Territory, Special Jurisdictions & Postal-Code Overrides
 
-Cuppedo explicitly separates political EU membership (`countries.eu_member`) from EU VAT Directive 2006/112/EC fiscal territory (`countries.is_eu_vat_territory`), **AND** applies deterministic special-territory and postal-code overrides before falling back to `countries.is_eu_vat_territory`:
+Gelyan explicitly separates political EU membership (`countries.eu_member`) from EU VAT Directive 2006/112/EC fiscal territory (`countries.is_eu_vat_territory`), **AND** applies deterministic special-territory and postal-code overrides before falling back to `countries.is_eu_vat_territory`:
 
 | Destination Territory | ISO Code / Postcode Rule | `eu_member` | Effective EU VAT Territory | VAT Treatment from Metropolitan France (`FR`) |
 | :--- | :--- | :---: | :---: | :--- |
@@ -391,7 +391,7 @@ For a non-exempt EU legal entity (`is_vat_exempt == FALSE` and `origin_country.i
      - $S_{\text{curr}} + \text{current\_cart\_net\_eur} > 10\,000.00\text{ EUR}$ (Art. 59c(4): the threshold-crossing supply itself is already taxed at destination!).
    - Otherwise, **Origin VAT** (`origin_country`, e.g., `FR`) applies.
 3. **Admin Monitoring Alerts**:
-   - Cuppedo MUST expose an OSS tracker gauge per `legal_entity_id` displaying $S_{\text{prev}}$, $S_{\text{curr}}$, percentage of `10,000.00 EUR`, and alert thresholds at **80% (`8,000.00 EUR`)** and **100% (`10,000.00 EUR`)** so the merchant can register for the French DGFiP *Guichet unique TVA (OSS)* in time.
+   - Gelyan MUST expose an OSS tracker gauge per `legal_entity_id` displaying $S_{\text{prev}}$, $S_{\text{curr}}$, percentage of `10,000.00 EUR`, and alert thresholds at **80% (`8,000.00 EUR`)** and **100% (`10,000.00 EUR`)** so the merchant can register for the French DGFiP *Guichet unique TVA (OSS)* in time.
 
 ### 5.3. Configurable Cross-Border Pricing Policy (Per Channel)
 
@@ -412,7 +412,7 @@ Configured via `config_values` under `module_id = 'core'`, `path = 'tax.eu_cross
 
 Under **EU Directive 2019/2161 (Omnibus)** and **French Art. L112-1-1 Code de la consommation**, any price reduction announcement MUST display the **lowest price applied during the 30 days preceding the application of the price reduction**.
 
-**Critical Architectural Rule**: Cuppedo MUST NOT rely solely on periodically populated `price_history` snapshots to compute the Omnibus reference price (a missed cron/worker tick during a past 5-day flash sale at `80 €` would illegally return `100 €`!). Instead, the Omnibus engine MUST evaluate the **exact effective price timeline directly over `product_prices` + `product_promotions`**, supplemented by `price_history` for historical price edits.
+**Critical Architectural Rule**: Gelyan MUST NOT rely solely on periodically populated `price_history` snapshots to compute the Omnibus reference price (a missed cron/worker tick during a past 5-day flash sale at `80 €` would illegally return `100 €`!). Instead, the Omnibus engine MUST evaluate the **exact effective price timeline directly over `product_prices` + `product_promotions`**, supplemented by `price_history` for historical price edits.
 
 ### 6.2. Scope & Inputs
 
@@ -470,8 +470,8 @@ Under **EU Directive 2019/2161 (Omnibus)** and **French Art. L112-1-1 Code de la
 - **Omnibus Evidence Retention**: because $P_{\text{ref}}$ is computed from `product_prices` + `product_promotions` intervals, a period that has started on a non-`draft` product MUST NOT be physically deleted. An Admin "delete" request:
   - physically deletes the row when the product is `draft` or the period has not started yet (`lower(valid_period) > now()`);
   - **ends** a currently running period at `now()` (`valid_period = [lower, now())`), keeping the row as evidence;
-  - rejects a fully past period with `409 urn:cuppedo:error:price_period_locked` / `promotion_period_locked`.
-- **No Backdated Periods on Published Products**: a NEW `product_prices` / `product_promotions` row on a non-`draft` product MUST NOT start in the past (`422 urn:cuppedo:error:period_starts_in_past`). A start up to 5 minutes in the past (client clock skew) is clamped to the transaction's `now()`. Otherwise an Admin could insert a higher price "since 40 days" (closing the running lower price) and fabricate a reference price customers never paid. `draft` products (never displayed) accept any dates.
+  - rejects a fully past period with `409 urn:gelyan:error:price_period_locked` / `promotion_period_locked`.
+- **No Backdated Periods on Published Products**: a NEW `product_prices` / `product_promotions` row on a non-`draft` product MUST NOT start in the past (`422 urn:gelyan:error:period_starts_in_past`). A start up to 5 minutes in the past (client clock skew) is clamped to the transaction's `now()`. Otherwise an Admin could insert a higher price "since 40 days" (closing the running lower price) and fabricate a reference price customers never paid. `draft` products (never displayed) accept any dates.
 - **Scheduled Boundary Re-indexing**: creating a dated price (`min_qty = 1`, no customer group) or promotion enqueues delayed `search.upsert_product` jobs (`async_jobs.run_at`) at each future `valid_from` / `valid_to` boundary, so search documents switch to the new effective price exactly when a scheduled period starts or ends.
 
 ---
@@ -519,7 +519,7 @@ Credit memos are immutable accounting documents reversing all or part of an issu
 
 ## 8. Normative Worked Test Vectors (Cent-Exact)
 
-Every vector below is mathematically verified under `MidpointAwayFromZero` (`d = 2`, `EUR`) and MUST be encoded directly into `cuppedo-core` unit tests.
+Every vector below is mathematically verified under `MidpointAwayFromZero` (`d = 2`, `EUR`) and MUST be encoded directly into `gelyan-core` unit tests.
 
 ### Vector 1 — 20% VAT TTC "Impossible Cent" (`9.99 €` TTC)
 - **Setup**: Channel `FR`, Mode B (`tax_included = TRUE`), `EUR` (`d = 2`), 1 × item `9.99 €` TTC (`20.0000%`), shipping `0.00 €`.

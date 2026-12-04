@@ -1,8 +1,8 @@
 {
-  "name": "@cuppedo/admin-sdk",
+  "name": "@gelyan/admin-sdk",
   "version": "0.1.0",
   "license": "MIT OR Apache-2.0",
-  "description": "Typed Angular v22 Standalone DI extension tokens and providers for Cuppedo Admin back-office slots",
+  "description": "Typed Angular v22 Standalone DI extension tokens and providers for Gelyan Admin back-office slots",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

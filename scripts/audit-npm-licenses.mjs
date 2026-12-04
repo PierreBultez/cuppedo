@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Cuppedo npm License Audit (AGENTS.md §3.8)
+ * Gelyan npm License Audit (AGENTS.md §3.8)
  *
  * Strictly separates runtime dependencies from dev/build dependencies using
  * package-lock.json (lockfile v3) and node_modules metadata:

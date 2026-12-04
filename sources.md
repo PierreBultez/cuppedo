@@ -1,6 +1,6 @@
 # Reference Sources (Clean Room Process)
 
-> **Clean Room Process:** Cuppedo specifications in `docs/specs/` are authored strictly from the approved public documentation and official legal/technical standards below — never by copying or translating source code from `magento/magento2` (`OSL-3.0`).
+> **Clean Room Process:** Gelyan specifications in `docs/specs/` are authored strictly from the approved public documentation and official legal/technical standards below — never by copying or translating source code from `magento/magento2` (`OSL-3.0`).
 >
 > **Note on Anti-Bot Sites:** `economie.gouv.fr` and `bofip.impots.gouv.fr` block automated HTTP fetches. Provide verified manual text excerpts directly to the Spec Agent session when authoring specs covering Omnibus pricing or BOFiP cash-register rules.
 

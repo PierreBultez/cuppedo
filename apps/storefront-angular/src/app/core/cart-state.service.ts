@@ -4,15 +4,15 @@ import { PLATFORM_ID, Service, computed, inject, signal } from '@angular/core';
 import {
   type CartDto,
   type CartResponseDto,
-  CuppedoAPIService,
+  GelyanAPIService,
   type PlaceOrderRequestDto,
   type PlaceOrderResponseDto,
-} from '@cuppedo/sdk-angular';
+} from '@gelyan/sdk-angular';
 import { firstValueFrom } from 'rxjs';
 
 import { clearStoredCartToken, writeStoredCartToken } from './api-origin';
 
-const LAST_ORDER_STORAGE_KEY = 'cuppedo_last_order_confirmation';
+const LAST_ORDER_STORAGE_KEY = 'gelyan_last_order_confirmation';
 
 function browserSessionStorage(): Storage | null {
   try {
@@ -63,7 +63,7 @@ function writeStoredLastOrder(order: PlaceOrderResponseDto): void {
 
 @Service()
 export class CartStateService {
-  private readonly api = inject(CuppedoAPIService);
+  private readonly api = inject(GelyanAPIService);
   private readonly platformId = inject(PLATFORM_ID);
 
   private readonly cartSignal = signal<CartDto | null>(null);

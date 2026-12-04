@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Cuppedo — Poster Roadmap Imprimable (A4 Paysage)</title>
+  <title>Gelyan — Poster Roadmap Imprimable (A4 Paysage)</title>
   <style>
     :root {
       --bg: #f8fafc;
@@ -158,7 +158,7 @@
     <header>
       <div>
         <div class="title-row">
-          <span class="brand">CUPPEDO</span>
+          <span class="brand">GELYAN</span>
           <span class="badge">Open Source · MIT / Apache-2.0</span>
           <span class="badge">100 % Natif · Zéro Docker</span>
           <span class="badge">Roadmap Officielle v1.0</span>
@@ -196,9 +196,9 @@
           <h3>Socle Natif, PG 18+, Orval 8 &amp; CI</h3>
           <ul>
             <li><input type="checkbox" data-id="s0-1" checked /><span>Repo Git public (<code>MIT/Apache-2.0</code>), conserver <code>AGENTS.md</code> &amp; <code>.mcp.json</code></span></li>
-            <li><input type="checkbox" data-id="s0-2" checked /><span>Crates <code>cuppedo-*</code> (<code>cuppedo-ext</code> zéro Axum, <code>time</code>+<code>jiff</code>, zéro <code>chrono</code>)</span></li>
+            <li><input type="checkbox" data-id="s0-2" checked /><span>Crates <code>gelyan-*</code> (<code>gelyan-ext</code> zéro Axum, <code>time</code>+<code>jiff</code>, zéro <code>chrono</code>)</span></li>
             <li><input type="checkbox" data-id="s0-3" checked /><span><code>clippy.toml</code> (ban floats/round_*) + <code>Money::display()</code> + <code>cargo deny check licenses advisories</code></span></li>
-            <li><input type="checkbox" data-id="s0-4" checked /><span>Migration SQL S0/S1 + <code>cuppedo_migrator</code>/<code>cuppedo_app</code> + seed FR/EU</span></li>
+            <li><input type="checkbox" data-id="s0-4" checked /><span>Migration SQL S0/S1 + <code>gelyan_migrator</code>/<code>gelyan_app</code> + seed FR/EU</span></li>
             <li><input type="checkbox" data-id="s0-5" checked /><span>Orval 8 (<code>sdk-core</code> + <code>sdk-angular</code> TS ~6.0) + audit npm + CI verte</span></li>
             <li><input type="checkbox" data-id="s0-6" checked /><span><strong>Clean Room :</strong> rédiger les 2 specs pré-Sprint 1</span></li>
           </ul>
@@ -213,7 +213,7 @@
           <ul>
             <li><input type="checkbox" data-id="s1-1" checked /><span><code>PlaceOrder</code> 3 phases, commandes 3 axes orthogonaux, UPSERT 1er janv.</span></li>
             <li><input type="checkbox" data-id="s1-2" checked /><span>Stock atomique trié par <code>product_id</code> croissant partout + anti-double libération</span></li>
-            <li><input type="checkbox" data-id="s1-3" checked /><span><code>cuppedo-payment-bank-transfer</code> (validation manuelle Admin)</span></li>
+            <li><input type="checkbox" data-id="s1-3" checked /><span><code>gelyan-payment-bank-transfer</code> (validation manuelle Admin)</span></li>
             <li><input type="checkbox" data-id="s1-4" checked /><span>Storefront Angular v22 SSR (<code>allowedHosts</code>, <code>HTTP_TRANSFER_CACHE_ORIGIN_MAP</code>, <code>/resolve</code> sans cookie)</span></li>
             <li><input type="checkbox" data-id="s1-5" checked /><span>Bouton Art. L221-14 + Admin (<code>127.0.0.1</code>) + tests concurrence PG 18</span></li>
           </ul>
@@ -227,10 +227,10 @@
           <h3>Modules, Config, Auth Admin &amp; Worker</h3>
           <ul>
             <li><input type="checkbox" data-id="s2-1" checked /><span>Migration S2 (<code>admin_users</code>, <code>sessions</code>, <code>config_values</code>)</span></li>
-            <li><input type="checkbox" data-id="s2-2" checked /><span><code>CuppedoModule</code>, hooks, <code>ApiModuleExtension</code> + secrets AES-256-GCM</span></li>
+            <li><input type="checkbox" data-id="s2-2" checked /><span><code>GelyanModule</code>, hooks, <code>ApiModuleExtension</code> + secrets AES-256-GCM</span></li>
             <li><input type="checkbox" data-id="s2-3" checked /><span>Worker PostgreSQL <code>SKIP LOCKED</code> + expiration auto impayés</span></li>
-            <li><input type="checkbox" data-id="s2-4" checked /><span>Auth Admin (Argon2id, <code>X-Cuppedo-Client</code>, rate limit proxy)</span></li>
-            <li><input type="checkbox" data-id="s2-5" checked /><span>Config Signal Forms dynamique + <code>@cuppedo/admin-sdk</code></span></li>
+            <li><input type="checkbox" data-id="s2-4" checked /><span>Auth Admin (Argon2id, <code>X-Gelyan-Client</code>, rate limit proxy)</span></li>
+            <li><input type="checkbox" data-id="s2-5" checked /><span>Config Signal Forms dynamique + <code>@gelyan/admin-sdk</code></span></li>
           </ul>
         </div>
         <div class="outcome">Sortie : Admin sécurisé + Worker actif</div>
@@ -258,8 +258,8 @@
           <ul>
             <li><input type="checkbox" data-id="s4-1" /><span>Migration S4 : <code>webhook_events</code> + <code>payment_refunds</code> + catégories TVA sur <code>tax_classes</code></span></li>
             <li><input type="checkbox" data-id="s4-2" /><span>TVA EN 16931, Art. 293 B, OSS 10 000 € &amp; <code>is_eu_vat_territory</code></span></li>
-            <li><input type="checkbox" data-id="s4-3" /><span><code>cuppedo-shipping-standard</code> (forfait, franco, grille UE)</span></li>
-            <li><input type="checkbox" data-id="s4-4" /><span><code>cuppedo-payment-stripe</code> (Checkout Sessions, <code>attempt_number</code>, expiration session précédente)</span></li>
+            <li><input type="checkbox" data-id="s4-3" /><span><code>gelyan-shipping-standard</code> (forfait, franco, grille UE)</span></li>
+            <li><input type="checkbox" data-id="s4-4" /><span><code>gelyan-payment-stripe</code> (Checkout Sessions, <code>attempt_number</code>, expiration session précédente)</span></li>
             <li><input type="checkbox" data-id="s4-5" /><span>Pages Storefront P0 + <code>proptest</code> + Playwright E2E + axe WCAG 2.1 AA</span></li>
           </ul>
         </div>
@@ -309,7 +309,7 @@
         <div>
           <div class="card-top"><span class="pill p1">P1.5</span><span class="phase-tag">Luma Equivalent</span></div>
           <h3>Boutique Démo Streetwear &amp; Finitions Thème</h3>
-          <div class="single-task"><input type="checkbox" data-id="p1-5" /><span>Assets CC0/originaux sur le Design System S3, <code>cuppedo-cli demo install</code> (~100 SKU, livre 5,5 %, promo &gt;30j, rupture, mode démo <code>noindex</code>).</span></div>
+          <div class="single-task"><input type="checkbox" data-id="p1-5" /><span>Assets CC0/originaux sur le Design System S3, <code>gelyan-cli demo install</code> (~100 SKU, livre 5,5 %, promo &gt;30j, rupture, mode démo <code>noindex</code>).</span></div>
         </div>
       </div>
 
@@ -343,7 +343,7 @@
         <div>
           <div class="card-top"><span class="pill p2">PHASE P3 (v2.x)</span><span class="phase-tag">Enterprise</span></div>
           <h3>Suite B2B, RMA &amp; IA Native</h3>
-          <div class="single-task"><input type="checkbox" data-id="p3-1" /><span><code>cuppedo-b2b</code> (devis, sociétés, crédit), RMA complet, cartes cadeaux/avoirs, fidélité, staging, GraphQL &amp; serveur MCP natif (<code>cuppedo-mcp</code>).</span></div>
+          <div class="single-task"><input type="checkbox" data-id="p3-1" /><span><code>gelyan-b2b</code> (devis, sociétés, crédit), RMA complet, cartes cadeaux/avoirs, fidélité, staging, GraphQL &amp; serveur MCP natif (<code>gelyan-mcp</code>).</span></div>
         </div>
       </div>
     </div>
@@ -355,7 +355,7 @@
   </div>
 
   <script>
-    const KEY = 'cuppedo-poster-v1';
+    const KEY = 'gelyan-poster-v1';
     const boxes = Array.from(document.querySelectorAll('input[type="checkbox"][data-id]'));
     function update() {
       const done = boxes.filter(b => b.checked).length;

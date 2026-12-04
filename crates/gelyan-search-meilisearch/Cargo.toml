@@ -1,0 +1,17 @@
+[package]
+name = "gelyan-search-meilisearch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Meilisearch Community Edition (MIT) search engine adapter for Gelyan"
+
+[dependencies]
+async-trait.workspace = true
+gelyan-ext.workspace = true
+gelyan-types.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+uuid.workspace = true
