@@ -111,12 +111,13 @@ Expected: `200`, `x-frame-options: DENY`, `content-security-policy: frame-ancest
 ### S4 — Settings renderer, scope inheritance & demo safety (browser)
 
 The active scope is chosen in the **top-right of the blue header bar**: a small drop-down next to
-your name, showing `Global (tous canaux & boutiques)` by default. It lists the global scope, each
+your name, showing `Global (tous canaux & boutiques)` by default (before PR #9 the bar rendered
+white and the drop-down was invisible). It lists the global scope, each
 channel (`Canal · <name> (<code>)`) and its stores (`↳ Boutique · …`).
 
 1. Admin → **Paramètres**, scope **Global**: the Bank Transfer section shows source `default`
    values mirroring the startup config — title `Virement bancaire (Démo)` and instructions starting
-   with `MODE DÉMONSTRATION`. **Do not save on this scope yet** (see the known limitation below).
+   with `MODE DÉMONSTRATION`.
 2. In the header drop-down, select `Canal · … (default)`. The Bank Transfer fields now show
    `Hérité de Global` or `Valeur par défaut` badges and a **« Hériter du parent »** checkbox (checked). For *Customer
    Instructions*: uncheck « Hériter du parent », replace the text with
@@ -131,13 +132,11 @@ channel (`Canal · <name> (<code>)`) and its stores (`↳ Boutique · …`).
 psql "$MIG_URL" -c "SELECT scope_type, module_id, path, is_secret, value_json, length(encrypted_value) FROM config_values ORDER BY scope_type, module_id, path"
 ```
 
-Expected: the secret row has `is_secret = t`, `value_json` empty and a binary length > 28; one
-`channel` row for `bank_transfer / instructions_i18n`.
-
-> **Known limitation (Sprint 2)**: saving on the Global scope currently persists **every** displayed
-> non-secret field as an explicit `global` row, including untouched defaults (you will see the
-> Bank Transfer demo values listed above). Tracked as a fix; S6 is unaffected because the channel
-> override wins.
+Expected: exactly **two** rows — the `global` secret row (`is_secret = t`, `value_json` empty,
+binary length > 28) and the `channel` row for `bank_transfer / instructions_i18n`. Untouched fields
+are never persisted (PR #9), and Terminal A's audit lines list only the changed field, with no
+`(reset to inherited)` entries. Saving again without changes shows « Aucune modification à
+enregistrer ».
 
 ### S5 — Operator is read-only on configuration
 
@@ -148,8 +147,8 @@ curl -s -b $OPS_JAR -X PUT -H 'Content-Type: application/json' -H 'X-Cuppedo-Cli
 
 Expected: `200`, then `403` with `urn:cuppedo:error:insufficient_role`. In the browser (private
 window), log in as `ops@cuppedo.local` → **Paramètres** shows the "Lecture seule : votre rôle (operator)…" note and the
-save button is disabled; orders remain fully usable. *Known UX gap: the inputs themselves are still
-editable (nothing can be saved) — tracked as a fix.*
+save button is disabled; every input and « Hériter du parent » checkbox is greyed out (PR #9);
+orders remain fully usable.
 
 ### S6 — Checkout uses the live channel config, admin confirmation is audited (browser)
 
@@ -213,6 +212,14 @@ different client IP (`127.0.0.2`) gets `200` (shoppers no longer share one bucke
 | Operator able to change the IBAN; audit trail | S5, S4 step 2 logs |
 | Anti-clickjacking headers on `/admin` | S3 |
 | Expiration sweep robustness / stuck jobs / housekeeping | S7 (+ automated `sprint2_review_regressions`) |
+
+### Retest after fix (PR #9 — admin settings UI)
+
+| Finding | Scenario |
+| :--- | :--- |
+| Header invisible (white on white) and serif fonts: Material 3 theme tokens | S4 intro (scope drop-down visible) |
+| Saving on Global froze untouched defaults as explicit rows; noisy `reset to inherited` on channel saves | S4 steps 2–3 (row count + audit fields) |
+| Operator inputs editable although saving is forbidden | S5 browser part |
 
 ## 4. Cleanup
 
