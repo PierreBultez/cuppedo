@@ -13,6 +13,7 @@ import type { StorefrontProductDetailDtoAttributesI18n } from './storefrontProdu
 import type { StorefrontProductDetailDtoGpsrEuResponsible } from './storefrontProductDetailDtoGpsrEuResponsible';
 import type { StorefrontProductDetailDtoGpsrManufacturer } from './storefrontProductDetailDtoGpsrManufacturer';
 import type { StorefrontProductDetailDtoGpsrSafetyWarningsI18n } from './storefrontProductDetailDtoGpsrSafetyWarningsI18n';
+import type { StorefrontTierPriceDto } from './storefrontTierPriceDto';
 import type { UnitPriceDisplayDto } from './unitPriceDisplayDto';
 
 export interface StorefrontProductDetailDto {
@@ -48,6 +49,11 @@ export interface StorefrontProductDetailDto {
   slug: string;
   tax_included: boolean;
   tax_rate_percent: string;
+  /**
+     * Quantity price breaks (degressive pricing), ascending `min_qty`; the unit price is the one
+     * the cart charges from that quantity.
+     */
+  tier_prices?: StorefrontTierPriceDto[];
   /** @nullable */
   unit_measure?: string | null;
   unit_price?: UnitPriceDisplayDto | null;

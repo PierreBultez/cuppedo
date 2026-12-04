@@ -260,4 +260,51 @@ describe('CategoriesPageComponent', () => {
     confirmAnswer = true;
     httpMock.expectNone(`/api/admin/v1/categories/${thirdId}/move`);
   });
+
+  it('highlights the category under the pointer while dragging (green = allowed, red = refused)', async () => {
+    const fixture = TestBed.createComponent(CategoriesPageComponent);
+    fixture.detectChanges();
+    httpMock.expectOne(`/api/admin/v1/categories/tree?store_id=${storeId}`).flush(treeWithSiblings());
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const component = fixture.componentInstance as unknown as {
+      onCategoryDragStarted(node: unknown): void;
+      onCategoryDragMoved(event: unknown): void;
+      onCategoryDragEnded(): void;
+      flatCategories(): { id: string }[];
+    };
+    const root = fixture.nativeElement as HTMLElement;
+    const row = (id: string) => root.querySelector(`[data-category-id="${id}"]`) as HTMLElement;
+    const hint = () => root.querySelector('[data-testid="drag-hint"]')?.textContent ?? '';
+    expect(hint()).toContain('relâchez-la SUR la catégorie');
+
+    const original = document.elementFromPoint;
+    try {
+      component.onCategoryDragStarted(component.flatCategories().find((c) => c.id === thirdId));
+      fixture.detectChanges();
+      expect(row(thirdId).getAttribute('data-drop-state')).toBe('dragging');
+
+      document.elementFromPoint = () => row(childId);
+      component.onCategoryDragMoved({ pointerPosition: { x: 5, y: 5 } });
+      fixture.detectChanges();
+      expect(row(childId).getAttribute('data-drop-state')).toBe('drop-valid');
+      expect(row(childId).textContent).toContain('Déposer ici');
+      expect(hint()).toContain('Relâchez pour placer « Bijoux » dans « Chaussures »');
+
+      document.elementFromPoint = () => row(rootId);
+      component.onCategoryDragMoved({ pointerPosition: { x: 5, y: 50 } });
+      fixture.detectChanges();
+      expect(row(rootId).getAttribute('data-drop-state')).toBe('drop-invalid');
+      expect(row(rootId).textContent).toContain('Impossible ici');
+      expect(hint()).toContain("c'est déjà son parent");
+      expect(row(childId).getAttribute('data-drop-state')).toBe('idle');
+
+      component.onCategoryDragEnded();
+      fixture.detectChanges();
+      expect(row(rootId).getAttribute('data-drop-state')).not.toBe('drop-invalid');
+    } finally {
+      document.elementFromPoint = original;
+    }
+  });
 });

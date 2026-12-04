@@ -148,6 +148,68 @@ describe('ProductPageComponent', () => {
     return fixture.nativeElement.textContent as string;
   }
 
+  it('shows the degressive price table and the unit price for the selected quantity', async () => {
+    const fixture = TestBed.createComponent(ProductPageComponent);
+    fixture.componentRef.setInput('path', 'produit-test');
+    fixture.detectChanges();
+    httpMock.expectOne('/api/store/v1/resolve?path=produit-test').flush({
+      kind: 'product',
+      http_status: 200,
+      canonical_path: 'produit-test',
+      product: baseProduct({
+        price: { amount: '100.00', currency: 'EUR' },
+        price_display: '100.00',
+        tier_prices: [
+          { min_qty: '5', unit_price: { amount: '90.00', currency: 'EUR' }, unit_price_display: '90.00' },
+          { min_qty: '10', unit_price: { amount: '80.00', currency: 'EUR' }, unit_price_display: '80.00' },
+        ],
+      }),
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const root = fixture.nativeElement as HTMLElement;
+    const rows = Array.from(root.querySelectorAll('[data-testid="tier-prices"] tbody tr')).map(
+      (tr) => tr.textContent?.replace(/\s+/g, ' ').trim(),
+    );
+    expect(rows).toEqual(['1 à 4 100.00 EUR', '5 à 9 90.00 EUR', '10 et plus 80.00 EUR']);
+    const unitLine = () =>
+      root.querySelector('[data-testid="qty-unit-price"]')?.textContent?.replace(/\s+/g, ' ') ?? '';
+    expect(unitLine()).toContain('Prix unitaire pour 1 : 100.00 EUR TTC');
+    expect(unitLine()).toContain('Dès 5 unités : 90.00 EUR');
+
+    const qtyInput = root.querySelector('#product-qty') as HTMLInputElement;
+    for (const [qty, expected] of [
+      ['5', '90.00'],
+      ['12', '80.00'],
+    ] as const) {
+      qtyInput.value = qty;
+      qtyInput.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      expect(unitLine()).toContain(`Prix unitaire pour ${qty} : ${expected} EUR`);
+      const current = root.querySelector('[data-testid="tier-prices"] tr[aria-current="true"]');
+      expect(current?.textContent).toContain(expected);
+    }
+    expect(unitLine()).not.toContain('Dès');
+  });
+
+  it('shows no degressive pricing block when the product has no quantity breaks', async () => {
+    const fixture = TestBed.createComponent(ProductPageComponent);
+    fixture.componentRef.setInput('path', 'produit-test');
+    fixture.detectChanges();
+    httpMock.expectOne('/api/store/v1/resolve?path=produit-test').flush({
+      kind: 'product',
+      http_status: 200,
+      canonical_path: 'produit-test',
+      product: baseProduct({ tier_prices: [] }),
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('[data-testid="tier-prices"]')).toBeNull();
+    expect(root.querySelector('[data-testid="qty-unit-price"]')).toBeNull();
+  });
+
   it('suppresses strikethrough and badge when Omnibus flags a fake discount', async () => {
     const text = await renderProduct(
       baseProduct({

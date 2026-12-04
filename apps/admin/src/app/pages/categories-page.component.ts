@@ -1,4 +1,10 @@
-import { CdkDrag, type CdkDragDrop, CdkDropList } from '@angular/cdk/drag-drop';
+import {
+  CdkDrag,
+  type CdkDragDrop,
+  type CdkDragMove,
+  CdkDragPreview,
+  CdkDropList,
+} from '@angular/cdk/drag-drop';
 import { Component, computed, DOCUMENT, effect, inject, signal } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
@@ -69,6 +75,7 @@ function isDescendant(
   selector: 'cup-admin-categories-page',
   imports: [
     CdkDrag,
+    CdkDragPreview,
     CdkDropList,
     MatButtonModule,
     MatCardModule,
@@ -139,6 +146,17 @@ function isDescendant(
               } @else if (roots().length === 0) {
                 <p class="text-sm text-slate-600">Aucune catégorie pour cette boutique.</p>
               } @else {
+                <p
+                  class="mb-2 rounded-lg px-3 py-2 text-xs"
+                  [class.bg-slate-50]="!draggedCategory()"
+                  [class.text-slate-600]="!draggedCategory()"
+                  [class.bg-slate-900]="draggedCategory()"
+                  [class.text-white]="draggedCategory()"
+                  data-testid="drag-hint"
+                  aria-live="polite"
+                >
+                  {{ dragHint() }}
+                </p>
                 <div
                   cdkDropList
                   cdkDropListSortingDisabled
@@ -152,13 +170,30 @@ function isDescendant(
                         cdkDrag
                         [cdkDragData]="node"
                         [attr.data-category-id]="node.id"
+                        [attr.data-drop-state]="rowState(node)"
                         [cdkDragDisabled]="!node.parent_id || busy()"
-                        class="my-1 flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm transition-colors"
-                        [class.border-slate-900]="selectedCategoryId() === node.id"
-                        [class.bg-slate-100]="selectedCategoryId() === node.id"
-                        [class.border-slate-200]="selectedCategoryId() !== node.id"
-                        [class.bg-white]="selectedCategoryId() !== node.id"
+                        (cdkDragStarted)="onCategoryDragStarted(node)"
+                        (cdkDragMoved)="onCategoryDragMoved($event)"
+                        (cdkDragEnded)="onCategoryDragEnded()"
+                        class="my-1 flex w-full items-center justify-between gap-2 rounded-lg border-2 px-3 py-2 text-sm transition-colors"
+                        [class.border-emerald-600]="rowState(node) === 'drop-valid'"
+                        [class.bg-emerald-50]="rowState(node) === 'drop-valid'"
+                        [class.border-red-500]="rowState(node) === 'drop-invalid'"
+                        [class.bg-red-50]="rowState(node) === 'drop-invalid'"
+                        [class.opacity-40]="rowState(node) === 'dragging'"
+                        [class.border-dashed]="rowState(node) === 'dragging'"
+                        [class.border-slate-400]="rowState(node) === 'dragging'"
+                        [class.border-slate-900]="rowState(node) === 'selected'"
+                        [class.bg-slate-100]="rowState(node) === 'selected'"
+                        [class.border-slate-200]="rowState(node) === 'idle'"
+                        [class.bg-white]="rowState(node) === 'idle' || rowState(node) === 'dragging'"
                       >
+                        <div
+                          *cdkDragPreview
+                          class="flex items-center gap-2 rounded-lg border-2 border-slate-900 bg-white px-3 py-2 text-sm font-semibold text-slate-950 shadow-xl"
+                        >
+                          <span aria-hidden="true">⋮⋮</span> {{ node.name }}
+                        </div>
                         <button
                           type="button"
                           (click)="selectCategory(node)"
@@ -193,9 +228,23 @@ function isDescendant(
                             </span>
                           }
                         </button>
-                        <span class="shrink-0 text-xs text-slate-500">
-                          {{ node.product_count }} prod.
-                        </span>
+                        @if (rowState(node) === 'drop-valid') {
+                          <span
+                            class="shrink-0 rounded bg-emerald-600 px-2 py-0.5 text-[11px] font-semibold text-white"
+                          >
+                            Déposer ici
+                          </span>
+                        } @else if (rowState(node) === 'drop-invalid') {
+                          <span
+                            class="shrink-0 rounded bg-red-600 px-2 py-0.5 text-[11px] font-semibold text-white"
+                          >
+                            Impossible ici
+                          </span>
+                        } @else {
+                          <span class="shrink-0 text-xs text-slate-500">
+                            {{ node.product_count }} prod.
+                          </span>
+                        }
                       </div>
                       @if (node.children.length > 0) {
                         <div class="ml-5 border-l border-slate-200 pl-3" role="group">
@@ -517,6 +566,68 @@ export class CategoriesPageComponent {
   protected readonly selectedCategory = computed(
     () => this.flatCategories().find((c) => c.id === this.selectedCategoryId()) ?? null,
   );
+  /** Category being dragged and the category currently under the pointer (live feedback). */
+  protected readonly draggedCategory = signal<AdminCategoryTreeNodeDto | null>(null);
+  protected readonly dropTargetId = signal<string | null>(null);
+
+  protected readonly dropTarget = computed(() => {
+    const id = this.dropTargetId();
+    return id ? (this.flatCategories().find((c) => c.id === id) ?? null) : null;
+  });
+
+  protected readonly dragHint = computed(() => {
+    const dragged = this.draggedCategory();
+    if (!dragged) {
+      return 'Astuce : attrapez une catégorie par ⋮⋮ et relâchez-la SUR la catégorie qui doit devenir son parent.';
+    }
+    const target = this.dropTarget();
+    if (!target) {
+      return `Déplacement de « ${dragged.name} » : survolez la catégorie parente souhaitée.`;
+    }
+    const reason = this.invalidDropReason(dragged, target);
+    return reason
+      ? `Impossible de déposer « ${dragged.name} » dans « ${target.name} » : ${reason}.`
+      : `Relâchez pour placer « ${dragged.name} » dans « ${target.name} ».`;
+  });
+
+  protected rowState(
+    node: AdminCategoryTreeNodeDto,
+  ): 'dragging' | 'drop-valid' | 'drop-invalid' | 'selected' | 'idle' {
+    const dragged = this.draggedCategory();
+    if (dragged) {
+      if (dragged.id === node.id) return 'dragging';
+      if (this.dropTargetId() === node.id) {
+        return this.invalidDropReason(dragged, node) ? 'drop-invalid' : 'drop-valid';
+      }
+    }
+    return this.selectedCategoryId() === node.id ? 'selected' : 'idle';
+  }
+
+  /** Why `dragged` cannot be dropped into `target` (or `null` when the move is allowed). */
+  private invalidDropReason(
+    dragged: AdminCategoryTreeNodeDto,
+    target: AdminCategoryTreeNodeDto,
+  ): string | null {
+    if (target.id === dragged.id) return "c'est la même catégorie";
+    if (target.id === dragged.parent_id) return "c'est déjà son parent";
+    if (isDescendant(dragged, target.id)) return "c'est une de ses sous-catégories";
+    return null;
+  }
+
+  protected onCategoryDragStarted(node: AdminCategoryTreeNodeDto): void {
+    this.draggedCategory.set(node);
+    this.dropTargetId.set(null);
+  }
+
+  protected onCategoryDragMoved(event: Pick<CdkDragMove, 'pointerPosition'>): void {
+    this.dropTargetId.set(categoryIdAtPoint(this.document, event.pointerPosition));
+  }
+
+  protected onCategoryDragEnded(): void {
+    this.draggedCategory.set(null);
+    this.dropTargetId.set(null);
+  }
+
   protected readonly validMoveParents = computed(() => {
     const current = this.selectedCategory();
     if (!current) return [];
@@ -613,11 +724,11 @@ export class CategoriesPageComponent {
     if (!dragged || !target || !dragged.parent_id || dragged.id === target.id) {
       return;
     }
-    if (target.id === dragged.parent_id) {
-      return;
-    }
-    if (isDescendant(dragged, target.id)) {
-      this.errorMessage.set('Impossible de déplacer une catégorie sous un de ses descendants.');
+    const reason = this.invalidDropReason(dragged, target);
+    if (reason) {
+      if (target.id !== dragged.parent_id) {
+        this.errorMessage.set(`Déplacement impossible : ${reason}.`);
+      }
       return;
     }
     await this.executeMove(dragged, target, target.children.length);

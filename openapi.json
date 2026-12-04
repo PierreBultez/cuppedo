@@ -6996,6 +6996,13 @@
           "tax_rate_percent": {
             "type": "string"
           },
+          "tier_prices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorefrontTierPriceDto"
+            },
+            "description": "Quantity price breaks (degressive pricing), ascending `min_qty`; the unit price is the one\nthe cart charges from that quantity."
+          },
           "unit_measure": {
             "type": [
               "string",
@@ -7197,6 +7204,36 @@
           },
           "query": {
             "type": "string"
+          }
+        }
+      },
+      "StorefrontTierPriceDto": {
+        "type": "object",
+        "description": "\"From `min_qty` units: `unit_price_display` each\".",
+        "required": [
+          "min_qty",
+          "unit_price",
+          "unit_price_display"
+        ],
+        "properties": {
+          "min_qty": {
+            "type": "string",
+            "description": "Minimum quantity (decimal string, e.g. `\"5\"`).",
+            "example": "5"
+          },
+          "unit_measure_price_display": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Price per unit of measure at this break (e.g. `\"25.00 EUR / l\"`)."
+          },
+          "unit_price": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "unit_price_display": {
+            "type": "string",
+            "example": "79.90"
           }
         }
       },

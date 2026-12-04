@@ -1032,7 +1032,9 @@ pub async fn delete_product_price(
         SELECT
             lower(valid_period) <= now() AS "started!",
             (upper_inf(valid_period) OR upper(valid_period) > now()) AS "running_or_future!",
-            lower(valid_period) < now() AS "can_truncate!"
+            lower(valid_period) < now() AS "can_truncate!",
+            (customer_group_id IS NULL AND min_qty = 1 AND valid_period @> now())
+                AS "is_running_public_base!"
         FROM product_prices
         WHERE id = $1 AND product_id = $2
         FOR UPDATE
@@ -1046,6 +1048,17 @@ pub async fn delete_product_price(
     .ok_or_else(|| CuppedoError::NotFound {
         resource: format!("product price {price_id}"),
     })?;
+
+    // The public base price currently charged on a live product is never "ended" on its own:
+    // the product would silently lose its price (disappearing from catalog, search and cart).
+    // It is replaced by creating a new price, which closes it automatically (and keeps it as
+    // Omnibus evidence).
+    if status == "active" && row.is_running_public_base {
+        return Err(CuppedoError::Conflict {
+            code: "running_base_price_required".to_owned(),
+            message: "the base price currently charged on a published product cannot be ended or deleted; create a new price instead — it replaces this one automatically".to_owned(),
+        });
+    }
 
     match removal_action(
         &status,

@@ -1,4 +1,5 @@
 import { CdkDrag, type CdkDragDrop, CdkDropList, moveItemInArray } from '@angular/cdk/drag-drop';
+import { type HttpEvent, HttpEventType } from '@angular/common/http';
 import { Component, computed, effect, inject, input, signal } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
@@ -9,6 +10,7 @@ import {
   type AdminAttributeDefinitionDto,
   type AdminAttributeSetDto,
   type AdminCategoryTreeNodeDto,
+  type AdminProductPriceDto,
   type AdminProductDetailDto,
   type AdminTaxClassDto,
   CuppedoAPIService,
@@ -24,6 +26,23 @@ import { ConfirmActionService } from '../core/confirm-action.service';
 const UNIT_MEASURES = ['', 'kg', 'g', 'l', 'ml', 'm', 'piece'] as const;
 // Must match the `product_media.role` CHECK constraint (no 'swatch').
 const MEDIA_ROLES = ['main', 'gallery', 'thumbnail'] as const;
+const MEDIA_ROLE_LABELS: Record<string, string> = {
+  main: 'Image principale',
+  gallery: 'Galerie',
+  thumbnail: 'Vignette',
+};
+/** Mirrors the API cap (`MAX_MEDIA_UPLOAD_BYTES`, 10 MiB) to fail fast without uploading. */
+const MAX_MEDIA_UPLOAD_BYTES = 10 * 1024 * 1024;
+
+interface MediaUploadTask {
+  id: number;
+  fileName: string;
+  previewUrl: string;
+  progress: number;
+  phase: 'uploading' | 'processing' | 'error';
+  error: string | null;
+  file: File;
+}
 
 interface ProductFormSnapshot {
   status: string;
@@ -620,13 +639,13 @@ function stableJson(obj: unknown): string {
                 </mat-card>
               } @else {
                 <div class="grid gap-6 lg:grid-cols-2">
-                  <mat-card appearance="outlined">
+                  <mat-card appearance="outlined" data-testid="base-prices-card">
                     <mat-card-header>
-                      <mat-card-title>Tarifs de base (<code>product_prices</code>)</mat-card-title>
+                      <mat-card-title>Prix de base</mat-card-title>
                     </mat-card-header>
                     <mat-card-content class="mt-4 space-y-4">
                       <div class="space-y-2">
-                        @for (pr of product()?.prices ?? []; track pr.id) {
+                        @for (pr of basePrices(); track pr.id) {
                           <div
                             class="flex items-center justify-between gap-2 rounded border border-slate-200 px-3 py-2 text-xs"
                           >
@@ -635,14 +654,22 @@ function stableJson(obj: unknown): string {
                                 {{ pr.price_display }} {{ pr.currency_code }}
                               </span>
                               <span class="ml-2 text-slate-600">
-                                {{ pr.tax_included ? 'TTC' : 'HT' }} · min {{ pr.min_qty }}
+                                {{ pr.tax_included ? 'TTC' : 'HT' }}
                               </span>
                               <div class="text-slate-500">
                                 Du {{ pr.valid_from }} au {{ pr.valid_to ?? 'ouvert (NULL)' }}
                               </div>
                             </div>
-                            @let prAction = periodRemovalLabel(pr.valid_from, pr.valid_to);
-                            @if (prAction) {
+                            @let prAction = priceRemovalLabel(pr);
+                            @if (isRunningPublicBasePrice(pr)) {
+                              <span
+                                class="max-w-48 text-right text-slate-600"
+                                [attr.data-testid]="'price-in-force-' + pr.id"
+                              >
+                                Prix en vigueur — saisissez un nouveau prix ci-dessous pour le
+                                remplacer
+                              </span>
+                            } @else if (prAction) {
                               <button
                                 mat-stroked-button
                                 type="button"
@@ -661,36 +688,157 @@ function stableJson(obj: unknown): string {
                             }
                           </div>
                         }
+                        @if (basePrices().length === 0) {
+                          <p class="text-xs text-slate-500">Aucun prix de base.</p>
+                        }
                       </div>
 
                       <mat-divider />
                       <form (submit)="addPrice($event)" class="space-y-3">
-                        <p class="text-xs font-semibold text-slate-700">Nouveau tarif (EUR)</p>
-                        <div class="grid gap-2 sm:grid-cols-2">
-                          <input
-                            type="text"
-                            required
-                            aria-label="Prix du nouveau tarif (EUR)"
-                            placeholder="Prix (ex: 79.90)"
-                            [value]="newPriceAmount()"
-                            (input)="newPriceAmount.set($any($event.target).value)"
-                            class="rounded border border-slate-300 px-2.5 py-1.5 text-sm"
-                          />
-                          <input
-                            type="text"
-                            aria-label="Quantité minimale du nouveau tarif"
-                            placeholder="Qté min (1)"
-                            [value]="newPriceMinQty()"
-                            (input)="newPriceMinQty.set($any($event.target).value)"
-                            class="rounded border border-slate-300 px-2.5 py-1.5 text-sm"
-                          />
-                        </div>
+                        <p class="text-xs font-semibold text-slate-700">Nouveau prix (EUR TTC)</p>
+                        <p class="text-[11px] text-slate-500">
+                          S'applique immédiatement et remplace le prix en vigueur, qui reste
+                          conservé dans l'historique (preuve Omnibus).
+                        </p>
+                        <input
+                          type="text"
+                          required
+                          aria-label="Nouveau prix de base (EUR)"
+                          placeholder="Prix (ex: 79.90)"
+                          [value]="newPriceAmount()"
+                          (input)="newPriceAmount.set($any($event.target).value)"
+                          class="w-full rounded border border-slate-300 px-2.5 py-1.5 text-sm"
+                        />
                         <button
                           mat-stroked-button
                           type="submit"
                           [disabled]="busy() || !newPriceAmount().trim()"
                         >
-                          Ajouter ce prix
+                          Appliquer ce prix
+                        </button>
+                      </form>
+                    </mat-card-content>
+                  </mat-card>
+
+                  <mat-card appearance="outlined" data-testid="tier-prices-card">
+                    <mat-card-header>
+                      <mat-card-title>Tarifs dégressifs (prix par quantité)</mat-card-title>
+                    </mat-card-header>
+                    <mat-card-content class="mt-4 space-y-4">
+                      <p class="text-[11px] text-slate-500">
+                        À partir de la quantité indiquée, le client paie ce prix unitaire (affiché
+                        sur la fiche produit et appliqué au panier). Une promotion moins chère
+                        reste prioritaire.
+                      </p>
+                      <div class="space-y-2">
+                        @for (pr of tierPrices(); track pr.id) {
+                          <div
+                            class="flex items-center justify-between gap-2 rounded border border-slate-200 px-3 py-2 text-xs"
+                          >
+                            <div>
+                              <span class="text-sm font-bold text-slate-950">
+                                Dès {{ pr.min_qty }} unités : {{ pr.price_display }}
+                                {{ pr.currency_code }}
+                              </span>
+                              <span class="ml-1 text-slate-600">
+                                / unité {{ pr.tax_included ? 'TTC' : 'HT' }}
+                              </span>
+                              <div class="text-slate-500">
+                                Du {{ pr.valid_from }} au {{ pr.valid_to ?? 'ouvert (NULL)' }}
+                              </div>
+                              @if (isIneffectiveTier(pr)) {
+                                <div
+                                  class="mt-0.5 font-medium text-amber-800"
+                                  [attr.data-testid]="'tier-ineffective-' + pr.id"
+                                >
+                                  Sans effet : pas moins cher que le prix en vigueur
+                                </div>
+                              }
+                            </div>
+                            @let prAction = priceRemovalLabel(pr);
+                            @if (isRunningPublicBasePrice(pr)) {
+                              <span
+                                class="max-w-48 text-right text-slate-600"
+                                [attr.data-testid]="'price-in-force-' + pr.id"
+                              >
+                                Prix en vigueur — saisissez un nouveau prix ci-dessous pour le
+                                remplacer
+                              </span>
+                            } @else if (prAction) {
+                              <button
+                                mat-stroked-button
+                                type="button"
+                                [disabled]="busy()"
+                                (click)="deletePrice(pr.id)"
+                              >
+                                {{ prAction }}
+                              </button>
+                            } @else {
+                              <span
+                                class="text-slate-500"
+                                [attr.data-testid]="'period-locked-' + pr.id"
+                              >
+                                Conservé (preuve Omnibus)
+                              </span>
+                            }
+                          </div>
+                        }
+                        @if (tierPrices().length === 0) {
+                          <p class="text-xs text-slate-500">Aucun palier de quantité.</p>
+                        }
+                      </div>
+
+                      <mat-divider />
+                      <form (submit)="addTierPrice($event)" class="space-y-3">
+                        <p class="text-xs font-semibold text-slate-700">Nouveau palier</p>
+                        <div class="grid gap-2 sm:grid-cols-2">
+                          <div>
+                            <label for="tier-min-qty" class="block text-[11px] text-slate-600">
+                              À partir de (quantité ≥ 2)
+                            </label>
+                            <input
+                              id="tier-min-qty"
+                              type="number"
+                              min="2"
+                              step="1"
+                              required
+                              [value]="newTierMinQty()"
+                              (input)="newTierMinQty.set($any($event.target).value)"
+                              class="mt-0.5 w-full rounded border border-slate-300 px-2.5 py-1.5 text-sm"
+                            />
+                          </div>
+                          <div>
+                            <label for="tier-price" class="block text-[11px] text-slate-600">
+                              Prix unitaire (EUR TTC)
+                            </label>
+                            <input
+                              id="tier-price"
+                              type="text"
+                              required
+                              placeholder="ex: 69.90"
+                              [value]="newTierPrice()"
+                              (input)="newTierPrice.set($any($event.target).value)"
+                              class="mt-0.5 w-full rounded border border-slate-300 px-2.5 py-1.5 text-sm"
+                            />
+                          </div>
+                        </div>
+                        @if (newTierMinQty().trim() && !isValidTierQty(newTierMinQty())) {
+                          <p class="text-[11px] text-red-700" role="alert">
+                            La quantité doit être un nombre entier supérieur ou égal à 2.
+                          </p>
+                        }
+                        <p class="text-[11px] text-slate-500">
+                          Un palier existant pour la même quantité est remplacé (l'ancien reste dans
+                          l'historique).
+                        </p>
+                        <button
+                          mat-stroked-button
+                          type="submit"
+                          [disabled]="
+                            busy() || !newTierPrice().trim() || !isValidTierQty(newTierMinQty())
+                          "
+                        >
+                          Ajouter ce palier
                         </button>
                       </form>
                     </mat-card-content>
@@ -988,25 +1136,13 @@ function stableJson(obj: unknown): string {
             <div class="mt-6 space-y-6">
               <mat-card appearance="outlined">
                 <mat-card-header>
-                  <mat-card-title>Téléverser une image (conversion WebP lossy auto)</mat-card-title>
+                  <mat-card-title>Ajouter des images</mat-card-title>
                 </mat-card-header>
-                <mat-card-content class="mt-4">
-                  <form (submit)="uploadMedia($event)" class="flex flex-wrap items-end gap-3">
-                    <div>
-                      <label for="media-file" class="block text-xs font-medium text-slate-700">
-                        Fichier image (PNG, JPEG, WebP, GIF)
-                      </label>
-                      <input
-                        id="media-file"
-                        type="file"
-                        accept="image/*"
-                        (change)="onFileSelected($event)"
-                        class="mt-1 text-sm"
-                      />
-                    </div>
+                <mat-card-content class="mt-4 space-y-4">
+                  <div class="flex flex-wrap gap-3">
                     <div>
                       <label for="media-role" class="block text-xs font-medium text-slate-700">
-                        Rôle
+                        Rôle des prochaines images
                       </label>
                       <select
                         id="media-role"
@@ -1015,7 +1151,7 @@ function stableJson(obj: unknown): string {
                         class="mt-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
                       >
                         @for (r of mediaRoles; track r) {
-                          <option [value]="r">{{ r }}</option>
+                          <option [value]="r">{{ mediaRoleLabel(r) }}</option>
                         }
                       </select>
                     </div>
@@ -1032,14 +1168,37 @@ function stableJson(obj: unknown): string {
                         class="mt-1 w-full rounded border border-slate-300 px-3 py-1.5 text-sm"
                       />
                     </div>
-                    <button
-                      mat-flat-button
-                      type="submit"
-                      [disabled]="busy() || !selectedFile()"
-                    >
-                      Téléverser
-                    </button>
-                  </form>
+                  </div>
+
+                  <label
+                    for="media-file"
+                    data-testid="media-dropzone"
+                    class="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-6 py-10 text-center transition-colors focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-slate-900"
+                    [class.border-slate-300]="!dropzoneActive()"
+                    [class.bg-slate-50]="!dropzoneActive()"
+                    [class.border-slate-900]="dropzoneActive()"
+                    [class.bg-slate-100]="dropzoneActive()"
+                    (dragover)="onDropzoneDragOver($event)"
+                    (dragleave)="dropzoneActive.set(false)"
+                    (drop)="onDropzoneDrop($event)"
+                  >
+                    <span aria-hidden="true" class="text-3xl text-slate-500">⇪</span>
+                    <span class="text-sm font-semibold text-slate-900">
+                      Glissez vos images ici ou cliquez pour les choisir
+                    </span>
+                    <span class="text-xs text-slate-600">
+                      JPEG, PNG, WebP ou GIF — 10 Mo max par image. L'envoi démarre tout de suite ;
+                      chaque image est convertie en WebP optimisé.
+                    </span>
+                    <input
+                      id="media-file"
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      multiple
+                      class="sr-only"
+                      (change)="onFilesChosen($event)"
+                    />
+                  </label>
                 </mat-card-content>
               </mat-card>
 
@@ -1049,10 +1208,62 @@ function stableJson(obj: unknown): string {
                     Galerie (glisser-déposer pour réordonner)
                   </mat-card-title>
                 </mat-card-header>
-                <mat-card-content class="mt-4">
-                  @if (mediaItems().length === 0) {
+                <mat-card-content class="mt-4 space-y-3">
+                  <p class="sr-only" role="status" aria-live="polite">{{ uploadAnnouncement() }}</p>
+                  @for (task of uploads(); track task.id) {
+                    <div
+                      class="flex flex-wrap items-center gap-4 rounded-lg border p-3"
+                      [class.border-slate-200]="task.phase !== 'error'"
+                      [class.border-red-300]="task.phase === 'error'"
+                      [class.bg-red-50]="task.phase === 'error'"
+                      [attr.data-testid]="'upload-' + task.phase"
+                    >
+                      <img
+                        [src]="task.previewUrl"
+                        alt=""
+                        class="h-16 w-16 rounded border border-slate-200 object-cover"
+                        [class.opacity-50]="task.phase !== 'error'"
+                      />
+                      <div class="min-w-48 flex-1 text-xs">
+                        <p class="truncate font-semibold text-slate-900">{{ task.fileName }}</p>
+                        @switch (task.phase) {
+                          @case ('uploading') {
+                            <p class="text-slate-600">Envoi… {{ task.progress }} %</p>
+                          }
+                          @case ('processing') {
+                            <p class="text-slate-600">Conversion en WebP…</p>
+                          }
+                          @case ('error') {
+                            <p class="text-red-800">{{ task.error }}</p>
+                          }
+                        }
+                        @if (task.phase !== 'error') {
+                          <div
+                            role="progressbar"
+                            [attr.aria-label]="'Envoi de ' + task.fileName"
+                            aria-valuemin="0"
+                            aria-valuemax="100"
+                            [attr.aria-valuenow]="task.progress"
+                            class="mt-1.5 h-1.5 w-full overflow-hidden rounded bg-slate-200"
+                          >
+                            <div
+                              class="h-full bg-slate-900 transition-[width]"
+                              [class.animate-pulse]="task.phase === 'processing'"
+                              [style.width.%]="task.progress"
+                            ></div>
+                          </div>
+                        }
+                      </div>
+                      @if (task.phase === 'error') {
+                        <button mat-stroked-button type="button" (click)="dismissUpload(task.id)">
+                          Retirer
+                        </button>
+                      }
+                    </div>
+                  }
+                  @if (mediaItems().length === 0 && uploads().length === 0) {
                     <p class="text-sm text-slate-600">Aucun média pour ce produit.</p>
-                  } @else {
+                  } @else if (mediaItems().length > 0) {
                     <div
                       cdkDropList
                       (cdkDropListDropped)="onDropMedia($event)"
@@ -1072,7 +1283,7 @@ function stableJson(obj: unknown): string {
                             />
                             <div class="text-xs">
                               <p class="font-semibold text-slate-900">
-                                {{ item.role }} · {{ item.mime_type }}
+                                {{ mediaRoleLabel(item.role) }} · {{ item.mime_type }}
                               </p>
                               <p class="text-slate-500">
                                 Position {{ item.position }} · <code>{{ item.storage_key }}</code>
@@ -1125,6 +1336,18 @@ export class ProductEditPageComponent {
   protected readonly errorMessage = signal<string | null>(null);
 
   protected readonly product = signal<AdminProductDetailDto | null>(null);
+  /** Public single-unit prices (`min_qty = 1`, no customer group): the « Prix de base » card. */
+  protected readonly basePrices = computed(() =>
+    (this.product()?.prices ?? []).filter(
+      (p) => p.customer_group_id == null && Number(p.min_qty) === 1,
+    ),
+  );
+  /** Quantity breaks (`min_qty > 1`): the « Tarifs dégressifs » card, ascending quantity. */
+  protected readonly tierPrices = computed(() =>
+    (this.product()?.prices ?? [])
+      .filter((p) => p.customer_group_id == null && Number(p.min_qty) > 1)
+      .sort((a, b) => Number(a.min_qty) - Number(b.min_qty) || b.valid_from.localeCompare(a.valid_from)),
+  );
   protected readonly taxClasses = signal<readonly AdminTaxClassDto[]>([]);
   protected readonly allAttributes = signal<readonly AdminAttributeDefinitionDto[]>([]);
   protected readonly attributeSets = signal<readonly AdminAttributeSetDto[]>([]);
@@ -1172,16 +1395,20 @@ export class ProductEditPageComponent {
 
   // Price & promo forms
   protected readonly newPriceAmount = signal('');
-  protected readonly newPriceMinQty = signal('1');
+  protected readonly newTierMinQty = signal('');
+  protected readonly newTierPrice = signal('');
   protected readonly newPromoPrice = signal('');
   /** Empty = the promotion starts now (server clock); a past start is refused on published products. */
   protected readonly newPromoFrom = signal('');
   protected readonly newPromoTo = signal('');
 
   // Media upload
-  protected readonly selectedFile = signal<File | null>(null);
   protected readonly uploadRole = signal('gallery');
   protected readonly uploadAltFr = signal('');
+  protected readonly dropzoneActive = signal(false);
+  protected readonly uploads = signal<readonly MediaUploadTask[]>([]);
+  protected readonly uploadAnnouncement = signal('');
+  private uploadSeq = 0;
 
   private readonly snapshot = signal<ProductFormSnapshot | null>(null);
 
@@ -1650,6 +1877,73 @@ export class ProductEditPageComponent {
     }
   }
 
+  protected isValidTierQty(raw: string): boolean {
+    const n = Number(raw.trim());
+    return Number.isInteger(n) && n >= 2;
+  }
+
+  /**
+   * A running break that is not cheaper than the base price currently charged never applies
+   * (the cart charges the lowest price among the reached breaks).
+   */
+  protected isIneffectiveTier(pr: AdminProductPriceDto): boolean {
+    const now = Date.now();
+    const running = (p: AdminProductPriceDto) =>
+      Date.parse(p.valid_from) <= now && (p.valid_to == null || Date.parse(p.valid_to) > now);
+    const base = this.basePrices().find(running);
+    return !!base && running(pr) && Number(pr.price.amount) >= Number(base.price.amount);
+  }
+
+  protected async addTierPrice(event: Event): Promise<void> {
+    event.preventDefault();
+    const prod = this.product();
+    const channel = this.scopeService.activeChannel();
+    if (!prod || !channel || !this.isValidTierQty(this.newTierMinQty())) return;
+    this.busy.set(true);
+    this.errorMessage.set(null);
+    try {
+      await firstValueFrom(
+        this.api.createAdminProductPrice(prod.id, {
+          channel_id: channel.id,
+          currency_code: 'EUR',
+          price: this.newTierPrice().trim(),
+          min_qty: String(Number(this.newTierMinQty().trim())),
+          tax_included: true,
+          close_overlapping_open: true,
+        }),
+      );
+      this.statusMessage.set(`Palier « dès ${this.newTierMinQty().trim()} unités » enregistré.`);
+      this.newTierMinQty.set('');
+      this.newTierPrice.set('');
+      await this.refreshPricing(prod.id);
+    } catch (err) {
+      this.errorMessage.set(formatAdminApiError(err, "Impossible d'ajouter le palier."));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  /**
+   * Reload prices, promotions, history and Omnibus only — never re-hydrate the form fields
+   * (that would silently drop unsaved edits made in other tabs).
+   */
+  private async refreshPricing(productId: string): Promise<void> {
+    const fresh = await firstValueFrom(this.api.getAdminProduct(productId));
+    this.product.update((current) =>
+      current
+        ? {
+            ...current,
+            prices: fresh.prices,
+            promotions: fresh.promotions,
+            price_history: fresh.price_history,
+            omnibus: fresh.omnibus,
+            unit_price: fresh.unit_price,
+            can_delete: fresh.can_delete,
+          }
+        : fresh,
+    );
+  }
+
   protected async addPrice(event: Event): Promise<void> {
     event.preventDefault();
     const prod = this.product();
@@ -1663,15 +1957,14 @@ export class ProductEditPageComponent {
           channel_id: channel.id,
           currency_code: 'EUR',
           price: this.newPriceAmount().trim(),
-          min_qty: this.newPriceMinQty().trim() || '1',
+          min_qty: '1',
           tax_included: true,
           close_overlapping_open: true,
         }),
       );
       this.newPriceAmount.set('');
-      this.statusMessage.set('Tarif ajouté.');
-      const refreshed = await firstValueFrom(this.api.getAdminProduct(prod.id));
-      this.hydrateFromProduct(refreshed);
+      this.statusMessage.set('Nouveau prix appliqué (l\'ancien est conservé dans l\'historique).');
+      await this.refreshPricing(prod.id);
     } catch (err) {
       this.errorMessage.set(formatAdminApiError(err, "Impossible d'ajouter le tarif."));
     } finally {
@@ -1695,13 +1988,42 @@ export class ProductEditPageComponent {
     return null;
   }
 
+  /**
+   * The public base price (`min_qty = 1`, no customer group) currently charged on a published
+   * product: it can only be REPLACED (adding a new price closes it automatically), never ended on
+   * its own — the product would lose its price. Mirrors `409 running_base_price_required`.
+   */
+  protected isRunningPublicBasePrice(pr: AdminProductPriceDto): boolean {
+    const now = Date.now();
+    return (
+      this.product()?.status === 'active' &&
+      pr.customer_group_id == null &&
+      Number(pr.min_qty) === 1 &&
+      Date.parse(pr.valid_from) <= now &&
+      (pr.valid_to == null || Date.parse(pr.valid_to) > now)
+    );
+  }
+
+  protected priceRemovalLabel(pr: AdminProductPriceDto): string | null {
+    return this.isRunningPublicBasePrice(pr)
+      ? null
+      : this.periodRemovalLabel(pr.valid_from, pr.valid_to);
+  }
+
   protected async deletePrice(priceId: string): Promise<void> {
     const prod = this.product();
     if (!prod) return;
     const pr = prod.prices.find((p) => p.id === priceId);
-    const label = pr ? this.periodRemovalLabel(pr.valid_from, pr.valid_to) : null;
+    const label = pr ? this.priceRemovalLabel(pr) : null;
     const confirmed = await this.confirmAction.confirm({
-      title: label === 'Terminer maintenant' ? 'Terminer ce tarif maintenant ?' : 'Supprimer ce tarif ?',
+      title:
+        pr && Number(pr.min_qty) > 1
+          ? label === 'Terminer maintenant'
+            ? `Terminer le palier « dès ${pr.min_qty} unités » maintenant ?`
+            : `Supprimer le palier « dès ${pr.min_qty} unités » ?`
+          : label === 'Terminer maintenant'
+            ? 'Terminer ce tarif maintenant ?'
+            : 'Supprimer ce tarif ?',
       message:
         label === 'Terminer maintenant'
           ? "Le tarif s'arrête immédiatement et reste conservé comme preuve Omnibus. Cette action est irréversible."
@@ -1714,8 +2036,7 @@ export class ProductEditPageComponent {
     this.errorMessage.set(null);
     try {
       await firstValueFrom(this.api.deleteAdminProductPrice(prod.id, priceId));
-      const refreshed = await firstValueFrom(this.api.getAdminProduct(prod.id));
-      this.hydrateFromProduct(refreshed);
+      await this.refreshPricing(prod.id);
       this.statusMessage.set('Tarif supprimé ou terminé.');
     } catch (err) {
       this.errorMessage.set(formatAdminApiError(err, 'Impossible de supprimer le tarif.'));
@@ -1745,8 +2066,7 @@ export class ProductEditPageComponent {
       this.newPromoPrice.set('');
       this.newPromoFrom.set('');
       this.newPromoTo.set('');
-      const refreshed = await firstValueFrom(this.api.getAdminProduct(prod.id));
-      this.hydrateFromProduct(refreshed);
+      await this.refreshPricing(prod.id);
       this.statusMessage.set('Promotion ajoutée (Omnibus recalculé).');
     } catch (err) {
       this.errorMessage.set(formatAdminApiError(err, "Impossible d'ajouter la promotion."));
@@ -1777,8 +2097,7 @@ export class ProductEditPageComponent {
     this.errorMessage.set(null);
     try {
       await firstValueFrom(this.api.deleteAdminProductPromotion(prod.id, promoId));
-      const refreshed = await firstValueFrom(this.api.getAdminProduct(prod.id));
-      this.hydrateFromProduct(refreshed);
+      await this.refreshPricing(prod.id);
       this.statusMessage.set('Promotion supprimée ou terminée.');
     } catch (err) {
       this.errorMessage.set(formatAdminApiError(err, 'Impossible de supprimer la promotion.'));
@@ -1787,36 +2106,113 @@ export class ProductEditPageComponent {
     }
   }
 
-  protected onFileSelected(event: Event): void {
-    const inputEl = event.target as HTMLInputElement;
-    this.selectedFile.set(inputEl.files?.[0] ?? null);
+  protected mediaRoleLabel(role: string): string {
+    return MEDIA_ROLE_LABELS[role] ?? role;
   }
 
-  protected async uploadMedia(event: Event): Promise<void> {
+  protected onDropzoneDragOver(event: DragEvent): void {
     event.preventDefault();
+    this.dropzoneActive.set(true);
+  }
+
+  protected onDropzoneDrop(event: DragEvent): void {
+    event.preventDefault();
+    this.dropzoneActive.set(false);
+    void this.uploadFiles(Array.from(event.dataTransfer?.files ?? []));
+  }
+
+  protected onFilesChosen(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const files = Array.from(input.files ?? []);
+    // Reset so choosing the same file again re-triggers `change`.
+    input.value = '';
+    void this.uploadFiles(files);
+  }
+
+  protected dismissUpload(taskId: number): void {
+    const task = this.uploads().find((t) => t.id === taskId);
+    if (task) URL.revokeObjectURL(task.previewUrl);
+    this.uploads.update((list) => list.filter((t) => t.id !== taskId));
+  }
+
+  /** Uploads start immediately on selection/drop, one after the other, with live progress. */
+  private async uploadFiles(files: File[]): Promise<void> {
     const prod = this.product();
-    const file = this.selectedFile();
-    if (!prod || !file) return;
-    this.busy.set(true);
-    this.errorMessage.set(null);
-    try {
-      await firstValueFrom(
-        this.api.uploadAdminProductMedia(prod.id, {
-          file,
-          role: this.uploadRole(),
-          alt_fr: this.uploadAltFr().trim() || undefined,
-        }),
-      );
-      this.selectedFile.set(null);
-      this.uploadAltFr.set('');
-      const refreshed = await firstValueFrom(this.api.getAdminProduct(prod.id));
-      this.hydrateFromProduct(refreshed);
-      this.statusMessage.set('Image convertie en WebP lossy et enregistrée.');
-    } catch (err) {
-      this.errorMessage.set(formatAdminApiError(err, "Impossible de téléverser l'image."));
-    } finally {
-      this.busy.set(false);
+    const images = files.filter((f) => f.type.startsWith('image/'));
+    if (!prod || images.length === 0) return;
+    const role = this.uploadRole();
+    const altFr = this.uploadAltFr().trim() || undefined;
+    this.uploadAltFr.set('');
+
+    const tasks: MediaUploadTask[] = images.map((file) => ({
+      id: ++this.uploadSeq,
+      fileName: file.name,
+      previewUrl: URL.createObjectURL(file),
+      progress: 0,
+      phase: 'uploading',
+      error: null,
+      file,
+    }));
+    this.uploads.update((list) => [...list, ...tasks]);
+    this.uploadAnnouncement.set(
+      tasks.length > 1 ? `Envoi de ${tasks.length} images…` : `Envoi de ${tasks[0]!.fileName}…`,
+    );
+
+    for (const task of tasks) {
+      if (task.file.size > MAX_MEDIA_UPLOAD_BYTES) {
+        this.patchUpload(task.id, {
+          phase: 'error',
+          error: 'Image trop lourde : 10 Mo maximum.',
+        });
+        continue;
+      }
+      try {
+        const created = await new Promise<ProductMediaDto>((resolve, reject) => {
+          this.api
+            .uploadAdminProductMedia(
+              prod.id,
+              { file: task.file, role, alt_fr: altFr },
+              { observe: 'events', reportProgress: true },
+            )
+            .subscribe({
+              next: (event: HttpEvent<ProductMediaDto>) => {
+                if (event.type === HttpEventType.UploadProgress) {
+                  const pct = event.total ? Math.round((event.loaded * 100) / event.total) : 0;
+                  this.patchUpload(task.id, {
+                    progress: Math.min(pct, 100),
+                    phase: pct >= 100 ? 'processing' : 'uploading',
+                  });
+                } else if (event.type === HttpEventType.Response && event.body) {
+                  resolve(event.body);
+                }
+              },
+              error: reject,
+            });
+        });
+        URL.revokeObjectURL(task.previewUrl);
+        this.uploads.update((list) => list.filter((t) => t.id !== task.id));
+        // A new 'main' image demotes the previous one: re-read roles from the server order.
+        this.mediaItems.update((items) =>
+          [
+            ...items.map((m) =>
+              created.role === 'main' && m.role === 'main' ? { ...m, role: 'gallery' } : m,
+            ),
+            created,
+          ].sort((x, y) => x.position - y.position),
+        );
+        this.uploadAnnouncement.set(`${task.fileName} ajoutée à la galerie.`);
+      } catch (err) {
+        this.patchUpload(task.id, {
+          phase: 'error',
+          error: formatAdminApiError(err, "Impossible de téléverser l'image."),
+        });
+        this.uploadAnnouncement.set(`Échec de l'envoi de ${task.fileName}.`);
+      }
     }
+  }
+
+  private patchUpload(taskId: number, patch: Partial<MediaUploadTask>): void {
+    this.uploads.update((list) => list.map((t) => (t.id === taskId ? { ...t, ...patch } : t)));
   }
 
   protected async onDropMedia(event: CdkDragDrop<ProductMediaDto[]>): Promise<void> {
@@ -1856,8 +2252,8 @@ export class ProductEditPageComponent {
     this.errorMessage.set(null);
     try {
       await firstValueFrom(this.api.deleteAdminProductMedia(prod.id, mediaId));
-      const refreshed = await firstValueFrom(this.api.getAdminProduct(prod.id));
-      this.hydrateFromProduct(refreshed);
+      // Only the gallery changes: never re-hydrate the whole form (it would drop unsaved edits).
+      this.mediaItems.update((items) => items.filter((m) => m.id !== mediaId));
       this.statusMessage.set('Média supprimé.');
     } catch (err) {
       this.errorMessage.set(formatAdminApiError(err, 'Impossible de supprimer le média.'));

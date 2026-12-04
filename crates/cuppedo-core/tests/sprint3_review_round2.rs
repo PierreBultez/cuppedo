@@ -866,3 +866,125 @@ async fn redirects_expose_their_target_entity_type(pool: PgPool) {
         }
     );
 }
+
+// ============================================================================
+// 9. The running public base price of a live product is replaced, never ended
+// ============================================================================
+
+#[sqlx::test(migrator = "cuppedo_core::MIGRATOR")]
+async fn running_base_price_of_a_live_product_cannot_be_ended_only_replaced(pool: PgPool) {
+    let seed = seed_baseline(&pool).await.expect("seed");
+    let product_id = create_simple(&pool, &seed, "SKU-BASE-RUNNING", "active").await;
+    let running = create_product_price(
+        &pool,
+        product_id,
+        &price(&seed, 100, OffsetDateTime::now_utc(), true),
+    )
+    .await
+    .expect("base price");
+
+    let err = cuppedo_core::delete_product_price(&pool, product_id, running.id)
+        .await
+        .expect_err("the charged base price cannot be ended");
+    assert_conflict(&err, "running_base_price_required");
+
+    // Replacing it is the supported path: the old row is closed and kept as Omnibus evidence.
+    create_product_price(
+        &pool,
+        product_id,
+        &price(&seed, 90, OffsetDateTime::now_utc(), true),
+    )
+    .await
+    .expect("replacement price");
+    let (open_rows, total_rows): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*) FILTER (WHERE upper_inf(valid_period)), COUNT(*) FROM product_prices WHERE product_id = $1",
+    )
+    .bind(product_id)
+    .fetch_one(&pool)
+    .await
+    .expect("rows");
+    assert_eq!((open_rows, total_rows), (1, 2));
+
+    // Tier prices and scheduled prices stay removable.
+    let mut tier = price(&seed, 80, OffsetDateTime::now_utc(), false);
+    tier.min_qty = Decimal::from(10);
+    let tier = create_product_price(&pool, product_id, &tier)
+        .await
+        .expect("tier");
+    cuppedo_core::delete_product_price(&pool, product_id, tier.id)
+        .await
+        .expect("tier price can be ended");
+
+    // Draft products keep full freedom.
+    let draft_id = create_simple(&pool, &seed, "SKU-BASE-DRAFT", "draft").await;
+    let draft_price = create_product_price(
+        &pool,
+        draft_id,
+        &price(&seed, 100, OffsetDateTime::now_utc(), true),
+    )
+    .await
+    .expect("draft price");
+    cuppedo_core::delete_product_price(&pool, draft_id, draft_price.id)
+        .await
+        .expect("draft price deletable");
+}
+
+// ============================================================================
+// 10. Degressive (quantity) pricing: product page and cart agree
+// ============================================================================
+
+#[sqlx::test(migrator = "cuppedo_core::MIGRATOR")]
+async fn tier_prices_shown_on_the_product_page_match_what_the_cart_charges(pool: PgPool) {
+    let seed = seed_baseline(&pool).await.expect("seed");
+    let product_id = create_simple(&pool, &seed, "SKU-TIERS", "active").await;
+    let now = OffsetDateTime::now_utc();
+    create_product_price(&pool, product_id, &price(&seed, 100, now, true))
+        .await
+        .expect("base");
+    for (min_qty, amount) in [(5, 90), (10, 80), (20, 95)] {
+        let mut tier = price(&seed, amount, now, true);
+        tier.min_qty = Decimal::from(min_qty);
+        create_product_price(&pool, product_id, &tier)
+            .await
+            .expect("tier");
+    }
+    sqlx::query(
+        "UPDATE inventory_items SET quantity = 100 WHERE product_id = $1 AND source_code = 'default'",
+    )
+    .bind(product_id)
+    .execute(&pool)
+    .await
+    .expect("stock");
+
+    let ResolvedStorefrontRoute::Product { product, .. } =
+        resolve_storefront_path(&pool, "sku-tiers", None)
+            .await
+            .expect("product page")
+    else {
+        panic!("expected a product page");
+    };
+    let tiers: Vec<(&str, &str)> = product
+        .tier_prices
+        .iter()
+        .map(|t| (t.min_qty.as_str(), t.unit_price_display.as_str()))
+        .collect();
+    // The 20+ break (95) would cost MORE than the 10+ one: never charged, never advertised.
+    assert_eq!(tiers, vec![("5", "90.00"), ("10", "80.00")]);
+
+    // The cart charges exactly the advertised unit price for each quantity.
+    let cart = cuppedo_core::add_cart_item(&pool, None, None, product_id, Decimal::ONE, json!({}))
+        .await
+        .expect("add");
+    let token = cart.cart_token.expect("token");
+    let item_id = cart.cart.items[0].id;
+    for (qty, expected) in [(1, 100), (4, 100), (5, 90), (9, 90), (10, 80), (20, 80)] {
+        let cart = cuppedo_core::update_cart_item(&pool, &token, item_id, Decimal::from(qty))
+            .await
+            .expect("update qty");
+        assert_eq!(
+            cart.cart.items[0].unit_price_incl_tax.amount,
+            Decimal::from(expected),
+            "qty {qty}"
+        );
+    }
+}
