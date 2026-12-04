@@ -10,6 +10,26 @@ Cuppedo runs **100% natively** without Docker.
 - **Meilisearch Community Edition** (MIT, native Rust binary — required starting Sprint 3; never use the Enterprise binary)
 - **Node.js**: `22+` and `npm` (for Orval 8 SDK generation, TypeScript `~6.0`, `@cuppedo/admin-sdk`, Angular v22 SSR storefront & Material Admin). CI installs with **npm 10** (Node 22): if you use npm 11+ locally, resync the lockfile with `npm run lock:sync` after changing dependencies (`./scripts/check-all.sh` verifies it via `npm run lock:check`).
 
+## 1b. One-Command Local Stack (`npm run dev`)
+
+Once PostgreSQL is provisioned (§2) and `npm install` has run, a single command builds and starts
+everything needed to try Cuppedo locally (the equivalent of Laravel's `composer run dev`):
+
+```bash
+npm run dev               # build, then start API + worker + /admin (8090) and SSR storefront (4200)
+npm run dev -- --fresh    # same, after dropping and recreating the dev database
+npm run dev -- --no-build # restart quickly without rebuilding
+```
+
+- It uses its own database `cuppedo_dev` (created on first run with the demo fixture and two Admin
+  accounts printed at startup: `super_admin` and read-only `operator`); your `cuppedo` database and
+  `.env` are never touched (the dev passwords from `scripts/provision-postgres-dev.sql` are used).
+- Logs from both services are interleaved with `[api]` / `[store]` prefixes; **Ctrl+C stops
+  everything**. Ports, database name and passwords are overridable (`npm run dev -- --help`).
+- The Admin is served by `cuppedo-server` itself at `http://127.0.0.1:8090/admin/`. The hot-reload
+  dev servers (`npm run start:admin` on 4201, `npm run start:storefront`) proxy `/api` to
+  `127.0.0.1:8080` and are only useful while editing Angular code with Cuppedo running on 8080.
+
 ## 2. Provision Native PostgreSQL 18+
 
 ### Production Cluster (Least Privilege)

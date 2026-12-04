@@ -12,9 +12,14 @@ walkthrough** so the repository owner can verify the delivery by hand before the
   `Retest after fix` subsection listing only the scenarios impacted by that fix.
 - Every command must have been **executed by the author** on a disposable database before being
   published (no untested commands).
-- Use a disposable database (`cuppedo_manual`) so the owner's working `cuppedo` database is never
+- Use a disposable database (`cuppedo_dev` via `npm run dev`, or `cuppedo_manual`) so the owner's working `cuppedo` database is never
   wiped, and ports that do not collide with other local projects (API `8090`, storefront `4200`).
 - Each scenario states **steps** and the **expected result**; scenarios needing a browser say so.
+- Keep it **linear and self-contained**: numbered steps in execution order, each command complete
+  and copy-pasteable on its own (full URLs, no variables exported in an earlier step), each
+  followed by a ✅ expected result. The owner must never have to scroll back or open another guide.
+- Prefer `npm run dev -- --fresh` (see `docs/development-setup.md §1b`) for environment setup +
+  service start, unless the scenario needs a specific configuration (then give the explicit command).
 - Structure:
   1. Prerequisites & automated gate (`./scripts/check-all.sh`)
   2. Disposable environment setup (database, migrations, fixtures, accounts, builds)
