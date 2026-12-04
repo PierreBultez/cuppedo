@@ -1,4 +1,14 @@
-import { Component, computed, inject, input, signal } from '@angular/core';
+import { isPlatformBrowser, isPlatformServer } from '@angular/common';
+import {
+  Component,
+  computed,
+  effect,
+  inject,
+  input,
+  PLATFORM_ID,
+  RESPONSE_INIT,
+  signal,
+} from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { resolveStorefrontPathResource } from '@cuppedo/sdk-angular';
 
@@ -25,8 +35,20 @@ import { CartStateService } from '../core/cart-state.service';
       </div>
     } @else if (resolved.value()?.product; as product) {
       <article class="rounded-2xl border border-stone-200 bg-white p-8 shadow-xs">
-        <div class="flex flex-col gap-6 md:flex-row md:justify-between">
-          <div class="max-w-2xl">
+        <div class="flex flex-col gap-8 md:flex-row md:justify-between">
+          <div class="max-w-2xl flex-1">
+            @if (product.media && product.media.length > 0) {
+              <div class="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                @for (item of product.media; track item.id) {
+                  <img
+                    [src]="item.url"
+                    [alt]="altTextFor(item.alt_i18n, product.name)"
+                    class="max-h-80 w-full rounded-xl border border-stone-200 object-cover"
+                  />
+                }
+              </div>
+            }
+
             <p class="text-xs font-semibold uppercase tracking-wider text-stone-500">
               SKU {{ product.sku }}
             </p>
@@ -48,15 +70,67 @@ import { CartStateService } from '../core/cart-state.service';
                 {{ product.withdrawal_exclusion_reason }}
               </p>
             }
+
+            @if (product.gpsr_manufacturer) {
+              <div class="mt-6 rounded-lg border border-stone-200 bg-stone-50 p-4 text-xs text-stone-700">
+                <p class="font-semibold text-stone-900">Sécurité produit (GPSR — Règl. UE 2023/988)</p>
+                <p class="mt-1">
+                  Fabricant : {{ $any(product.gpsr_manufacturer).name }} —
+                  {{ $any(product.gpsr_manufacturer).address }}
+                </p>
+                @if (product.gpsr_safety_warnings_i18n && $any(product.gpsr_safety_warnings_i18n).fr) {
+                  <p class="mt-1 text-stone-600">
+                    Consignes : {{ $any(product.gpsr_safety_warnings_i18n).fr }}
+                  </p>
+                }
+              </div>
+            }
           </div>
 
           <aside
             class="flex w-full flex-col gap-4 rounded-xl border border-stone-200 bg-stone-50 p-6 md:w-80"
           >
             <div>
-              <p class="text-2xl font-bold text-stone-950">
-                {{ product.price_display }} {{ product.price.currency }}
-              </p>
+              <div class="flex flex-wrap items-baseline gap-2">
+                <p class="text-2xl font-bold text-stone-950">
+                  {{ product.price_display }} {{ product.price.currency }}
+                </p>
+                @if (
+                  product.omnibus?.show_discount_badge &&
+                  product.omnibus?.reference_price_display
+                ) {
+                  <span
+                    class="text-sm text-stone-500 line-through"
+                    title="Prix le plus bas des 30 derniers jours (directive Omnibus)"
+                  >
+                    {{ product.omnibus?.reference_price_display }} {{ product.price.currency }}
+                  </span>
+                  @if (product.omnibus?.discount_percent) {
+                    <span
+                      class="rounded bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-900"
+                    >
+                      -{{ product.omnibus?.discount_percent }}%
+                    </span>
+                  }
+                }
+              </div>
+
+              @if (
+                product.omnibus?.show_discount_badge &&
+                product.omnibus?.reference_price_display
+              ) {
+                <p class="mt-1 text-xs text-stone-600">
+                  Prix antérieur (30 j.) : {{ product.omnibus?.reference_price_display }}
+                  {{ product.price.currency }}
+                </p>
+              }
+
+              @if (product.unit_price) {
+                <p class="mt-1 text-xs font-medium text-stone-700">
+                  Soit {{ product.unit_price.unit_price_display }}
+                </p>
+              }
+
               <p class="mt-1 text-xs text-stone-600">
                 {{ product.tax_included ? 'Prix TTC' : 'Prix HT' }} (TVA {{ product.tax_rate_percent }} %)
               </p>
@@ -112,6 +186,8 @@ export class ProductPageComponent {
 
   private readonly cartState = inject(CartStateService);
   private readonly router = inject(Router);
+  private readonly platformId = inject(PLATFORM_ID);
+  private readonly responseInit = inject(RESPONSE_INIT, { optional: true });
 
   protected readonly resolveParams = computed(() => ({ path: this.path() }));
   protected readonly resolved = resolveStorefrontPathResource(this.resolveParams);
@@ -120,6 +196,37 @@ export class ProductPageComponent {
   protected readonly adding = signal(false);
   protected readonly feedback = signal<string | null>(null);
   protected readonly errorMsg = signal<string | null>(null);
+
+  constructor() {
+    effect(() => {
+      const value = this.resolved.value();
+      if (value?.kind === 'redirect' && value.redirect_to) {
+        const target = `/p/${value.redirect_to.replace(/^\/+/, '')}`;
+        if (isPlatformServer(this.platformId) && this.responseInit) {
+          this.responseInit.status = value.http_status === 302 ? 302 : 301;
+          this.responseInit.headers = {
+            ...(this.responseInit.headers as Record<string, string> | undefined),
+            Location: target,
+          };
+        } else if (isPlatformBrowser(this.platformId)) {
+          void this.router.navigateByUrl(target, { replaceUrl: true });
+        }
+      }
+    });
+  }
+
+  protected altTextFor(altI18n: unknown, fallback: string): string {
+    if (altI18n && typeof altI18n === 'object') {
+      const obj = altI18n as Record<string, unknown>;
+      if (typeof obj['fr'] === 'string' && obj['fr'].trim().length > 0) {
+        return obj['fr'];
+      }
+      if (typeof obj['en'] === 'string' && obj['en'].trim().length > 0) {
+        return obj['en'];
+      }
+    }
+    return fallback;
+  }
 
   protected onQtyInput(event: Event): void {
     const raw = (event.target as HTMLInputElement).value;

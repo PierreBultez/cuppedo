@@ -11,7 +11,8 @@ import { getStorefrontBootstrapResource } from '@cuppedo/sdk-angular';
         {{ bootstrap.value()?.store_name ?? 'Boutique Cuppedo' }}
       </h1>
       <p class="mt-2 text-stone-600">
-        Vertical slice Sprint 1 — Produit démo, panier invité et commande par virement bancaire.
+        Catalogue hybride, promotions Omnibus 30 jours, recherche instantanée Meilisearch CE et
+        commande par virement bancaire.
       </p>
 
       @if (bootstrap.isLoading()) {
@@ -37,6 +38,13 @@ import { getStorefrontBootstrapResource } from '@cuppedo/sdk-angular';
                 class="flex flex-col justify-between rounded-xl border border-stone-200 bg-white p-6 shadow-xs"
               >
                 <div>
+                  @if (product.image_url) {
+                    <img
+                      [src]="product.image_url"
+                      [alt]="product.name"
+                      class="mb-4 h-44 w-full rounded-lg border border-stone-100 object-cover"
+                    />
+                  }
                   <p class="text-xs font-medium uppercase tracking-wider text-stone-500">
                     {{ product.sku }}
                   </p>
@@ -52,9 +60,27 @@ import { getStorefrontBootstrapResource } from '@cuppedo/sdk-angular';
 
                 <div class="mt-6 flex items-center justify-between">
                   <div>
-                    <p class="text-lg font-bold text-stone-950">
-                      {{ product.price_display }} {{ product.price.currency }}
-                    </p>
+                    <div class="flex flex-wrap items-baseline gap-2">
+                      <p class="text-lg font-bold text-stone-950">
+                        {{ product.price_display }} {{ product.price.currency }}
+                      </p>
+                      @if (
+                        product.omnibus?.show_discount_badge &&
+                        product.omnibus?.reference_price_display
+                      ) {
+                        <span class="text-xs text-stone-500 line-through">
+                          {{ product.omnibus?.reference_price_display }}
+                          {{ product.price.currency }}
+                        </span>
+                        @if (product.omnibus?.discount_percent) {
+                          <span
+                            class="rounded bg-emerald-100 px-1.5 py-0.5 text-xs font-semibold text-emerald-900"
+                          >
+                            -{{ product.omnibus?.discount_percent }}%
+                          </span>
+                        }
+                      }
+                    </div>
                     <p class="text-xs text-stone-500">
                       {{ product.tax_included ? 'TTC' : 'HT' }} ·
                       {{ product.in_stock ? 'En stock' : 'Rupture' }}
