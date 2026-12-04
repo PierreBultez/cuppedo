@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        DELETE FROM async_jobs\n        WHERE status = 'completed'\n          AND created_at < now() - ($1::bigint * interval '1 second')\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "79c866703f6fb495251e8b233b1b33ee136cc5299f0c1511c52b8e84d7df9a6a"
+}

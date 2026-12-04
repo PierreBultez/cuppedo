@@ -39,6 +39,9 @@ if command -v cargo-sqlx >/dev/null 2>&1; then
 fi
 cargo test --workspace
 
+echo "==> 6b. Verifying package-lock.json is installable by CI's npm 10 (Node 22) — run 'npm run lock:sync' to fix"
+npm run -s lock:check >/dev/null
+
 echo "==> 7. Exporting OpenAPI 3.1 & regenerating Orval 8 SDKs"
 SQLX_OFFLINE=true cargo run -p cuppedo-cli -- openapi export --output openapi.json
 npm run sdk:generate

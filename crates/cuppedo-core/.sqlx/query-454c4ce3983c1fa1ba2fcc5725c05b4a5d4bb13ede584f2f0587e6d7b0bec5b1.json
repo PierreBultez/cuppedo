@@ -1,0 +1,108 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT scope_type, scope_id, module_id, path, value_json, is_secret,\n                   (encrypted_value IS NOT NULL) AS \"has_encrypted!\", updated_at\n            FROM config_values\n            WHERE (scope_type = 'global' AND scope_id IS NULL)\n               OR ($1::uuid IS NOT NULL AND scope_type = 'channel' AND scope_id = $1)\n               OR ($2::uuid IS NOT NULL AND scope_type = 'store' AND scope_id = $2)\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "scope_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "config_values",
+            "name": "scope_type"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "scope_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "config_values",
+            "name": "scope_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "module_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "config_values",
+            "name": "module_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "config_values",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "value_json",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "config_values",
+            "name": "value_json"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "is_secret",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "config_values",
+            "name": "is_secret"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "has_encrypted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "config_values",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false,
+      true,
+      false,
+      null,
+      false
+    ]
+  },
+  "hash": "454c4ce3983c1fa1ba2fcc5725c05b4a5d4bb13ede584f2f0587e6d7b0bec5b1"
+}

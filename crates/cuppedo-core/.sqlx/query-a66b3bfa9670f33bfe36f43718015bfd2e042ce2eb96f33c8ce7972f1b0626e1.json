@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT\n            ca.id,\n            ca.channel_id,\n            ca.store_id,\n            ca.status,\n            ca.currency_code,\n            ca.shipping_address,\n            ca.expires_at,\n            ch.legal_entity_id,\n            ch.base_currency,\n            ch.default_country,\n            ch.default_tax_included,\n            cur.minor_units,\n            le.legal_name,\n            le.siren,\n            le.siret,\n            le.vat_number,\n            le.timezone,\n            le.is_vat_exempt,\n            le.vat_exemption_mention,\n            origin_c.is_eu_vat_territory AS origin_is_eu_vat_territory\n        FROM carts ca\n        JOIN channels ch ON ch.id = ca.channel_id\n        JOIN currencies cur ON cur.code = ca.currency_code\n        JOIN legal_entities le ON le.id = ch.legal_entity_id\n        JOIN countries origin_c ON origin_c.code = ch.default_country\n        WHERE ca.id = $1\n        ",
+  "query": "\n        SELECT\n            ca.id,\n            ca.channel_id,\n            ca.store_id,\n            ca.status,\n            ca.currency_code,\n            ca.shipping_address,\n            ca.extension_data,\n            ca.expires_at,\n            ch.legal_entity_id,\n            ch.base_currency,\n            ch.default_country,\n            ch.default_tax_included,\n            cur.minor_units,\n            le.legal_name,\n            le.siren,\n            le.siret,\n            le.vat_number,\n            le.timezone,\n            le.is_vat_exempt,\n            le.vat_exemption_mention,\n            origin_c.is_eu_vat_territory AS origin_is_eu_vat_territory\n        FROM carts ca\n        JOIN channels ch ON ch.id = ca.channel_id\n        JOIN currencies cur ON cur.code = ca.currency_code\n        JOIN legal_entities le ON le.id = ch.legal_entity_id\n        JOIN countries origin_c ON origin_c.code = ch.default_country\n        WHERE ca.id = $1\n        ",
   "describe": {
     "columns": [
       {
@@ -71,6 +71,17 @@
       },
       {
         "ordinal": 6,
+        "name": "extension_data",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "carts",
+            "name": "extension_data"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "expires_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "legal_entity_id",
         "type_info": "Uuid",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "base_currency",
         "type_info": "Bpchar",
         "origin": {
@@ -103,7 +114,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "default_country",
         "type_info": "Bpchar",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "default_tax_included",
         "type_info": "Bool",
         "origin": {
@@ -125,7 +136,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "minor_units",
         "type_info": "Int2",
         "origin": {
@@ -136,7 +147,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "legal_name",
         "type_info": "Text",
         "origin": {
@@ -147,7 +158,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "siren",
         "type_info": "Text",
         "origin": {
@@ -158,7 +169,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "siret",
         "type_info": "Text",
         "origin": {
@@ -169,7 +180,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "vat_number",
         "type_info": "Text",
         "origin": {
@@ -180,7 +191,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "timezone",
         "type_info": "Text",
         "origin": {
@@ -191,7 +202,7 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 18,
         "name": "is_vat_exempt",
         "type_info": "Bool",
         "origin": {
@@ -202,7 +213,7 @@
         }
       },
       {
-        "ordinal": 18,
+        "ordinal": 19,
         "name": "vat_exemption_mention",
         "type_info": "Text",
         "origin": {
@@ -213,7 +224,7 @@
         }
       },
       {
-        "ordinal": 19,
+        "ordinal": 20,
         "name": "origin_is_eu_vat_territory",
         "type_info": "Bool",
         "origin": {
@@ -243,6 +254,7 @@
       false,
       false,
       false,
+      false,
       true,
       true,
       true,
@@ -252,5 +264,5 @@
       false
     ]
   },
-  "hash": "7ed7bab3ea7bd224369b9c488a4beaa36ad5edc9aef8b6e141328e25f6b65150"
+  "hash": "a66b3bfa9670f33bfe36f43718015bfd2e042ce2eb96f33c8ce7972f1b0626e1"
 }

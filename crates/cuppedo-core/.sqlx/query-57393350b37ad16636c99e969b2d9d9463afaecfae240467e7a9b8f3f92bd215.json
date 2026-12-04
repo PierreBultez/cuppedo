@@ -1,0 +1,89 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH next_job AS (\n            SELECT id\n            FROM async_jobs\n            WHERE queue = $1\n              AND (\n                  (status = 'pending' AND run_at <= now())\n                  OR (status = 'processing'\n                      AND locked_at < now() - ($2::bigint * interval '1 second'))\n              )\n            ORDER BY run_at ASC, id ASC\n            FOR UPDATE SKIP LOCKED\n            LIMIT 1\n        )\n        UPDATE async_jobs j\n        SET status = 'processing',\n            attempts = j.attempts + 1,\n            locked_at = now()\n        FROM next_job\n        WHERE j.id = next_job.id\n        RETURNING j.id, j.queue, j.job_type, j.payload, j.attempts, j.max_attempts\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "async_jobs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "queue",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "async_jobs",
+            "name": "queue"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "job_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "async_jobs",
+            "name": "job_type"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "payload",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "async_jobs",
+            "name": "payload"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "async_jobs",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "max_attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "async_jobs",
+            "name": "max_attempts"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "57393350b37ad16636c99e969b2d9d9463afaecfae240467e7a9b8f3f92bd215"
+}

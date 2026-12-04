@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        DELETE FROM config_values\n        WHERE scope_type = $1\n          AND COALESCE(scope_id, '00000000-0000-0000-0000-000000000000'::uuid)\n              = COALESCE($2::uuid, '00000000-0000-0000-0000-000000000000'::uuid)\n          AND module_id = $3\n          AND path = $4\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "266ac25cd27d48594ecdae17cb38d471114e45d97fdd71314a9f6f3dc637ef44"
+}

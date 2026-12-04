@@ -91,6 +91,8 @@ impl CuppedoModule for MeilisearchEngine {
                     required: true,
                     default_value: Some(serde_json::json!("http://127.0.0.1:7700")),
                     options: Vec::new(),
+                    min: None,
+                    max: None,
                 },
                 ConfigFieldSchema {
                     path: "api_key".to_owned(),
@@ -100,6 +102,8 @@ impl CuppedoModule for MeilisearchEngine {
                     required: false,
                     default_value: None,
                     options: Vec::new(),
+                    min: None,
+                    max: None,
                 },
             ],
         }]

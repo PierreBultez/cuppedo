@@ -12,8 +12,8 @@ use cuppedo_api::dto::{
     AdminOrderDetailDto, AdminOrderListResponseDto, CartResponseDto, PlaceOrderResponseDto,
     ResolveRouteResponseDto, StorefrontBootstrapDto,
 };
-use cuppedo_api::{AppState, build_admin_router, build_storefront_router};
-use cuppedo_core::{DEMO_PRODUCT_SLUG, install_demo_data};
+use cuppedo_api::{AppState, CSRF_CLIENT_HEADER, build_admin_router, build_storefront_router};
+use cuppedo_core::{CreateAdminInput, DEMO_PRODUCT_SLUG, create_admin_user, install_demo_data};
 use cuppedo_payment_bank_transfer::BankTransferProvider;
 use cuppedo_types::{FulfillmentStatus, OrderStatus, PaymentStatus, ProblemDetails};
 use serde_json::json;
@@ -278,8 +278,8 @@ async fn full_http_vertical_slice_and_ssr_cache_headers_and_isolated_admin_route
     assert_eq!(placed.fulfillment_status, FulfillmentStatus::Unfulfilled);
     assert!(placed.bank_transfer_instructions.is_some());
 
-    // 5. Admin router MUST reject non-loopback peer (203.0.113.10 -> 403 admin_loopback_only)
-    let resp_remote_admin = admin_app
+    // 5. Admin router MUST reject unauthenticated requests (401 Unauthorized)
+    let resp_unauth_admin = admin_app
         .clone()
         .oneshot(with_peer(
             Request::builder()
@@ -290,24 +290,67 @@ async fn full_http_vertical_slice_and_ssr_cache_headers_and_isolated_admin_route
         ))
         .await
         .unwrap();
-    assert_eq!(resp_remote_admin.status(), StatusCode::FORBIDDEN);
+    assert_eq!(resp_unauth_admin.status(), StatusCode::UNAUTHORIZED);
     let problem: ProblemDetails = serde_json::from_slice(
-        &to_bytes(resp_remote_admin.into_body(), 16 * 1024)
+        &to_bytes(resp_unauth_admin.into_body(), 16 * 1024)
             .await
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(
-        problem.problem_type,
-        "urn:cuppedo:error:admin_loopback_only"
-    );
+    assert_eq!(problem.problem_type, "urn:cuppedo:error:unauthorized");
 
-    // 6. Admin router allows loopback 127.0.0.1 -> lists order & confirms Bank Transfer
+    // 6. Authenticate Admin via POST /api/admin/v1/auth/login -> list order & confirm Bank Transfer
+    let admin_user = create_admin_user(
+        &app_pool,
+        &CreateAdminInput {
+            email: "admin@cuppedo.test".to_owned(),
+            password: "CorrectHorseBatteryStaple!2026".to_owned(),
+            first_name: "Ada".to_owned(),
+            last_name: "Lovelace".to_owned(),
+            role_code: "super_admin".to_owned(),
+        },
+    )
+    .await
+    .expect("create admin");
+
+    let resp_login = admin_app
+        .clone()
+        .oneshot(with_peer(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/admin/v1/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(CSRF_CLIENT_HEADER, "cuppedo-admin")
+                .body(Body::from(
+                    json!({
+                        "email": "admin@cuppedo.test",
+                        "password": "CorrectHorseBatteryStaple!2026"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_login.status(), StatusCode::OK);
+    let session_cookie = resp_login
+        .headers()
+        .get(header::SET_COOKIE)
+        .expect("Set-Cookie header")
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+
     let resp_list = admin_app
         .clone()
         .oneshot(with_peer(
             Request::builder()
                 .uri("/api/admin/v1/orders")
+                .header(header::COOKIE, &session_cookie)
                 .body(Body::empty())
                 .unwrap(),
             IpAddr::V4(Ipv4Addr::LOCALHOST),
@@ -330,6 +373,8 @@ async fn full_http_vertical_slice_and_ssr_cache_headers_and_isolated_admin_route
                     placed.order_id
                 ))
                 .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &session_cookie)
+                .header(CSRF_CLIENT_HEADER, "cuppedo-admin")
                 .body(Body::from(
                     json!({
                         "received_amount": { "amount": "89.90", "currency": "EUR" },
@@ -349,4 +394,11 @@ async fn full_http_vertical_slice_and_ssr_cache_headers_and_isolated_admin_route
     assert_eq!(confirmed.order_status, OrderStatus::Confirmed);
     assert_eq!(confirmed.payment_status, PaymentStatus::Paid);
     assert_eq!(confirmed.fulfillment_status, FulfillmentStatus::Unfulfilled);
+    assert!(
+        confirmed
+            .history
+            .iter()
+            .any(|h| h.created_by_admin_id == Some(admin_user.id)),
+        "order_status_history must record authenticated admin id"
+    );
 }

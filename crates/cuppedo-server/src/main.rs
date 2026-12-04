@@ -1,11 +1,17 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
-use cuppedo_api::AppState;
+use cuppedo_api::{AppState, AppStateConfig, DEFAULT_TRUSTED_PROXIES, TrustedProxies};
+use cuppedo_core::{AsyncWorker, ConfigService, MasterKey, WorkerConfig};
+use cuppedo_ext::{CuppedoBuilder, CuppedoModule};
 use cuppedo_payment_bank_transfer::{BankTransferConfig, BankTransferProvider};
+use cuppedo_search_meilisearch::{MeilisearchConfig, MeilisearchEngine};
 use cuppedo_types::CuppedoError;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
@@ -41,14 +47,35 @@ fn init_tracing() {
     }
 }
 
-fn load_bank_transfer_provider(demo_mode: bool) -> Result<Arc<BankTransferProvider>, CuppedoError> {
-    let provider = build_bank_transfer_provider(demo_mode, |key| std::env::var(key).ok())?;
-    if demo_mode && std::env::var("CUPPEDO_BANK_TRANSFER_IBAN").is_err() {
-        tracing::warn!(
-            "CUPPEDO_DEMO_MODE=true without explicit bank transfer env vars: using synthetic demo IBAN/BIC"
-        );
+fn parse_bool_env(raw: Option<String>, default: bool) -> bool {
+    match raw.as_deref().map(str::trim) {
+        Some(v) if !v.is_empty() => matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"),
+        _ => default,
     }
-    Ok(Arc::new(provider))
+}
+
+fn load_master_key<F>(demo_mode: bool, get_env: F) -> Result<MasterKey, CuppedoError>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    match get_env("CUPPEDO_MASTER_KEY")
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => MasterKey::parse(raw),
+        None if demo_mode => {
+            tracing::warn!(
+                "CUPPEDO_DEMO_MODE=true without CUPPEDO_MASTER_KEY: generating ephemeral dev master key (secrets will not survive restart)"
+            );
+            Ok(MasterKey::generate())
+        }
+        None => Err(CuppedoError::Validation {
+            code: "missing_master_key".to_owned(),
+            message: "CUPPEDO_MASTER_KEY must be set outside CUPPEDO_DEMO_MODE=true (64 hex chars or 32-byte base64)".to_owned(),
+            fields: BTreeMap::new(),
+        }),
+    }
 }
 
 fn build_bank_transfer_provider<F>(
@@ -103,29 +130,30 @@ where
     BankTransferProvider::new(cfg)
 }
 
-fn parse_admin_bind_addr(raw: &str) -> Result<SocketAddr, CuppedoError> {
-    let addr: SocketAddr = raw.parse().map_err(|err| CuppedoError::Validation {
-        code: "invalid_admin_bind_addr".to_owned(),
-        message: format!("invalid CUPPEDO_ADMIN_BIND_ADDR '{raw}': {err}"),
-        fields: Default::default(),
-    })?;
-    if !addr.ip().is_loopback() {
-        return Err(CuppedoError::Validation {
-            code: "admin_bind_addr_not_loopback".to_owned(),
-            message: format!(
-                "CUPPEDO_ADMIN_BIND_ADDR ('{addr}') must bind to a loopback interface (127.0.0.1 or ::1) in Sprint 1"
-            ),
-            fields: Default::default(),
-        });
+fn resolve_admin_static_dir<F>(get_env: F) -> Option<PathBuf>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    if let Some(raw) = get_env("CUPPEDO_ADMIN_STATIC_DIR") {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
+            return None;
+        }
+        return Some(PathBuf::from(trimmed));
     }
-    Ok(addr)
+    let default_dir = PathBuf::from("dist/admin/browser");
+    if default_dir.is_dir() {
+        Some(default_dir)
+    } else {
+        None
+    }
 }
 
 async fn serve() -> Result<(), CuppedoError> {
     let database_url = std::env::var("DATABASE_URL").map_err(|_| CuppedoError::Validation {
         code: "missing_database_url".to_owned(),
         message: "DATABASE_URL environment variable must be set".to_owned(),
-        fields: Default::default(),
+        fields: BTreeMap::new(),
     })?;
 
     let bind_raw =
@@ -133,52 +161,96 @@ async fn serve() -> Result<(), CuppedoError> {
     let bind_addr: SocketAddr = bind_raw.parse().map_err(|err| CuppedoError::Validation {
         code: "invalid_bind_addr".to_owned(),
         message: format!("invalid CUPPEDO_BIND_ADDR '{bind_raw}': {err}"),
-        fields: Default::default(),
+        fields: BTreeMap::new(),
     })?;
 
-    let admin_bind_raw =
-        std::env::var("CUPPEDO_ADMIN_BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:8081".to_owned());
-    let admin_bind_addr = parse_admin_bind_addr(&admin_bind_raw)?;
+    let demo_mode = parse_bool_env(std::env::var("CUPPEDO_DEMO_MODE").ok(), false);
+    let cookie_secure = parse_bool_env(
+        std::env::var("CUPPEDO_COOKIE_SECURE").ok(),
+        !bind_addr.ip().is_loopback(),
+    );
+    let trusted_proxies_raw = std::env::var("CUPPEDO_TRUSTED_PROXIES")
+        .unwrap_or_else(|_| DEFAULT_TRUSTED_PROXIES.to_owned());
+    let trusted_proxies = TrustedProxies::parse(&trusted_proxies_raw)?;
 
-    if admin_bind_addr == bind_addr {
-        return Err(CuppedoError::Validation {
-            code: "duplicate_bind_addr".to_owned(),
-            message: format!(
-                "CUPPEDO_ADMIN_BIND_ADDR ({admin_bind_addr}) must differ from CUPPEDO_BIND_ADDR ({bind_addr})"
-            ),
-            fields: Default::default(),
-        });
+    let master_key = load_master_key(demo_mode, |k| std::env::var(k).ok())?;
+    let bank_transfer_base = build_bank_transfer_provider(demo_mode, |k| std::env::var(k).ok())?;
+    if demo_mode && std::env::var("CUPPEDO_BANK_TRANSFER_IBAN").is_err() {
+        tracing::warn!(
+            "CUPPEDO_DEMO_MODE=true without explicit bank transfer env vars: using synthetic demo IBAN/BIC"
+        );
     }
 
-    let demo_mode = std::env::var("CUPPEDO_DEMO_MODE")
-        .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-        .unwrap_or(false);
+    let meilisearch = Arc::new(MeilisearchEngine::new(MeilisearchConfig {
+        base_url: std::env::var("MEILISEARCH_URL")
+            .unwrap_or_else(|_| "http://127.0.0.1:7700".to_owned()),
+        api_key: std::env::var("MEILISEARCH_API_KEY")
+            .ok()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty()),
+    }));
 
-    let bank_transfer = load_bank_transfer_provider(demo_mode)?;
     let pool = cuppedo_core::connect_pool(&database_url, 16).await?;
-    let state = AppState::with_payment_provider(pool, demo_mode, bank_transfer);
 
-    let storefront_app = cuppedo_api::build_storefront_router(state.clone());
-    let admin_app = cuppedo_api::build_admin_router(state);
+    // Collect validated ConfigSectionSchemas from registered modules to wire ConfigService first.
+    let mut schemas = Vec::new();
+    schemas.extend(bank_transfer_base.config_sections());
+    schemas.extend(meilisearch.config_sections());
+    let config_service = Arc::new(ConfigService::new(pool.clone(), master_key, schemas)?);
 
-    let storefront_listener =
-        TcpListener::bind(bind_addr)
-            .await
-            .map_err(|err| CuppedoError::Internal {
-                message: format!("failed to bind storefront {bind_addr}: {err}"),
-            })?;
-    let admin_listener =
-        TcpListener::bind(admin_bind_addr)
-            .await
-            .map_err(|err| CuppedoError::Internal {
-                message: format!("failed to bind admin {admin_bind_addr}: {err}"),
-            })?;
+    // Wire Bank Transfer provider to the live multi-scope ConfigService.
+    let bank_transfer = Arc::new(bank_transfer_base.with_config_resolver(config_service.clone()));
+
+    let registry = Arc::new(
+        CuppedoBuilder::new()
+            .register_module(bank_transfer.clone())
+            .register_payment_provider(bank_transfer)
+            .register_module(meilisearch.clone())
+            .with_search_engine(meilisearch)
+            .build()?,
+    );
+
+    let state = AppState::new(
+        pool.clone(),
+        registry.clone(),
+        config_service,
+        AppStateConfig {
+            demo_mode,
+            trusted_proxies,
+            cookie_secure,
+            ..AppStateConfig::default()
+        },
+    );
+
+    let admin_static_dir = resolve_admin_static_dir(|k| std::env::var(k).ok());
+    let app = cuppedo_api::build_app_router(state, &[], admin_static_dir.clone());
+
+    let listener = TcpListener::bind(bind_addr)
+        .await
+        .map_err(|err| CuppedoError::Internal {
+            message: format!("failed to bind {bind_addr}: {err}"),
+        })?;
+
+    let worker_enabled = parse_bool_env(std::env::var("CUPPEDO_WORKER_ENABLED").ok(), true);
+    let poll_ms = std::env::var("CUPPEDO_WORKER_POLL_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(1_000)
+        .max(50);
+    let expiry_sweep_secs = std::env::var("CUPPEDO_EXPIRY_SWEEP_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(60)
+        .max(5);
 
     tracing::info!(
-        storefront_addr = %bind_addr,
-        admin_addr = %admin_bind_addr,
+        bind_addr = %bind_addr,
         demo_mode,
-        "cuppedo-server listening with isolated Storefront and loopback-only Admin listeners"
+        cookie_secure,
+        worker_enabled,
+        admin_static_dir = ?admin_static_dir,
+        modules_count = registry.modules().len(),
+        "cuppedo-server started"
     );
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
@@ -187,38 +259,34 @@ async fn serve() -> Result<(), CuppedoError> {
         let _ = shutdown_tx.send(true);
     });
 
-    let mut storefront_rx = shutdown_rx.clone();
-    let mut admin_rx = shutdown_rx;
-
-    let storefront_srv = async move {
+    let mut http_shutdown_rx = shutdown_rx.clone();
+    let http_srv = async move {
         axum::serve(
-            storefront_listener,
-            storefront_app.into_make_service_with_connect_info::<SocketAddr>(),
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
         )
         .with_graceful_shutdown(async move {
-            let _ = storefront_rx.wait_for(|v| *v).await;
+            let _ = http_shutdown_rx.wait_for(|v| *v).await;
         })
         .await
         .map_err(|err| CuppedoError::Internal {
-            message: format!("storefront server error: {err}"),
+            message: format!("HTTP server error: {err}"),
         })
     };
 
-    let admin_srv = async move {
-        axum::serve(
-            admin_listener,
-            admin_app.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .with_graceful_shutdown(async move {
-            let _ = admin_rx.wait_for(|v| *v).await;
-        })
-        .await
-        .map_err(|err| CuppedoError::Internal {
-            message: format!("admin server error: {err}"),
-        })
-    };
+    if worker_enabled {
+        let worker_cfg = WorkerConfig {
+            poll_interval: Duration::from_millis(poll_ms),
+            expiry_sweep_interval: Duration::from_secs(expiry_sweep_secs),
+            ..WorkerConfig::default()
+        };
+        let worker = AsyncWorker::new(pool, worker_cfg, &registry);
+        let worker_task = worker.run(shutdown_rx);
+        tokio::try_join!(http_srv, worker_task)?;
+    } else {
+        http_srv.await?;
+    }
 
-    tokio::try_join!(storefront_srv, admin_srv)?;
     Ok(())
 }
 
@@ -244,7 +312,7 @@ async fn shutdown_signal() {
         () = terminate => {},
     }
 
-    tracing::info!("shutdown signal received, draining connections");
+    tracing::info!("shutdown signal received, draining connections and worker");
 }
 
 #[cfg(test)]
@@ -281,16 +349,16 @@ mod tests {
     }
 
     #[test]
-    fn admin_bind_addr_strictly_requires_loopback() {
-        assert!(parse_admin_bind_addr("127.0.0.1:8081").is_ok());
-        assert!(parse_admin_bind_addr("[::1]:8081").is_ok());
+    fn non_demo_server_requires_valid_master_key() {
+        let err = load_master_key(false, |_| None).unwrap_err();
+        assert!(
+            matches!(err, CuppedoError::Validation { code, .. } if code == "missing_master_key")
+        );
 
-        let err = parse_admin_bind_addr("0.0.0.0:8081").unwrap_err();
-        match err {
-            CuppedoError::Validation { code, .. } => {
-                assert_eq!(code, "admin_bind_addr_not_loopback");
-            }
-            other => panic!("expected admin_bind_addr_not_loopback, got {other:?}"),
-        }
+        let valid_hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        assert!(load_master_key(false, |_| Some(valid_hex.to_owned())).is_ok());
+
+        // Demo mode falls back to ephemeral key cleanly
+        assert!(load_master_key(true, |_| None).is_ok());
     }
 }

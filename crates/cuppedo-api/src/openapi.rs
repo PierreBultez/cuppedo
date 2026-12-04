@@ -7,12 +7,15 @@ use utoipa::OpenApi;
 
 use crate::admin;
 use crate::dto::{
-    AddCartItemRequestDto, AdminOrderDetailDto, AdminOrderItemDto, AdminOrderListResponseDto,
-    AdminOrderPaymentDto, AdminOrderStatusHistoryDto, AdminOrderSummaryDto,
-    BankTransferInstructionsDto, CancelOrderRequestDto, CartDto, CartItemDto, CartResponseDto,
-    ConfirmBankTransferRequestDto, PlaceOrderRequestDto, PlaceOrderResponseDto,
-    ResolveRouteResponseDto, StorefrontBootstrapDto, StorefrontCountryDto,
-    StorefrontProductDetailDto, StorefrontProductSummaryDto, TaxBreakdownEntryDto,
+    AddCartItemRequestDto, AdminAuthResponseDto, AdminConfigSchemaResponseDto,
+    AdminConfigValuesResponseDto, AdminLoginRequestDto, AdminOrderDetailDto, AdminOrderItemDto,
+    AdminOrderListResponseDto, AdminOrderPaymentDto, AdminOrderStatusHistoryDto,
+    AdminOrderSummaryDto, AdminScopeChannelDto, AdminScopeStoreDto, AdminScopesResponseDto,
+    AdminUserDto, BankTransferInstructionsDto, CancelOrderRequestDto, CartDto, CartItemDto,
+    CartResponseDto, ConfigValueSourceDto, ConfigValueUpdateDto, ConfirmBankTransferRequestDto,
+    PlaceOrderRequestDto, PlaceOrderResponseDto, ResolveRouteResponseDto, ResolvedConfigEntryDto,
+    StorefrontBootstrapDto, StorefrontCountryDto, StorefrontProductDetailDto,
+    StorefrontProductSummaryDto, TaxBreakdownEntryDto, UpdateAdminConfigValuesRequestDto,
     UpdateCartDestinationRequestDto, UpdateCartItemRequestDto,
 };
 use crate::health::{self, HealthResponse};
@@ -23,7 +26,7 @@ use crate::storefront;
 #[openapi(
     info(
         title = "Cuppedo API",
-        description = "Cuppedo open-source e-commerce engine REST API (Sprint 1 end-to-end vertical slice).",
+        description = "Cuppedo open-source e-commerce engine REST API (Storefront, Admin Auth, Multi-Scope Declarative Config, and Orders).",
         license(name = "MIT OR Apache-2.0")
     ),
     paths(
@@ -36,6 +39,13 @@ use crate::storefront;
         storefront::patch_cart_item,
         storefront::delete_cart_item,
         storefront::post_place_order,
+        admin::post_login,
+        admin::post_logout,
+        admin::get_me,
+        admin::list_scopes,
+        admin::get_config_schema,
+        admin::get_config_values,
+        admin::put_config_values,
         admin::list_orders,
         admin::get_order,
         admin::post_confirm_bank_transfer,
@@ -74,6 +84,18 @@ use crate::storefront;
             PlaceOrderRequestDto,
             BankTransferInstructionsDto,
             PlaceOrderResponseDto,
+            AdminLoginRequestDto,
+            AdminUserDto,
+            AdminAuthResponseDto,
+            AdminScopeStoreDto,
+            AdminScopeChannelDto,
+            AdminScopesResponseDto,
+            AdminConfigSchemaResponseDto,
+            ConfigValueSourceDto,
+            ResolvedConfigEntryDto,
+            AdminConfigValuesResponseDto,
+            ConfigValueUpdateDto,
+            UpdateAdminConfigValuesRequestDto,
             AdminOrderSummaryDto,
             AdminOrderListResponseDto,
             AdminOrderItemDto,
@@ -86,8 +108,8 @@ use crate::storefront;
     ),
     tags(
         (name = "system", description = "Liveness, readiness, and service diagnostics"),
-        (name = "storefront", description = "Cookieless storefront discovery, guest cart, and Bank Transfer checkout"),
-        (name = "admin", description = "Back-office order management (loopback-only in Sprint 1)")
+        (name = "storefront", description = "Cookieless storefront discovery, guest cart, and checkout"),
+        (name = "admin", description = "Authenticated back-office API (Argon2id sessions, CSRF guard, multi-scope config, and orders)")
     )
 )]
 pub struct ApiDoc;
@@ -106,7 +128,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn openapi_declares_money_amount_strictly_as_string_and_exposes_sprint1_paths() {
+    fn openapi_declares_money_amount_strictly_as_string_and_exposes_sprint2_paths() {
         let json_str = openapi_json().expect("openapi_json must succeed");
         let doc: serde_json::Value = serde_json::from_str(&json_str).expect("valid JSON");
 
@@ -121,6 +143,13 @@ mod tests {
         assert!(doc["paths"]["/api/store/v1/cart/destination"]["patch"].is_object());
         assert!(doc["paths"]["/api/store/v1/cart/items"]["post"].is_object());
         assert!(doc["paths"]["/api/store/v1/checkout/place-order"]["post"].is_object());
+        assert!(doc["paths"]["/api/admin/v1/auth/login"]["post"].is_object());
+        assert!(doc["paths"]["/api/admin/v1/auth/logout"]["post"].is_object());
+        assert!(doc["paths"]["/api/admin/v1/auth/me"]["get"].is_object());
+        assert!(doc["paths"]["/api/admin/v1/scopes"]["get"].is_object());
+        assert!(doc["paths"]["/api/admin/v1/config/schema"]["get"].is_object());
+        assert!(doc["paths"]["/api/admin/v1/config/values"]["get"].is_object());
+        assert!(doc["paths"]["/api/admin/v1/config/values"]["put"].is_object());
         assert!(doc["paths"]["/api/admin/v1/orders"]["get"].is_object());
         assert!(doc["paths"]["/api/admin/v1/orders/{id}"]["get"].is_object());
         assert!(

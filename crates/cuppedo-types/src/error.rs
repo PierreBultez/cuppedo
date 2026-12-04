@@ -100,6 +100,14 @@ pub enum CuppedoError {
     Unauthorized { message: String },
     #[error("forbidden: {message}")]
     Forbidden { message: String },
+    #[error("forbidden ({code}): {message}")]
+    ForbiddenCode { code: String, message: String },
+    #[error("too many requests ({code}): {message}")]
+    TooManyRequests {
+        code: String,
+        message: String,
+        retry_after_secs: Option<u64>,
+    },
     #[error("service unavailable: {message}")]
     ServiceUnavailable { message: String },
     #[error("retryable payment initiation failure ({code}): {message}")]
@@ -153,6 +161,22 @@ impl CuppedoError {
             }
             Self::Forbidden { message } => {
                 ProblemDetails::new("forbidden", "Forbidden", 403).with_detail(message)
+            }
+            Self::ForbiddenCode { code, message } => {
+                ProblemDetails::new(code, "Forbidden", 403).with_detail(message)
+            }
+            Self::TooManyRequests {
+                code,
+                message,
+                retry_after_secs,
+            } => {
+                let mut problem =
+                    ProblemDetails::new(code, "Too Many Requests", 429).with_detail(message);
+                if let Some(secs) = retry_after_secs {
+                    problem =
+                        problem.with_extension("retry_after_seconds", serde_json::json!(secs));
+                }
+                problem
             }
             Self::ServiceUnavailable { .. } => {
                 // Never expose internal infrastructure/driver messages (e.g. sqlx host, role, DB) to clients.

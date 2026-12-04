@@ -9,11 +9,32 @@ import {
   writeResponseToNodeResponse,
 } from '@angular/ssr/node';
 
+import type { SsrRequestContext } from './app/core/api-origin';
+import { buildForwardedFor } from './app/core/forwarded-for';
+
 const browserDistFolder = resolve(import.meta.dirname, '../browser');
 const internalApiOrigin = (
   process.env['CUPPEDO_API_INTERNAL_URL'] ?? 'http://127.0.0.1:8080'
 ).replace(/\/+$/, '');
 const MAX_PROXY_BODY_BYTES = 1_048_576; // 1 MiB cap for proxied storefront API payloads
+
+/**
+ * When `true`, this SSR server sits behind a trusted reverse proxy (nginx, Caddy, load balancer)
+ * and the incoming `X-Forwarded-For` chain is preserved, with the direct peer appended.
+ * When `false` (default: SSR is the public edge), any client-supplied `X-Forwarded-For` is
+ * discarded and replaced by the real TCP peer address so shoppers can never spoof their IP.
+ */
+const trustIncomingForwardedFor = ['1', 'true', 'yes'].includes(
+  (process.env['CUPPEDO_SSR_TRUST_FORWARDED_FOR'] ?? '').trim().toLowerCase(),
+);
+
+function forwardedForOf(req: IncomingMessage): string | undefined {
+  return buildForwardedFor(
+    req.headers['x-forwarded-for'],
+    req.socket.remoteAddress,
+    trustIncomingForwardedFor,
+  );
+}
 
 const allowedHosts = (process.env['NG_ALLOWED_HOSTS'] ?? 'localhost,127.0.0.1,[::1]')
   .split(',')
@@ -140,11 +161,18 @@ async function proxyApiRequest(
       value === undefined ||
       key === 'host' ||
       key === 'connection' ||
-      key === 'content-length'
+      key === 'content-length' ||
+      key === 'x-forwarded-for' ||
+      key === 'forwarded' ||
+      key === 'x-real-ip'
     ) {
       continue;
     }
     forwardHeaders.set(key, Array.isArray(value) ? value.join(', ') : value);
+  }
+  const forwardedFor = forwardedForOf(req);
+  if (forwardedFor) {
+    forwardHeaders.set('x-forwarded-for', forwardedFor);
   }
 
   const upstream = await fetch(targetUrl, {
@@ -216,7 +244,9 @@ async function handleNodeRequest(req: IncomingMessage, res: ServerResponse): Pro
     return;
   }
 
-  const response = await angularApp.handle(req);
+  const response = await angularApp.handle(req, {
+    clientForwardedFor: forwardedForOf(req),
+  } satisfies SsrRequestContext);
   if (response) {
     await writeResponseToNodeResponse(response, res);
     return;

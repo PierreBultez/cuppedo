@@ -1,0 +1,623 @@
+//! PostgreSQL 18 `SKIP LOCKED` asynchronous worker consuming `async_jobs`,
+//! with exponential backoff, dead-letter handling (`status = 'dead'`),
+//! [`OrderEventSubscriber`] dispatch, and periodic unpaid-order expiration sweep.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration as StdDuration;
+
+use async_trait::async_trait;
+use cuppedo_ext::{CuppedoRegistry, OrderEvent, OrderEventKind, OrderEventSubscriber};
+use cuppedo_types::CuppedoError;
+use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+use tokio::sync::watch;
+use uuid::Uuid;
+
+use crate::orders::{ExpireOrderOutcome, expire_unpaid_order};
+
+/// Canonical job type for a queued unpaid-order expiration sweep.
+pub const JOB_TYPE_EXPIRE_UNPAID_SWEEP: &str = "orders.expire_unpaid_sweep";
+
+/// Claimed row from `async_jobs`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClaimedAsyncJob {
+    pub id: Uuid,
+    pub queue: String,
+    pub job_type: String,
+    pub payload: serde_json::Value,
+    pub attempts: i32,
+    pub max_attempts: i32,
+}
+
+/// Outcome of processing a single job claim tick.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkerStepOutcome {
+    Idle,
+    Completed {
+        job_id: Uuid,
+        job_type: String,
+    },
+    Retried {
+        job_id: Uuid,
+        job_type: String,
+        attempts: i32,
+        backoff_seconds: i64,
+    },
+    DeadLettered {
+        job_id: Uuid,
+        job_type: String,
+        attempts: i32,
+    },
+}
+
+/// Summary of one periodic unpaid-order expiration sweep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ExpireSweepReport {
+    pub scanned: usize,
+    pub expired: usize,
+    pub already_handled: usize,
+    /// Orders whose expiration failed (logged and skipped; retried on the next sweep).
+    pub failed: usize,
+}
+
+/// Extensible job handler trait for custom `async_jobs.job_type` workers.
+#[async_trait]
+pub trait AsyncJobHandler: Send + Sync {
+    async fn handle(&self, job: &ClaimedAsyncJob) -> Result<(), CuppedoError>;
+}
+
+/// Runtime tuning for [`AsyncWorker`].
+#[derive(Debug, Clone)]
+pub struct WorkerConfig {
+    pub queue: String,
+    pub poll_interval: StdDuration,
+    pub expiry_sweep_interval: StdDuration,
+    pub expiry_batch_size: i64,
+    pub base_backoff_seconds: i64,
+    pub max_backoff_seconds: i64,
+    /// Jobs left in `processing` longer than this (worker crash / kill) are reclaimed.
+    pub visibility_timeout: StdDuration,
+    /// Retention of `completed` jobs and expired/revoked `sessions` before purge.
+    pub housekeeping_retention: StdDuration,
+}
+
+impl Default for WorkerConfig {
+    fn default() -> Self {
+        Self {
+            queue: "default".to_owned(),
+            poll_interval: StdDuration::from_secs(1),
+            expiry_sweep_interval: StdDuration::from_secs(60),
+            expiry_batch_size: 100,
+            // 30 s, 60 s, 120 s, 240 s… so transient outages (SMTP, search) survive several minutes.
+            base_backoff_seconds: 30,
+            max_backoff_seconds: 3_600,
+            visibility_timeout: StdDuration::from_secs(300),
+            housekeeping_retention: StdDuration::from_secs(7 * 86_400),
+        }
+    }
+}
+
+/// Compute deterministic capped exponential backoff in seconds:
+/// `base * 2^(attempts - 1)`, clamped to `[0, max_backoff_seconds]`.
+#[must_use]
+pub fn compute_backoff_seconds(attempts: i32, base_seconds: i64, max_seconds: i64) -> i64 {
+    if base_seconds <= 0 || max_seconds <= 0 {
+        return 0;
+    }
+    let exp = u32::try_from(attempts.saturating_sub(1))
+        .unwrap_or(0)
+        .min(20);
+    let factor = 1_i64.checked_shl(exp).unwrap_or(i64::MAX);
+    base_seconds.saturating_mul(factor).min(max_seconds).max(0)
+}
+
+/// Enqueue a new job into `async_jobs`.
+pub async fn enqueue_async_job(
+    pool: &PgPool,
+    queue: &str,
+    job_type: &str,
+    payload: &serde_json::Value,
+    max_attempts: i32,
+) -> Result<Uuid, CuppedoError> {
+    let clamped_max = max_attempts.max(1);
+    let id: Uuid = sqlx::query_scalar!(
+        r#"
+        INSERT INTO async_jobs (queue, job_type, payload, max_attempts)
+        VALUES ($1, $2, $3, $4)
+        RETURNING id
+        "#,
+        queue,
+        job_type,
+        payload,
+        clamped_max,
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(db_err)?;
+
+    Ok(id)
+}
+
+/// Atomically claim the next ready job on `queue` using PostgreSQL `FOR UPDATE SKIP LOCKED`.
+///
+/// Guarantees that concurrent workers NEVER process the same job simultaneously. Jobs stuck in
+/// `processing` for longer than `visibility_timeout` (worker crashed or was killed mid-job) are
+/// reclaimed, giving at-least-once delivery instead of silently losing outbox events.
+pub async fn claim_next_job(
+    pool: &PgPool,
+    queue: &str,
+    visibility_timeout: StdDuration,
+) -> Result<Option<ClaimedAsyncJob>, CuppedoError> {
+    let visibility_secs = i64::try_from(visibility_timeout.as_secs())
+        .unwrap_or(i64::MAX)
+        .max(1);
+    let row = sqlx::query!(
+        r#"
+        WITH next_job AS (
+            SELECT id
+            FROM async_jobs
+            WHERE queue = $1
+              AND (
+                  (status = 'pending' AND run_at <= now())
+                  OR (status = 'processing'
+                      AND locked_at < now() - ($2::bigint * interval '1 second'))
+              )
+            ORDER BY run_at ASC, id ASC
+            FOR UPDATE SKIP LOCKED
+            LIMIT 1
+        )
+        UPDATE async_jobs j
+        SET status = 'processing',
+            attempts = j.attempts + 1,
+            locked_at = now()
+        FROM next_job
+        WHERE j.id = next_job.id
+        RETURNING j.id, j.queue, j.job_type, j.payload, j.attempts, j.max_attempts
+        "#,
+        queue,
+        visibility_secs,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(db_err)?;
+
+    Ok(row.map(|r| ClaimedAsyncJob {
+        id: r.id,
+        queue: r.queue,
+        job_type: r.job_type,
+        payload: r.payload,
+        attempts: r.attempts,
+        max_attempts: r.max_attempts,
+    }))
+}
+
+/// Mark a claimed job completed cleanly.
+pub async fn complete_job(pool: &PgPool, job_id: Uuid) -> Result<(), CuppedoError> {
+    sqlx::query!(
+        r#"
+        UPDATE async_jobs
+        SET status = 'completed',
+            locked_at = NULL,
+            last_error = NULL
+        WHERE id = $1
+        "#,
+        job_id,
+    )
+    .execute(pool)
+    .await
+    .map_err(db_err)?;
+    Ok(())
+}
+
+/// Record a job failure: either reschedule with exponential backoff or move to dead-letter (`status = 'dead'`)
+/// once `attempts >= max_attempts`, always preserving `last_error`.
+pub async fn fail_job(
+    pool: &PgPool,
+    job: &ClaimedAsyncJob,
+    error_message: &str,
+    base_backoff_seconds: i64,
+    max_backoff_seconds: i64,
+) -> Result<WorkerStepOutcome, CuppedoError> {
+    let truncated_error: String = error_message.chars().take(4_000).collect();
+
+    if job.attempts >= job.max_attempts {
+        sqlx::query!(
+            r#"
+            UPDATE async_jobs
+            SET status = 'dead',
+                locked_at = NULL,
+                last_error = $2
+            WHERE id = $1
+            "#,
+            job.id,
+            truncated_error.as_str(),
+        )
+        .execute(pool)
+        .await
+        .map_err(db_err)?;
+
+        tracing::error!(
+            job_id = %job.id,
+            job_type = %job.job_type,
+            attempts = job.attempts,
+            max_attempts = job.max_attempts,
+            error = %truncated_error,
+            "async_jobs item exhausted retries and moved to dead letter"
+        );
+
+        return Ok(WorkerStepOutcome::DeadLettered {
+            job_id: job.id,
+            job_type: job.job_type.clone(),
+            attempts: job.attempts,
+        });
+    }
+
+    let backoff_seconds =
+        compute_backoff_seconds(job.attempts, base_backoff_seconds, max_backoff_seconds);
+
+    sqlx::query!(
+        r#"
+        UPDATE async_jobs
+        SET status = 'pending',
+            locked_at = NULL,
+            last_error = $2,
+            run_at = now() + ($3::bigint * interval '1 second')
+        WHERE id = $1
+        "#,
+        job.id,
+        truncated_error.as_str(),
+        backoff_seconds,
+    )
+    .execute(pool)
+    .await
+    .map_err(db_err)?;
+
+    tracing::warn!(
+        job_id = %job.id,
+        job_type = %job.job_type,
+        attempts = job.attempts,
+        max_attempts = job.max_attempts,
+        backoff_seconds,
+        error = %truncated_error,
+        "async_jobs item failed; rescheduled with exponential backoff"
+    );
+
+    Ok(WorkerStepOutcome::Retried {
+        job_id: job.id,
+        job_type: job.job_type.clone(),
+        attempts: job.attempts,
+        backoff_seconds,
+    })
+}
+
+/// Periodic unpaid-order expiration sweep querying `idx_orders_unpaid_expiry` and executing
+/// the atomic conditional [`expire_unpaid_order`] gate on every due order.
+pub async fn sweep_expired_unpaid_orders(
+    pool: &PgPool,
+    batch_size: i64,
+) -> Result<ExpireSweepReport, CuppedoError> {
+    let limit = batch_size.clamp(1, 1_000);
+    let candidate_ids: Vec<Uuid> = sqlx::query_scalar!(
+        r#"
+        SELECT id
+        FROM orders
+        WHERE order_status = 'pending'
+          AND payment_status IN ('unpaid', 'pending', 'failed')
+          AND expires_at IS NOT NULL
+          AND expires_at <= now()
+        ORDER BY expires_at ASC, id ASC
+        LIMIT $1
+        "#,
+        limit,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(db_err)?;
+
+    let mut report = ExpireSweepReport {
+        scanned: candidate_ids.len(),
+        expired: 0,
+        already_handled: 0,
+        failed: 0,
+    };
+
+    // A single inconsistent order (e.g. reserved_qty manually lowered) must never block the
+    // expiration of every other due order: log, count, and continue.
+    for order_id in candidate_ids {
+        match expire_unpaid_order(pool, order_id).await {
+            Ok(ExpireOrderOutcome::Expired) => {
+                report.expired += 1;
+                tracing::info!(order_id = %order_id, "expired unpaid order and released reserved stock");
+            }
+            Ok(ExpireOrderOutcome::AlreadyHandled) => {
+                report.already_handled += 1;
+            }
+            Err(err) => {
+                report.failed += 1;
+                tracing::error!(
+                    order_id = %order_id,
+                    error = %err,
+                    "failed to expire unpaid order; skipping it and continuing the sweep"
+                );
+            }
+        }
+    }
+
+    Ok(report)
+}
+
+/// Summary of one housekeeping pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HousekeepingReport {
+    pub purged_jobs: u64,
+    pub purged_sessions: u64,
+}
+
+/// Purge `completed` jobs and expired/revoked `sessions` older than `retention`
+/// (`dead` jobs are kept for operator inspection).
+pub async fn purge_housekeeping(
+    pool: &PgPool,
+    retention: StdDuration,
+) -> Result<HousekeepingReport, CuppedoError> {
+    let retention_secs = i64::try_from(retention.as_secs())
+        .unwrap_or(i64::MAX)
+        .max(60);
+    let purged_jobs = sqlx::query!(
+        r#"
+        DELETE FROM async_jobs
+        WHERE status = 'completed'
+          AND created_at < now() - ($1::bigint * interval '1 second')
+        "#,
+        retention_secs,
+    )
+    .execute(pool)
+    .await
+    .map_err(db_err)?
+    .rows_affected();
+
+    let purged_sessions = sqlx::query!(
+        r#"
+        DELETE FROM sessions
+        WHERE (expires_at < now() - ($1::bigint * interval '1 second'))
+           OR (revoked_at IS NOT NULL AND revoked_at < now() - ($1::bigint * interval '1 second'))
+        "#,
+        retention_secs,
+    )
+    .execute(pool)
+    .await
+    .map_err(db_err)?
+    .rows_affected();
+
+    Ok(HousekeepingReport {
+        purged_jobs,
+        purged_sessions,
+    })
+}
+
+/// PostgreSQL `SKIP LOCKED` async job worker with graceful shutdown and periodic unpaid-order expiry.
+pub struct AsyncWorker {
+    pool: PgPool,
+    config: WorkerConfig,
+    handlers: HashMap<String, Arc<dyn AsyncJobHandler>>,
+    order_subscribers: Vec<Arc<dyn OrderEventSubscriber>>,
+}
+
+impl AsyncWorker {
+    /// Construct an [`AsyncWorker`] wired to registered [`OrderEventSubscriber`]s from [`CuppedoRegistry`].
+    #[must_use]
+    pub fn new(pool: PgPool, config: WorkerConfig, registry: &CuppedoRegistry) -> Self {
+        Self {
+            pool,
+            config,
+            handlers: HashMap::new(),
+            order_subscribers: registry.order_event_subscribers().to_vec(),
+        }
+    }
+
+    /// Register a custom [`AsyncJobHandler`] for a specific `job_type`.
+    #[must_use]
+    pub fn with_handler(
+        mut self,
+        job_type: impl Into<String>,
+        handler: Arc<dyn AsyncJobHandler>,
+    ) -> Self {
+        self.handlers.insert(job_type.into(), handler);
+        self
+    }
+
+    /// Claim and process at most one ready job on the configured queue.
+    pub async fn process_one(&self) -> Result<WorkerStepOutcome, CuppedoError> {
+        let Some(job) = claim_next_job(
+            &self.pool,
+            &self.config.queue,
+            self.config.visibility_timeout,
+        )
+        .await?
+        else {
+            return Ok(WorkerStepOutcome::Idle);
+        };
+
+        let result = self.dispatch(&job).await;
+        match result {
+            Ok(()) => {
+                complete_job(&self.pool, job.id).await?;
+                Ok(WorkerStepOutcome::Completed {
+                    job_id: job.id,
+                    job_type: job.job_type,
+                })
+            }
+            Err(err) => {
+                fail_job(
+                    &self.pool,
+                    &job,
+                    &err.to_string(),
+                    self.config.base_backoff_seconds,
+                    self.config.max_backoff_seconds,
+                )
+                .await
+            }
+        }
+    }
+
+    async fn dispatch(&self, job: &ClaimedAsyncJob) -> Result<(), CuppedoError> {
+        if let Some(handler) = self.handlers.get(&job.job_type) {
+            return handler.handle(job).await;
+        }
+
+        if job.job_type == JOB_TYPE_EXPIRE_UNPAID_SWEEP {
+            let batch_size = job
+                .payload
+                .get("batch_size")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(self.config.expiry_batch_size);
+            let _ = sweep_expired_unpaid_orders(&self.pool, batch_size).await?;
+            return Ok(());
+        }
+
+        if let Some(kind) = OrderEventKind::from_job_type(&job.job_type) {
+            let order_id = job
+                .payload
+                .get("order_id")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|s| Uuid::parse_str(s).ok())
+                .ok_or_else(|| CuppedoError::Validation {
+                    code: "invalid_job_payload".to_owned(),
+                    message: format!("job '{}' missing valid order_id UUID", job.job_type),
+                    fields: Default::default(),
+                })?;
+            let order_number = job
+                .payload
+                .get("order_number")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+
+            let event = OrderEvent {
+                kind,
+                order_id,
+                order_number,
+                payload: job.payload.clone(),
+            };
+            for subscriber in &self.order_subscribers {
+                subscriber.on_order_event(&event).await?;
+            }
+            return Ok(());
+        }
+
+        Err(CuppedoError::Internal {
+            message: format!(
+                "no handler registered for async job type '{}'",
+                job.job_type
+            ),
+        })
+    }
+
+    /// Run the worker until `shutdown_rx` becomes `true`, finishing any in-flight job cleanly.
+    ///
+    /// The job loop and the periodic maintenance loop (unpaid-order expiration sweep +
+    /// housekeeping) run concurrently, so a continuously busy queue can never starve expirations.
+    pub async fn run(self, shutdown_rx: watch::Receiver<bool>) -> Result<(), CuppedoError> {
+        tracing::info!(
+            queue = %self.config.queue,
+            poll_ms = self.config.poll_interval.as_millis() as u64,
+            expiry_sweep_secs = self.config.expiry_sweep_interval.as_secs(),
+            "PostgreSQL SKIP LOCKED async worker started"
+        );
+
+        tokio::join!(
+            self.run_job_loop(shutdown_rx.clone()),
+            self.run_maintenance_loop(shutdown_rx)
+        );
+        Ok(())
+    }
+
+    async fn run_job_loop(&self, mut shutdown_rx: watch::Receiver<bool>) {
+        loop {
+            if *shutdown_rx.borrow() {
+                tracing::info!("async worker received shutdown signal; exiting cleanly");
+                break;
+            }
+
+            match self.process_one().await {
+                Ok(WorkerStepOutcome::Idle) => {
+                    tokio::select! {
+                        _ = shutdown_rx.wait_for(|v| *v) => break,
+                        () = tokio::time::sleep(self.config.poll_interval) => {}
+                    }
+                }
+                Ok(_) => {
+                    // Drain queued work immediately; shutdown is re-checked at loop start.
+                }
+                Err(err) => {
+                    tracing::error!(error = %err, "async worker poll error; backing off briefly");
+                    tokio::select! {
+                        _ = shutdown_rx.wait_for(|v| *v) => break,
+                        () = tokio::time::sleep(self.config.poll_interval) => {}
+                    }
+                }
+            }
+        }
+    }
+
+    async fn run_maintenance_loop(&self, mut shutdown_rx: watch::Receiver<bool>) {
+        let mut ticker = tokio::time::interval(self.config.expiry_sweep_interval);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut ticks: u64 = 0;
+
+        loop {
+            tokio::select! {
+                _ = shutdown_rx.wait_for(|v| *v) => break,
+                _ = ticker.tick() => {}
+            }
+
+            match sweep_expired_unpaid_orders(&self.pool, self.config.expiry_batch_size).await {
+                Ok(report) if report.failed > 0 => {
+                    tracing::warn!(
+                        ?report,
+                        "unpaid-order expiration sweep completed with failures"
+                    );
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    tracing::error!(error = %err, "periodic unpaid-order expiration sweep failed");
+                }
+            }
+
+            // Housekeeping roughly once an hour (and on the very first tick).
+            let ticks_per_hour =
+                (3_600 / self.config.expiry_sweep_interval.as_secs().max(1)).max(1);
+            if ticks.is_multiple_of(ticks_per_hour) {
+                match purge_housekeeping(&self.pool, self.config.housekeeping_retention).await {
+                    Ok(report) => {
+                        tracing::info!(?report, "async_jobs / sessions housekeeping done")
+                    }
+                    Err(err) => tracing::error!(error = %err, "housekeeping failed"),
+                }
+            }
+            ticks = ticks.wrapping_add(1);
+        }
+    }
+}
+
+fn db_err(err: sqlx::Error) -> CuppedoError {
+    tracing::error!(error = %err, "async_jobs worker database error");
+    CuppedoError::Internal {
+        message: format!("database error: {err}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exponential_backoff_scales_and_caps() {
+        assert_eq!(compute_backoff_seconds(1, 5, 3600), 5);
+        assert_eq!(compute_backoff_seconds(2, 5, 3600), 10);
+        assert_eq!(compute_backoff_seconds(3, 5, 3600), 20);
+        assert_eq!(compute_backoff_seconds(4, 5, 3600), 40);
+        assert_eq!(compute_backoff_seconds(12, 5, 3600), 3600);
+        assert_eq!(compute_backoff_seconds(1, 0, 3600), 0);
+    }
+}

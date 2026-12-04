@@ -2,9 +2,11 @@
 //! and full EN 16931 recalculation on every mutation.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use cuppedo_ext::{CartHook, CartHookContext};
 use cuppedo_types::{
     CuppedoError, CurrencyCode, Money, VatCategoryCode, format_rate, round_currency,
 };
@@ -70,6 +72,7 @@ pub struct CartView {
     pub grand_total: Money,
     pub grand_total_display: String,
     pub tax_breakdown: Vec<TaxBreakdownEntry>,
+    pub extension_data: serde_json::Value,
     pub expires_at: OffsetDateTime,
 }
 
@@ -108,6 +111,16 @@ pub async fn get_guest_cart(
     cart_token: Option<&str>,
     store_code: Option<&str>,
 ) -> Result<CartWithToken, CuppedoError> {
+    get_guest_cart_with_hooks(pool, cart_token, store_code, &[]).await
+}
+
+/// Fetch an existing active guest cart, running registered [`CartHook`]s on recalculation.
+pub async fn get_guest_cart_with_hooks(
+    pool: &PgPool,
+    cart_token: Option<&str>,
+    store_code: Option<&str>,
+    cart_hooks: &[Arc<dyn CartHook>],
+) -> Result<CartWithToken, CuppedoError> {
     if let Some(token) = cart_token.map(str::trim).filter(|s| !s.is_empty()) {
         let token_hash = hash_opaque_token(token);
         let mut tx = pool.begin().await.map_err(db_err)?;
@@ -127,7 +140,8 @@ pub async fn get_guest_cart(
         .map_err(db_err)?;
 
         if let Some(cart_id) = existing {
-            let (cart, _) = recalculate_cart_tx(&mut tx, cart_id, None, None, false, false).await?;
+            let (cart, _) =
+                recalculate_cart_tx(&mut tx, cart_id, None, None, false, false, cart_hooks).await?;
             tx.commit().await.map_err(db_err)?;
             return Ok(CartWithToken {
                 cart_token: Some(token.to_owned()),
@@ -194,6 +208,7 @@ async fn ephemeral_empty_cart(
             grand_total: zero,
             grand_total_display: zero_display,
             tax_breakdown: Vec::new(),
+            extension_data: json!({}),
             expires_at: OffsetDateTime::now_utc() + Duration::days(DEFAULT_CART_TTL_DAYS),
         },
     })
@@ -238,7 +253,7 @@ async fn create_guest_cart_inner(
     .await
     .map_err(db_err)?;
 
-    let (cart, _) = recalculate_cart_tx(&mut tx, cart_id, None, None, false, false).await?;
+    let (cart, _) = recalculate_cart_tx(&mut tx, cart_id, None, None, false, false, &[]).await?;
     tx.commit().await.map_err(db_err)?;
 
     Ok((token, cart))
@@ -300,6 +315,19 @@ pub async fn update_cart_destination(
     country_code: &str,
     postcode: Option<&str>,
 ) -> Result<CartWithToken, CuppedoError> {
+    update_cart_destination_with_hooks(pool, cart_token, store_code, country_code, postcode, &[])
+        .await
+}
+
+/// Persist the customer's chosen shipping destination on the guest cart and run [`CartHook`]s.
+pub async fn update_cart_destination_with_hooks(
+    pool: &PgPool,
+    cart_token: Option<&str>,
+    store_code: Option<&str>,
+    country_code: &str,
+    postcode: Option<&str>,
+    cart_hooks: &[Arc<dyn CartHook>],
+) -> Result<CartWithToken, CuppedoError> {
     let (token, cart_id) = resolve_or_create_active_cart(pool, cart_token, store_code).await?;
 
     let mut tx = pool.begin().await.map_err(db_err)?;
@@ -360,6 +388,7 @@ pub async fn update_cart_destination(
         normalized_postcode.as_deref(),
         false,
         false,
+        cart_hooks,
     )
     .await?;
     tx.commit().await.map_err(db_err)?;
@@ -415,6 +444,28 @@ pub async fn add_cart_item(
     product_id: Uuid,
     qty: Decimal,
     custom_options: serde_json::Value,
+) -> Result<CartWithToken, CuppedoError> {
+    add_cart_item_with_hooks(
+        pool,
+        cart_token,
+        store_code,
+        product_id,
+        qty,
+        custom_options,
+        &[],
+    )
+    .await
+}
+
+/// Add a product to a guest cart and run registered [`CartHook`]s during recalculation.
+pub async fn add_cart_item_with_hooks(
+    pool: &PgPool,
+    cart_token: Option<&str>,
+    store_code: Option<&str>,
+    product_id: Uuid,
+    qty: Decimal,
+    custom_options: serde_json::Value,
+    cart_hooks: &[Arc<dyn CartHook>],
 ) -> Result<CartWithToken, CuppedoError> {
     validate_positive_qty(qty)?;
     if !custom_options.is_object() {
@@ -506,7 +557,8 @@ pub async fn add_cart_item(
     .await
     .map_err(db_err)?;
 
-    let (cart, _) = recalculate_cart_tx(&mut tx, cart_id, None, None, false, false).await?;
+    let (cart, _) =
+        recalculate_cart_tx(&mut tx, cart_id, None, None, false, false, cart_hooks).await?;
     tx.commit().await.map_err(db_err)?;
 
     Ok(CartWithToken {
@@ -521,6 +573,17 @@ pub async fn update_cart_item(
     cart_token: &str,
     item_id: Uuid,
     qty: Decimal,
+) -> Result<CartWithToken, CuppedoError> {
+    update_cart_item_with_hooks(pool, cart_token, item_id, qty, &[]).await
+}
+
+/// Update the quantity of an existing cart line and run registered [`CartHook`]s.
+pub async fn update_cart_item_with_hooks(
+    pool: &PgPool,
+    cart_token: &str,
+    item_id: Uuid,
+    qty: Decimal,
+    cart_hooks: &[Arc<dyn CartHook>],
 ) -> Result<CartWithToken, CuppedoError> {
     validate_positive_qty(qty)?;
     let token_hash = hash_opaque_token(cart_token.trim());
@@ -549,7 +612,8 @@ pub async fn update_cart_item(
         });
     }
 
-    let (cart, _) = recalculate_cart_tx(&mut tx, cart_id, None, None, false, false).await?;
+    let (cart, _) =
+        recalculate_cart_tx(&mut tx, cart_id, None, None, false, false, cart_hooks).await?;
     tx.commit().await.map_err(db_err)?;
 
     Ok(CartWithToken {
@@ -563,6 +627,16 @@ pub async fn remove_cart_item(
     pool: &PgPool,
     cart_token: &str,
     item_id: Uuid,
+) -> Result<CartWithToken, CuppedoError> {
+    remove_cart_item_with_hooks(pool, cart_token, item_id, &[]).await
+}
+
+/// Remove a line from a guest cart and run registered [`CartHook`]s.
+pub async fn remove_cart_item_with_hooks(
+    pool: &PgPool,
+    cart_token: &str,
+    item_id: Uuid,
+    cart_hooks: &[Arc<dyn CartHook>],
 ) -> Result<CartWithToken, CuppedoError> {
     let token_hash = hash_opaque_token(cart_token.trim());
 
@@ -588,7 +662,8 @@ pub async fn remove_cart_item(
         });
     }
 
-    let (cart, _) = recalculate_cart_tx(&mut tx, cart_id, None, None, false, false).await?;
+    let (cart, _) =
+        recalculate_cart_tx(&mut tx, cart_id, None, None, false, false, cart_hooks).await?;
     tx.commit().await.map_err(db_err)?;
 
     Ok(CartWithToken {
@@ -648,6 +723,7 @@ pub(crate) struct RecalculatedCartContext {
     pub currency_code: CurrencyCode,
     pub base_currency_code: CurrencyCode,
     pub currency_minor_units: u32,
+    pub extension_data: serde_json::Value,
     pub items_meta: Vec<CartItemMeta>,
     pub calculation: CartCalculationOutput,
 }
@@ -680,6 +756,7 @@ pub(crate) async fn recalculate_cart_tx(
     dest_postcode_override: Option<&str>,
     buyer_vat_validated: bool,
     strict_availability: bool,
+    cart_hooks: &[Arc<dyn CartHook>],
 ) -> Result<(CartView, RecalculatedCartContext), CuppedoError> {
     let header = sqlx::query!(
         r#"
@@ -690,6 +767,7 @@ pub(crate) async fn recalculate_cart_tx(
             ca.status,
             ca.currency_code,
             ca.shipping_address,
+            ca.extension_data,
             ca.expires_at,
             ch.legal_entity_id,
             ch.base_currency,
@@ -1055,7 +1133,28 @@ pub(crate) async fn recalculate_cart_tx(
         .map_err(db_err)?;
     }
 
-    // Persist recalculated totals onto `carts`.
+    // Execute registered `CartHook`s so modules can validate cart state or enrich `extension_data`.
+    let grand_total_money = Money::rounded(calc_output.grand_total, currency, minor_units);
+    let mut extension_data = header.extension_data;
+    if !cart_hooks.is_empty() {
+        let mut hook_ctx = CartHookContext {
+            cart_id: header.id,
+            channel_id: header.channel_id,
+            store_id: header.store_id,
+            destination_country: dest_country.clone(),
+            item_count: items_meta.len(),
+            grand_total: grand_total_money,
+            extension_data,
+        };
+        for hook in cart_hooks {
+            let before = hook_ctx.extension_data.clone();
+            crate::hooks::run_hook(hook.id(), hook.after_recalculate(&mut hook_ctx)).await?;
+            crate::hooks::ensure_namespaced(hook.id(), &before, &hook_ctx.extension_data)?;
+        }
+        extension_data = hook_ctx.extension_data;
+    }
+
+    // Persist recalculated totals and hook extension_data onto `carts`.
     sqlx::query!(
         r#"
         UPDATE carts
@@ -1066,8 +1165,9 @@ pub(crate) async fn recalculate_cart_tx(
             shipping_incl_tax = $5,
             tax_amount = $6,
             grand_total = $7,
+            extension_data = $8,
             updated_at = now()
-        WHERE id = $8
+        WHERE id = $9
         "#,
         calc_output.subtotal_excl_tax,
         calc_output.subtotal_incl_tax,
@@ -1076,6 +1176,7 @@ pub(crate) async fn recalculate_cart_tx(
         calc_output.shipping_incl_tax,
         calc_output.tax_amount,
         calc_output.grand_total,
+        extension_data,
         cart_id,
     )
     .execute(&mut **tx)
@@ -1141,7 +1242,6 @@ pub(crate) async fn recalculate_cart_tx(
         })
         .collect();
 
-    let grand_total_money = Money::rounded(calc_output.grand_total, currency, minor_units);
     let view = CartView {
         id: header.id,
         channel_id: header.channel_id,
@@ -1164,6 +1264,7 @@ pub(crate) async fn recalculate_cart_tx(
         grand_total: grand_total_money,
         grand_total_display: grand_total_money.display_with_minor_units(minor_units),
         tax_breakdown: calc_output.tax_breakdown.clone(),
+        extension_data: extension_data.clone(),
         expires_at: header.expires_at,
     };
 
@@ -1181,6 +1282,7 @@ pub(crate) async fn recalculate_cart_tx(
         currency_code: currency,
         base_currency_code: base_currency,
         currency_minor_units: minor_units,
+        extension_data,
         items_meta,
         calculation: calc_output,
     };

@@ -2,13 +2,322 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Cuppedo API",
-    "description": "Cuppedo open-source e-commerce engine REST API (Sprint 1 end-to-end vertical slice).",
+    "description": "Cuppedo open-source e-commerce engine REST API (Storefront, Admin Auth, Multi-Scope Declarative Config, and Orders).",
     "license": {
       "name": "MIT OR Apache-2.0"
     },
     "version": "0.1.0"
   },
   "paths": {
+    "/api/admin/v1/auth/login": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Authenticate an Admin user with case-insensitive email & Argon2id password,\nissuing an `HttpOnly; SameSite=Lax` PostgreSQL-backed session cookie.",
+        "operationId": "loginAdmin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminLoginRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Authenticated admin session established",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAuthResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid credentials",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing X-Cuppedo-Client anti-CSRF header",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Account locked or IP rate-limited",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/auth/logout": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Revoke the active Admin session in PostgreSQL and clear the session cookie.",
+        "operationId": "logoutAdmin",
+        "responses": {
+          "204": {
+            "description": "Session revoked and cookie cleared"
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing X-Cuppedo-Client anti-CSRF header",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/auth/me": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Return the currently authenticated Admin user profile and session expiration.",
+        "operationId": "getAdminMe",
+        "responses": {
+          "200": {
+            "description": "Current authenticated Admin profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAuthResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/config/schema": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Return all registered declarative `ConfigSectionSchema` definitions across Rust modules.",
+        "operationId": "getAdminConfigSchema",
+        "responses": {
+          "200": {
+            "description": "Declarative module configuration schemas",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminConfigSchemaResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/config/values": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Resolve effective configuration values for a target scope (`Store -> Channel -> Global -> default`).",
+        "description": "Secret fields are NEVER returned in plaintext (`value` is omitted, `secret_configured` is boolean).",
+        "operationId": "getAdminConfigValues",
+        "parameters": [
+          {
+            "name": "scope_type",
+            "in": "query",
+            "description": "Target scope level (`global`, `channel`, or `store`). Defaults to `global`.",
+            "required": false,
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/ScopeLevel"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "name": "scope_id",
+            "in": "query",
+            "description": "Target channel or store UUID (required when `scope_type` is `channel` or `store`).",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Resolved multi-scope configuration values with inheritance metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminConfigValuesResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Target channel or store not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid scope parameters",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Validate and persist configuration overrides for a target scope (encrypting `Secret` fields with `AES-256-GCM`).",
+        "operationId": "updateAdminConfigValues",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAdminConfigValuesRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated resolved multi-scope configuration values",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminConfigValuesResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing X-Cuppedo-Client anti-CSRF header, or role not allowed to change configuration",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Target channel or store not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Schema validation error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/v1/orders": {
       "get": {
         "tags": [
@@ -98,8 +407,8 @@
               }
             }
           },
-          "403": {
-            "description": "Loopback-only access guard",
+          "401": {
+            "description": "Authentication required",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -141,8 +450,8 @@
               }
             }
           },
-          "403": {
-            "description": "Loopback-only access guard",
+          "401": {
+            "description": "Authentication required",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -204,8 +513,18 @@
               }
             }
           },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
           "403": {
-            "description": "Loopback-only access guard",
+            "description": "Missing X-Cuppedo-Client anti-CSRF header",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -277,8 +596,18 @@
               }
             }
           },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
           "403": {
-            "description": "Loopback-only access guard",
+            "description": "Missing X-Cuppedo-Client anti-CSRF header",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -309,6 +638,37 @@
           },
           "422": {
             "description": "Received amount or timestamp invalid",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/scopes": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List all commercial channels and their stores for the Admin scope selector.",
+        "operationId": "listAdminScopes",
+        "responses": {
+          "200": {
+            "description": "Channels and nested stores",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminScopesResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -612,7 +972,7 @@
         "tags": [
           "storefront"
         ],
-        "summary": "Execute FK-safe 3-phase `PlaceOrder` for Bank Transfer checkout.",
+        "summary": "Execute FK-safe 3-phase `PlaceOrder` for registered payment providers.",
         "operationId": "placeOrder",
         "requestBody": {
           "content": {
@@ -847,6 +1207,77 @@
           }
         }
       },
+      "AdminAuthResponseDto": {
+        "type": "object",
+        "required": [
+          "admin",
+          "session_expires_at"
+        ],
+        "properties": {
+          "admin": {
+            "$ref": "#/components/schemas/AdminUserDto"
+          },
+          "session_expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "AdminConfigSchemaResponseDto": {
+        "type": "object",
+        "required": [
+          "sections"
+        ],
+        "properties": {
+          "sections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigSectionSchema"
+            }
+          }
+        }
+      },
+      "AdminConfigValuesResponseDto": {
+        "type": "object",
+        "required": [
+          "scope_type",
+          "values"
+        ],
+        "properties": {
+          "scope_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "scope_type": {
+            "$ref": "#/components/schemas/ScopeLevel"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResolvedConfigEntryDto"
+            }
+          }
+        }
+      },
+      "AdminLoginRequestDto": {
+        "type": "object",
+        "required": [
+          "email",
+          "password"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "admin@cuppedo.local"
+          },
+          "password": {
+            "type": "string"
+          }
+        }
+      },
       "AdminOrderDetailDto": {
         "type": "object",
         "required": [
@@ -932,6 +1363,9 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "extension_data": {
+            "type": "object"
           },
           "fulfillment_status": {
             "$ref": "#/components/schemas/FulfillmentStatus"
@@ -1292,6 +1726,140 @@
           }
         }
       },
+      "AdminScopeChannelDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "name",
+          "base_currency",
+          "default_country",
+          "is_active",
+          "stores"
+        ],
+        "properties": {
+          "base_currency": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "default_country": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "stores": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminScopeStoreDto"
+            }
+          }
+        }
+      },
+      "AdminScopeStoreDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "channel_id",
+          "code",
+          "name",
+          "locale",
+          "is_default",
+          "is_active"
+        ],
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "code": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "is_default": {
+            "type": "boolean"
+          },
+          "locale": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "AdminScopesResponseDto": {
+        "type": "object",
+        "required": [
+          "channels"
+        ],
+        "properties": {
+          "channels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminScopeChannelDto"
+            }
+          }
+        }
+      },
+      "AdminUserDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "first_name",
+          "last_name",
+          "role_code",
+          "is_active",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "email": {
+            "type": "string"
+          },
+          "first_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "last_login_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_name": {
+            "type": "string"
+          },
+          "role_code": {
+            "type": "string"
+          }
+        }
+      },
       "BankTransferInstructionsDto": {
         "type": "object",
         "required": [
@@ -1571,6 +2139,22 @@
             "type": "string",
             "description": "Human-readable label shown in the Admin settings form."
           },
+          "max": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Optional inclusive maximum for `Integer` fields."
+          },
+          "min": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Optional inclusive minimum for `Integer` fields."
+          },
           "options": {
             "type": "array",
             "items": {
@@ -1660,6 +2244,36 @@
           "value": {
             "type": "string"
           }
+        }
+      },
+      "ConfigValueSourceDto": {
+        "type": "string",
+        "enum": [
+          "store",
+          "channel",
+          "global",
+          "default",
+          "unset"
+        ]
+      },
+      "ConfigValueUpdateDto": {
+        "type": "object",
+        "required": [
+          "module_id",
+          "path"
+        ],
+        "properties": {
+          "inherit": {
+            "type": "boolean",
+            "description": "When `true`, deletes the override at the target scope so it inherits from parent/default."
+          },
+          "module_id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "value": {}
         }
       },
       "ConfirmBankTransferRequestDto": {
@@ -2030,6 +2644,52 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "ResolvedConfigEntryDto": {
+        "type": "object",
+        "required": [
+          "module_id",
+          "path",
+          "field_type",
+          "is_secret",
+          "secret_configured",
+          "source",
+          "is_inherited"
+        ],
+        "properties": {
+          "field_type": {
+            "$ref": "#/components/schemas/ConfigFieldType"
+          },
+          "is_inherited": {
+            "type": "boolean"
+          },
+          "is_secret": {
+            "type": "boolean"
+          },
+          "module_id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "secret_configured": {
+            "type": "boolean",
+            "description": "Indicates whether an encrypted secret is stored at the effective scope."
+          },
+          "source": {
+            "$ref": "#/components/schemas/ConfigValueSourceDto"
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "value": {
+            "description": "Effective non-secret value (always omitted/`null` for `Secret` fields)."
           }
         }
       },
@@ -2437,6 +3097,31 @@
           }
         }
       },
+      "UpdateAdminConfigValuesRequestDto": {
+        "type": "object",
+        "required": [
+          "scope_type",
+          "updates"
+        ],
+        "properties": {
+          "scope_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "scope_type": {
+            "$ref": "#/components/schemas/ScopeLevel"
+          },
+          "updates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigValueUpdateDto"
+            }
+          }
+        }
+      },
       "UpdateCartDestinationRequestDto": {
         "type": "object",
         "required": [
@@ -2496,11 +3181,11 @@
     },
     {
       "name": "storefront",
-      "description": "Cookieless storefront discovery, guest cart, and Bank Transfer checkout"
+      "description": "Cookieless storefront discovery, guest cart, and checkout"
     },
     {
       "name": "admin",
-      "description": "Back-office order management (loopback-only in Sprint 1)"
+      "description": "Authenticated back-office API (Argon2id sessions, CSRF guard, multi-scope config, and orders)"
     }
   ]
 }

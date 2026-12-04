@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO config_values (\n            scope_type, scope_id, module_id, path, value_json, is_secret, encrypted_value, updated_at\n        )\n        VALUES ($1, $2, $3, $4, $5, FALSE, NULL, now())\n        ON CONFLICT (\n            scope_type,\n            COALESCE(scope_id, '00000000-0000-0000-0000-000000000000'::uuid),\n            module_id,\n            path\n        )\n        DO UPDATE SET\n            value_json = EXCLUDED.value_json,\n            is_secret = FALSE,\n            encrypted_value = NULL,\n            updated_at = now()\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "Text",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c3ba36f79c99d42d5aa0588d9578ae192fbc3027ba884d013fe6669384d3c1f0"
+}

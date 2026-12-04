@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT\n            o.id,\n            o.order_number,\n            o.is_guest_order,\n            o.customer_email,\n            o.customer_first_name,\n            o.customer_last_name,\n            o.buyer_company_name,\n            o.buyer_siren,\n            o.buyer_vat_number,\n            o.order_status,\n            o.payment_status,\n            o.fulfillment_status,\n            o.expires_at,\n            o.terms_accepted_at,\n            o.terms_version,\n            o.retention_until,\n            o.currency_code,\n            cur.minor_units,\n            o.billing_address_snapshot,\n            o.shipping_address_snapshot,\n            o.contract_snapshot,\n            o.tax_breakdown_snapshot,\n            o.subtotal_excl_tax,\n            o.subtotal_incl_tax,\n            o.discount_amount,\n            o.shipping_excl_tax,\n            o.shipping_incl_tax,\n            o.tax_amount,\n            o.grand_total,\n            o.total_paid,\n            o.total_refunded,\n            o.created_at,\n            o.updated_at\n        FROM orders o\n        JOIN currencies cur ON cur.code = o.currency_code\n        WHERE o.id = $1\n        ",
+  "query": "\n        SELECT\n            o.id,\n            o.order_number,\n            o.is_guest_order,\n            o.customer_email,\n            o.customer_first_name,\n            o.customer_last_name,\n            o.buyer_company_name,\n            o.buyer_siren,\n            o.buyer_vat_number,\n            o.order_status,\n            o.payment_status,\n            o.fulfillment_status,\n            o.expires_at,\n            o.terms_accepted_at,\n            o.terms_version,\n            o.retention_until,\n            o.currency_code,\n            cur.minor_units,\n            o.billing_address_snapshot,\n            o.shipping_address_snapshot,\n            o.contract_snapshot,\n            o.tax_breakdown_snapshot,\n            o.subtotal_excl_tax,\n            o.subtotal_incl_tax,\n            o.discount_amount,\n            o.shipping_excl_tax,\n            o.shipping_incl_tax,\n            o.tax_amount,\n            o.grand_total,\n            o.total_paid,\n            o.total_refunded,\n            o.extension_data,\n            o.created_at,\n            o.updated_at\n        FROM orders o\n        JOIN currencies cur ON cur.code = o.currency_code\n        WHERE o.id = $1\n        ",
   "describe": {
     "columns": [
       {
@@ -346,6 +346,17 @@
       },
       {
         "ordinal": 31,
+        "name": "extension_data",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "orders",
+            "name": "extension_data"
+          }
+        }
+      },
+      {
+        "ordinal": 32,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -356,7 +367,7 @@
         }
       },
       {
-        "ordinal": 32,
+        "ordinal": 33,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -405,8 +416,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "e149e67e46be7d3df6db14d9849267448282bcd1857f66f86af343515c64652f"
+  "hash": "28b39c6a31628e38c87c2065abba563f4c548d01ee863bb01cf3797899270d35"
 }

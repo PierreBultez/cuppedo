@@ -1,10 +1,19 @@
-import { Component, signal } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatTableModule } from '@angular/material/table';
 import { RouterLink } from '@angular/router';
-import { type ListAdminOrdersParams, listAdminOrdersResource } from '@cuppedo/sdk-angular';
+import {
+  type AdminTableColumnExtension,
+  flattenAdminExtensions,
+  TABLE_EXTRA_COLUMNS,
+} from '@cuppedo/admin-sdk';
+import {
+  type AdminOrderSummaryDto,
+  type ListAdminOrdersParams,
+  listAdminOrdersResource,
+} from '@cuppedo/sdk-angular';
 
 @Component({
   selector: 'cup-admin-orders-list',
@@ -29,8 +38,8 @@ import { type ListAdminOrdersParams, listAdminOrdersResource } from '@cuppedo/sd
             <p role="status" class="p-6 text-sm text-slate-500">Chargement des commandes…</p>
           } @else if (ordersResource.error()) {
             <p role="alert" class="p-6 text-sm text-red-700">
-              Impossible de charger les commandes (vérifiez que l'API locale est accessible sur
-              127.0.0.1:8080).
+              Impossible de charger les commandes (vérifiez votre session Admin et la disponibilité
+              de l'API Cuppedo).
             </p>
           } @else {
             @let data = ordersResource.value();
@@ -89,6 +98,13 @@ import { type ListAdminOrdersParams, listAdminOrdersResource } from '@cuppedo/sd
                     </td>
                   </ng-container>
 
+                  @for (col of extraColumns(); track col.columnId) {
+                    <ng-container [matColumnDef]="col.columnId">
+                      <th mat-header-cell *matHeaderCellDef>{{ col.header }}</th>
+                      <td mat-cell *matCellDef="let order">{{ renderExtraCell(col, order) }}</td>
+                    </ng-container>
+                  }
+
                   <ng-container matColumnDef="actions">
                     <th mat-header-cell *matHeaderCellDef>Actions</th>
                     <td mat-cell *matCellDef="let order">
@@ -98,8 +114,8 @@ import { type ListAdminOrdersParams, listAdminOrdersResource } from '@cuppedo/sd
                     </td>
                   </ng-container>
 
-                  <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
-                  <tr mat-row *matRowDef="let row; columns: displayedColumns"></tr>
+                  <tr mat-header-row *matHeaderRowDef="displayedColumns()"></tr>
+                  <tr mat-row *matRowDef="let row; columns: displayedColumns()"></tr>
                 </table>
               </div>
             }
@@ -110,16 +126,32 @@ import { type ListAdminOrdersParams, listAdminOrdersResource } from '@cuppedo/sd
   `,
 })
 export class OrdersListPageComponent {
-  protected readonly displayedColumns = [
+  private readonly extraColumnGroups = inject(TABLE_EXTRA_COLUMNS, { optional: true }) as
+    | readonly (readonly AdminTableColumnExtension[])[]
+    | null;
+
+  protected readonly extraColumns = computed(() =>
+    flattenAdminExtensions(this.extraColumnGroups).filter((col) => col.table === 'orders'),
+  );
+
+  protected readonly displayedColumns = computed(() => [
     'order_number',
     'customer',
     'order_status',
     'payment_status',
     'fulfillment_status',
     'grand_total',
+    ...this.extraColumns().map((c) => c.columnId),
     'actions',
-  ];
+  ]);
 
   protected readonly params = signal<ListAdminOrdersParams>({ limit: 50, offset: 0 });
   protected readonly ordersResource = listAdminOrdersResource(this.params);
+
+  protected renderExtraCell(
+    col: AdminTableColumnExtension,
+    order: AdminOrderSummaryDto,
+  ): string {
+    return col.cell(order as unknown as Record<string, unknown>);
+  }
 }

@@ -5,14 +5,15 @@
 
 use cuppedo_core::{
     AdminOrderDetail, AdminOrderItemView, AdminOrderPaymentView, AdminOrderStatusHistoryView,
-    AdminOrderSummary, CartItemView, CartView, CartWithToken, PlaceOrderOutput,
+    AdminOrderSummary, AdminScopeChannel, AdminScopeStore, AdminUserView, CartItemView, CartView,
+    CartWithToken, ConfigValueSource, ConfigValueUpdate, PlaceOrderOutput, ResolvedConfigEntry,
     ResolvedStorefrontRoute, StorefrontBootstrap, StorefrontCountry, StorefrontProductDetail,
     StorefrontProductSummary, TaxBreakdownEntry,
 };
 use cuppedo_ext::BankTransferInstructions;
 use cuppedo_types::{
-    Address, CurrencyCode, FulfillmentStatus, Money, OrderPaymentStatus, OrderStatus,
-    PaymentStatus, VatCategoryCode,
+    Address, ConfigFieldType, ConfigSectionSchema, CurrencyCode, FulfillmentStatus, Money,
+    OrderPaymentStatus, OrderStatus, PaymentStatus, ScopeLevel, VatCategoryCode,
 };
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -347,6 +348,8 @@ pub struct CartDto {
     pub grand_total: Money,
     pub grand_total_display: String,
     pub tax_breakdown: Vec<TaxBreakdownEntryDto>,
+    // `extension_data` is intentionally NOT exposed on the public Storefront cart: modules may
+    // store internal data there (fraud scores, ERP ids…). It stays server-side / Admin-only.
     #[schema(format = DateTime)]
     pub expires_at: String,
 }
@@ -728,6 +731,9 @@ pub struct AdminOrderDetailDto {
     pub grand_total_display: String,
     pub total_paid: Money,
     pub total_refunded: Money,
+    #[serde(default)]
+    #[schema(value_type = Object)]
+    pub extension_data: serde_json::Value,
     pub items: Vec<AdminOrderItemDto>,
     pub payments: Vec<AdminOrderPaymentDto>,
     pub history: Vec<AdminOrderStatusHistoryDto>,
@@ -775,6 +781,7 @@ impl From<AdminOrderDetail> for AdminOrderDetailDto {
             grand_total_display: v.grand_total_display,
             total_paid: v.total_paid,
             total_refunded: v.total_refunded,
+            extension_data: v.extension_data,
             items: v.items.into_iter().map(Into::into).collect(),
             payments: v.payments.into_iter().map(Into::into).collect(),
             history: v.history.into_iter().map(Into::into).collect(),
@@ -804,4 +811,206 @@ pub struct ConfirmBankTransferRequestDto {
 pub struct CancelOrderRequestDto {
     #[serde(default)]
     pub reason: Option<String>,
+}
+
+// ============================================================================
+// Sprint 2 Admin Auth, Scopes & Declarative Config DTOs
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminLoginRequestDto {
+    #[schema(example = "admin@cuppedo.local")]
+    pub email: String,
+    pub password: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminUserDto {
+    pub id: Uuid,
+    pub email: String,
+    pub first_name: String,
+    pub last_name: String,
+    pub role_code: String,
+    pub is_active: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(format = DateTime)]
+    pub last_login_at: Option<String>,
+    #[schema(format = DateTime)]
+    pub created_at: String,
+}
+
+impl From<AdminUserView> for AdminUserDto {
+    fn from(v: AdminUserView) -> Self {
+        Self {
+            id: v.id,
+            email: v.email,
+            first_name: v.first_name,
+            last_name: v.last_name,
+            role_code: v.role_code,
+            is_active: v.is_active,
+            last_login_at: v.last_login_at.map(format_rfc3339),
+            created_at: format_rfc3339(v.created_at),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminAuthResponseDto {
+    pub admin: AdminUserDto,
+    #[schema(format = DateTime)]
+    pub session_expires_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminScopeStoreDto {
+    pub id: Uuid,
+    pub channel_id: Uuid,
+    pub code: String,
+    pub name: String,
+    pub locale: String,
+    pub is_default: bool,
+    pub is_active: bool,
+}
+
+impl From<AdminScopeStore> for AdminScopeStoreDto {
+    fn from(v: AdminScopeStore) -> Self {
+        Self {
+            id: v.id,
+            channel_id: v.channel_id,
+            code: v.code,
+            name: v.name,
+            locale: v.locale,
+            is_default: v.is_default,
+            is_active: v.is_active,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminScopeChannelDto {
+    pub id: Uuid,
+    pub code: String,
+    pub name: String,
+    pub base_currency: String,
+    pub default_country: String,
+    pub is_active: bool,
+    pub stores: Vec<AdminScopeStoreDto>,
+}
+
+impl From<AdminScopeChannel> for AdminScopeChannelDto {
+    fn from(v: AdminScopeChannel) -> Self {
+        Self {
+            id: v.id,
+            code: v.code,
+            name: v.name,
+            base_currency: v.base_currency,
+            default_country: v.default_country,
+            is_active: v.is_active,
+            stores: v.stores.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminScopesResponseDto {
+    pub channels: Vec<AdminScopeChannelDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminConfigSchemaResponseDto {
+    pub sections: Vec<ConfigSectionSchema>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfigValueSourceDto {
+    Store,
+    Channel,
+    Global,
+    Default,
+    Unset,
+}
+
+impl From<ConfigValueSource> for ConfigValueSourceDto {
+    fn from(v: ConfigValueSource) -> Self {
+        match v {
+            ConfigValueSource::Store => Self::Store,
+            ConfigValueSource::Channel => Self::Channel,
+            ConfigValueSource::Global => Self::Global,
+            ConfigValueSource::Default => Self::Default,
+            ConfigValueSource::Unset => Self::Unset,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ResolvedConfigEntryDto {
+    pub module_id: String,
+    pub path: String,
+    pub field_type: ConfigFieldType,
+    /// Effective non-secret value (always omitted/`null` for `Secret` fields).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<serde_json::Value>,
+    pub is_secret: bool,
+    /// Indicates whether an encrypted secret is stored at the effective scope.
+    pub secret_configured: bool,
+    pub source: ConfigValueSourceDto,
+    pub is_inherited: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(format = DateTime)]
+    pub updated_at: Option<String>,
+}
+
+impl From<ResolvedConfigEntry> for ResolvedConfigEntryDto {
+    fn from(v: ResolvedConfigEntry) -> Self {
+        Self {
+            module_id: v.module_id,
+            path: v.path,
+            field_type: v.field_type,
+            value: v.value,
+            is_secret: v.is_secret,
+            secret_configured: v.secret_configured,
+            source: v.source.into(),
+            is_inherited: v.is_inherited,
+            updated_at: v.updated_at.map(format_rfc3339),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminConfigValuesResponseDto {
+    pub scope_type: ScopeLevel,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope_id: Option<Uuid>,
+    pub values: Vec<ResolvedConfigEntryDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ConfigValueUpdateDto {
+    pub module_id: String,
+    pub path: String,
+    #[serde(default)]
+    pub value: Option<serde_json::Value>,
+    /// When `true`, deletes the override at the target scope so it inherits from parent/default.
+    #[serde(default)]
+    pub inherit: bool,
+}
+
+impl From<ConfigValueUpdateDto> for ConfigValueUpdate {
+    fn from(v: ConfigValueUpdateDto) -> Self {
+        Self {
+            module_id: v.module_id,
+            path: v.path,
+            value: v.value,
+            inherit: v.inherit,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct UpdateAdminConfigValuesRequestDto {
+    pub scope_type: ScopeLevel,
+    #[serde(default)]
+    pub scope_id: Option<Uuid>,
+    pub updates: Vec<ConfigValueUpdateDto>,
 }

@@ -1,0 +1,55 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT scope_type, value_json, is_secret\n            FROM config_values\n            WHERE module_id = $1\n              AND path = $2\n              AND (\n                  (scope_type = 'global' AND scope_id IS NULL)\n                  OR ($3::uuid IS NOT NULL AND scope_type = 'channel' AND scope_id = $3)\n                  OR ($4::uuid IS NOT NULL AND scope_type = 'store' AND scope_id = $4)\n              )\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "scope_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "config_values",
+            "name": "scope_type"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "value_json",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "config_values",
+            "name": "value_json"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "is_secret",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "config_values",
+            "name": "is_secret"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "8848339895f184dca916726cfc1b735d1fdf288a00b0288f88315e4dd2bb7329"
+}

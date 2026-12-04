@@ -1,0 +1,85 @@
+import { computed, inject, Service, signal } from '@angular/core';
+import { Router } from '@angular/router';
+import {
+  type AdminAuthResponseDto,
+  type AdminUserDto,
+  CuppedoAPIService,
+} from '@cuppedo/sdk-angular';
+import { firstValueFrom } from 'rxjs';
+
+@Service()
+export class AdminAuthService {
+  private readonly api = inject(CuppedoAPIService);
+  private readonly router = inject(Router);
+
+  private readonly _admin = signal<AdminUserDto | null>(null);
+  private readonly _sessionExpiresAt = signal<string | null>(null);
+  private readonly _initialized = signal(false);
+  private inFlightSessionCheck: Promise<boolean> | null = null;
+
+  readonly admin = this._admin.asReadonly();
+  readonly sessionExpiresAt = this._sessionExpiresAt.asReadonly();
+  readonly initialized = this._initialized.asReadonly();
+  readonly isAuthenticated = computed(() => this._admin() !== null);
+
+  /**
+   * Verify whether the browser already holds a valid `HttpOnly` Admin session cookie.
+   * Deduplicates concurrent route-guard invocations.
+   */
+  async ensureSession(): Promise<boolean> {
+    if (this._initialized()) {
+      return this.isAuthenticated();
+    }
+    if (this.inFlightSessionCheck) {
+      return this.inFlightSessionCheck;
+    }
+
+    this.inFlightSessionCheck = (async () => {
+      try {
+        const res = await firstValueFrom(this.api.getAdminMe());
+        this.applySession(res);
+        return true;
+      } catch {
+        this._admin.set(null);
+        this._sessionExpiresAt.set(null);
+        return false;
+      } finally {
+        this._initialized.set(true);
+        this.inFlightSessionCheck = null;
+      }
+    })();
+
+    return this.inFlightSessionCheck;
+  }
+
+  /** Authenticate with case-insensitive email and password, establishing the `HttpOnly` cookie. */
+  async login(email: string, password: string): Promise<AdminAuthResponseDto> {
+    const res = await firstValueFrom(this.api.loginAdmin({ email, password }));
+    this.applySession(res);
+    this._initialized.set(true);
+    return res;
+  }
+
+  /** Revoke the active PostgreSQL session and redirect to `/login`. */
+  async logout(): Promise<void> {
+    try {
+      await firstValueFrom(this.api.logoutAdmin());
+    } catch {
+      // Clear local state even if the session was already revoked/expired server-side.
+    } finally {
+      this.clearSession();
+      await this.router.navigate(['/login']);
+    }
+  }
+
+  clearSession(): void {
+    this._admin.set(null);
+    this._sessionExpiresAt.set(null);
+    this._initialized.set(true);
+  }
+
+  private applySession(res: AdminAuthResponseDto): void {
+    this._admin.set(res.admin);
+    this._sessionExpiresAt.set(res.session_expires_at);
+  }
+}
