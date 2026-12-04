@@ -1,0 +1,125 @@
+# Sprint 3 — Local Manual Test Walkthrough
+
+Covers the Sprint 3 engineering deliverables on branch `sprint/3-catalog-search`: hybrid JSONB catalog (`attribute_definitions`, `attribute_options`, `attribute_sets`), simple products (draft deletion freeing SKU, archival, GPSR, unit pricing, Art. L221-28), dated promotions (`WITHOUT OVERLAPS`) + direct 30-day Omnibus pricing, `ltree` categories (`a_lock_tree`) + automatic 301 redirects on slug rename and category move, lossy WebP media upload & drag-and-drop reordering, native **Meilisearch Community Edition** (MIT) indexing & storefront instant search bar, enriched `demo install`, and one-command `npm run dev`.
+
+> **Note**: Every command below is standalone and copy-pasteable from the repository root (no shell variables exported from earlier steps). Keep Terminal A running for steps 3–12, and run commands in Terminal B.
+
+1. **Check out the branch and run the full automated Definition of Done gate** (Terminal B):
+   ```bash
+   git checkout sprint/3-catalog-search && git pull --ff-only && DATABASE_URL="postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo" ./scripts/check-all.sh
+   ```
+   ✅ Ends with `ALL DEFINITION-OF-DONE CHECKS PASSED.` (also builds `dist/admin` and `dist/storefront-angular` and passes SSR 301 + axe WCAG 2.1 AA smoke checks).
+
+2. **Start the entire native stack with a fresh dev database, Meilisearch CE, and indexed demo catalog** (Terminal A — keep open):
+   ```bash
+   npm run dev -- --fresh
+   ```
+   ✅ Starts `[search]` (Meilisearch CE on `127.0.0.1:7700`), indexes `cuppedo_dev`, starts `[api]` (`127.0.0.1:8090`) and `[store]` (`127.0.0.1:4200`), and prints the Storefront, Admin (`owner@cuppedo.local` / `ops@cuppedo.local`), and Search URLs. *(If `meilisearch` is not yet installed, see `docs/development-setup.md §2b`.)*
+
+3. **Verify Meilisearch CE health and typo-tolerant / accent-insensitive / SKU search via the Storefront API** (Terminal B):
+   ```bash
+   curl -s http://127.0.0.1:7700/health && echo
+   curl -s 'http://127.0.0.1:4200/api/store/v1/search?q=chausure&limit=5' | python3 -c 'import sys,json; d=json.load(sys.stdin); print([(h["sku"], h["name"], h["price_display"], h["price_minor"]) for h in d["hits"]])'
+   curl -s 'http://127.0.0.1:4200/api/store/v1/search?q=ete&limit=5' | python3 -c 'import sys,json; d=json.load(sys.stdin); print([h["sku"] for h in d["hits"]])'
+   curl -s 'http://127.0.0.1:4200/api/store/v1/search?q=CUP-BOOK-003&limit=5' | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d["hits"][0]["sku"], d["hits"][0]["price_display"])'
+   ```
+   ✅ Prints `{"status":"available"}`, then `[('CUP-SHOE-002', "Chaussure Toile d'Été — Écru", '79.00', 7900)]`, `['CUP-SHOE-002', 'CUP-BOOK-003']`, and `CUP-BOOK-003 18.00`. In the browser at `http://127.0.0.1:4200/`, typing `chausure` or `ete` into the header search bar shows instant hits with a single accessible clear `×` button.
+
+4. **Verify cookieless `/resolve` for Omnibus 30-day pricing, unit pricing, Art. L221-28, and hierarchical categories** (Terminal B + browser):
+   ```bash
+   curl -s 'http://127.0.0.1:4200/api/store/v1/resolve?path=chaussure-toile-ete-ecru' | python3 -c 'import sys,json; p=json.load(sys.stdin)["product"]; print(p["sku"], p["price_display"], p["omnibus"]["reference_price_display"], p["omnibus"]["discount_percent"], p["omnibus"]["show_discount_badge"])'
+   curl -s 'http://127.0.0.1:4200/api/store/v1/resolve?path=lessive-delicate-bio-500ml' | python3 -c 'import sys,json; p=json.load(sys.stdin)["product"]; print(p["sku"], p["unit_price"]["unit_price_display"], p["is_withdrawal_excluded"])'
+   curl -s 'http://127.0.0.1:4200/api/store/v1/resolve?path=vetements/chaussures' | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d["kind"], d["category"]["name"], len(d["category"]["products"]))'
+   ```
+   ✅ Prints `CUP-SHOE-002 79.00 100.00 21 True`, `CUP-CARE-004 22.00 EUR / l True`, and `category Chaussures 1`. Open `http://127.0.0.1:4200/p/chaussure-toile-ete-ecru`, `http://127.0.0.1:4200/p/lessive-delicate-bio-500ml`, and `http://127.0.0.1:4200/c/vetements/chaussures` to confirm the strikethrough Omnibus reference price, unit price, Art. L221-28 warning, GPSR manufacturer block, and category listing render cleanly.
+
+5. **Authenticate `super_admin` and `operator` and verify Option A catalog schema RBAC** (Terminal B):
+   ```bash
+   curl -s -o /dev/null -w 'owner login: %{http_code}\n' -c /tmp/cuppedo-s3-owner.cookies -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' -d '{"email":"owner@cuppedo.local","password":"OwnerPassword!2026"}' http://127.0.0.1:8090/api/admin/v1/auth/login
+   curl -s -o /dev/null -w 'ops login: %{http_code}\n' -c /tmp/cuppedo-s3-ops.cookies -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' -d '{"email":"ops@cuppedo.local","password":"OperatorPassword!2026"}' http://127.0.0.1:8090/api/admin/v1/auth/login
+   curl -s -w '\nops create attr: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-ops.cookies -X POST -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' -d '{"code":"edition_test","data_type":"text","label_i18n":{"fr":"Edition"}}' http://127.0.0.1:8090/api/admin/v1/attributes
+   curl -s -o /dev/null -w 'owner create attr: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-owner.cookies -X POST -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' -d '{"code":"edition_test","data_type":"text","label_i18n":{"fr":"Edition"}}' http://127.0.0.1:8090/api/admin/v1/attributes
+   ```
+   ✅ Both logins return `200`; `operator` receives `403` with `urn:cuppedo:error:insufficient_role`; `super_admin` succeeds with `201`.
+
+6. **Verify strict JSONB attribute validation, draft deletion freeing SKU, and active-product deletion protection** (Terminal B):
+   ```bash
+   curl -s -w '\ninvalid attr: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-owner.cookies -X POST -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' \
+     -d "$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT json_build_object('sku','CUP-INVALID-ATTR','attribute_set_id',(SELECT id FROM attribute_sets WHERE code='default'),'tax_class_id',(SELECT id FROM tax_classes WHERE code='product_standard'),'status','draft','attributes',json_build_object('color','violet_inexistant'))")" \
+     http://127.0.0.1:8090/api/admin/v1/products
+   ( set -e
+     ID=$(curl -s -b /tmp/cuppedo-s3-owner.cookies -X POST -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' \
+       -d "$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT json_build_object('sku','CUP-TEST-DRAFT-1','attribute_set_id',(SELECT id FROM attribute_sets WHERE code='default'),'tax_class_id',(SELECT id FROM tax_classes WHERE code='product_standard'),'status','draft','attributes',json_build_object('color','noir'))")" \
+       http://127.0.0.1:8090/api/admin/v1/products | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')
+     curl -s -o /dev/null -w "delete draft: HTTP %{http_code}\n" -b /tmp/cuppedo-s3-owner.cookies -X DELETE -H 'X-Cuppedo-Client: manual-test' "http://127.0.0.1:8090/api/admin/v1/products/${ID}"
+     ID2=$(curl -s -b /tmp/cuppedo-s3-owner.cookies -X POST -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' \
+       -d "$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT json_build_object('sku','CUP-TEST-DRAFT-1','attribute_set_id',(SELECT id FROM attribute_sets WHERE code='default'),'tax_class_id',(SELECT id FROM tax_classes WHERE code='product_standard'),'status','draft')")" \
+       http://127.0.0.1:8090/api/admin/v1/products | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')
+     echo "reused freed SKU: ${ID2}"
+     curl -s -o /dev/null -w "cleanup draft2: HTTP %{http_code}\n" -b /tmp/cuppedo-s3-owner.cookies -X DELETE -H 'X-Cuppedo-Client: manual-test' "http://127.0.0.1:8090/api/admin/v1/products/${ID2}"
+   )
+   curl -s -w '\nactive delete: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-owner.cookies -X DELETE -H 'X-Cuppedo-Client: manual-test' \
+     "http://127.0.0.1:8090/api/admin/v1/products/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT id FROM products WHERE sku='CUP-HOODIE-001'")"
+   ```
+   ✅ Invalid option code returns `422` (`urn:cuppedo:error:invalid_product_attributes`); deleting the draft returns `204` and lets `CUP-TEST-DRAFT-1` be reused immediately; attempting to delete active `CUP-HOODIE-001` returns `409` (`urn:cuppedo:error:product_not_deletable`).
+
+7. **Verify `'infinity'` upper-bound rejection and `WITHOUT OVERLAPS` promotion guard** (Terminal B):
+   ```bash
+   curl -s -w '\ninfinity bound: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-owner.cookies -X POST -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' \
+     -d "$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT json_build_object('channel_id',(SELECT id FROM channels WHERE code='default'),'currency_code','EUR','price','79.00','valid_to','infinity')")" \
+     "http://127.0.0.1:8090/api/admin/v1/products/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT id FROM products WHERE sku='CUP-HOODIE-001'")/prices"
+   curl -s -w '\noverlap promo: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-owner.cookies -X POST -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' \
+     -d "$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT json_build_object('channel_id',(SELECT id FROM channels WHERE code='default'),'currency_code','EUR','promotional_price','69.00','valid_from',(SELECT valid_from FROM product_promotions WHERE product_id=(SELECT id FROM products WHERE sku='CUP-SHOE-002') ORDER BY valid_from DESC LIMIT 1),'valid_to',(SELECT valid_to FROM product_promotions WHERE product_id=(SELECT id FROM products WHERE sku='CUP-SHOE-002') ORDER BY valid_from DESC LIMIT 1))")" \
+     "http://127.0.0.1:8090/api/admin/v1/products/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT id FROM products WHERE sku='CUP-SHOE-002'")/promotions"
+   ```
+   ✅ `'infinity'` returns `422` (`urn:cuppedo:error:invalid_valid_period`), and overlapping a dated promotion on `CUP-SHOE-002` returns `409` (`urn:cuppedo:error:promotion_overlap`).
+
+8. **Verify automatic HTTP 301 redirect through Angular SSR when renaming a product slug** (Terminal B):
+   ```bash
+   curl -s -o /dev/null -w 'rename slug: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-owner.cookies -X PATCH -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' \
+     -d "$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT json_build_object('translations',json_build_array(json_build_object('store_id',(SELECT id FROM stores WHERE code='default_fr'),'name','Lookbook Printemps-Été — Édition Collector','slug','lookbook-printemps-ete-collector')))")" \
+     "http://127.0.0.1:8090/api/admin/v1/products/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT id FROM products WHERE sku='CUP-BOOK-003'")"
+   curl -s -I 'http://127.0.0.1:4200/p/lookbook-printemps-ete-edition-imprimee' | grep -i -E '^HTTP|^location:'
+   ```
+   ✅ Returns `rename slug: HTTP 200`, then `HTTP/1.1 301 Moved Permanently` with `location: /p/lookbook-printemps-ete-collector` (no `Set-Cookie`).
+
+9. **Verify `ltree` category move updates descendant paths and emits automatic 301 redirects for descendants** (Terminal B):
+   ```bash
+   curl -s -o /dev/null -w 'move category: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-owner.cookies -X POST -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' \
+     -d "$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT json_build_object('store_id',(SELECT id FROM stores WHERE code='default_fr'),'new_parent_id',(SELECT category_id FROM category_translations WHERE slug='editions-livres' LIMIT 1),'new_position',0)")" \
+     "http://127.0.0.1:8090/api/admin/v1/categories/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT category_id FROM category_translations WHERE slug='vetements' LIMIT 1")/move"
+   curl -s -I 'http://127.0.0.1:4200/c/vetements/chaussures' | grep -i -E '^HTTP|^location:'
+   psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -c "SELECT path, target_type, redirect_to, http_status, is_system_managed FROM route_aliases WHERE http_status = 301 ORDER BY path"
+   ```
+   ✅ Returns `move category: HTTP 200`, then `HTTP/1.1 301 Moved Permanently` with `location: /c/editions-livres/vetements/chaussures`, and `psql` shows `is_system_managed = t` 301 entries for `vetements`, `vetements/chaussures`, `vetements/hauts-hoodies`, and the renamed product slug.
+
+10. **Verify lossy WebP media upload (`MediaStorage` + `LocalMediaStorage`) and storefront `/media/*` serving** (Terminal B):
+    ```bash
+    python3 -c 'import zlib,struct; raw=b"".join(b"\x00"+b"\xff\x00\x00\xff"*4 for _ in range(4)); chunk=lambda t,d: struct.pack(">I",len(d))+t+d+struct.pack(">I",zlib.crc32(t+d)&0xffffffff); png=b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",4,4,8,6,0,0,0))+chunk(b"IDAT",zlib.compress(raw))+chunk(b"IEND",b""); open("/tmp/cuppedo-s3-test.png","wb").write(png)'
+    curl -s -b /tmp/cuppedo-s3-owner.cookies -X POST -H 'X-Cuppedo-Client: manual-test' -F 'file=@/tmp/cuppedo-s3-test.png' -F 'role=main' -F 'alt_fr=Aperçu Hoodie' \
+      "http://127.0.0.1:8090/api/admin/v1/products/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT id FROM products WHERE sku='CUP-HOODIE-001'")/media" && echo
+    curl -s -I "http://127.0.0.1:4200$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT '/media/' || storage_key FROM product_media ORDER BY created_at DESC LIMIT 1")" | grep -i -E '^HTTP|^content-type:'
+    curl -s "http://127.0.0.1:4200$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT '/media/' || storage_key FROM product_media ORDER BY created_at DESC LIMIT 1")" | head -c 16 | od -An -tc
+    ```
+    ✅ Returns JSON with `"mime_type":"image/webp"`, `HTTP/1.1 200 OK` + `content-type: image/webp` through the SSR proxy, and the binary header starts with `RIFF....WEBPVP8 ` (true lossy WebP).
+
+11. **Verify `cuppedo-cli search reindex` against Meilisearch CE** (Terminal B):
+    ```bash
+    MEILISEARCH_URL=http://127.0.0.1:7700 MEILISEARCH_API_KEY=cuppedo_dev_meilisearch_master_key_32chars \
+      target/debug/cuppedo-cli --database-url 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' search reindex
+    ```
+    ✅ Outputs JSON for `store_code: "default_fr"` with `documents_indexed: 4`, `searchable_attributes` (including synced `attributes.*`), and `filterable_attributes` (`price_minor`, `in_stock`, `category_ids`, `attributes.color`, `attributes.season`).
+
+12. **Visual & Role Check in the Admin Back-Office** (browser):
+    - Open `http://127.0.0.1:8090/admin/` and log in as `owner@cuppedo.local` / `OwnerPassword!2026`.
+    - Visit **Produits**, open `CUP-SHOE-002` (inspect all 4 tabs: Général & Attributs with `Standard Rate Goods` / `Écru naturel` / `Été`, Prix/Promos & Omnibus `-21%`, GPSR/L221-28 & Stock, Médias WebP + drag & drop), open `CUP-CARE-004` (Tab 2 shows `ml` + `500` + `22.00 EUR / l`).
+    - Visit **Catégories** (`MatTree` + CDK drag & drop + dirty-only editor) and **Attributs** (definitions with swatches + attribute sets).
+    - Log out and log in as `ops@cuppedo.local` / `OperatorPassword!2026`.
+    ✅ As `operator`, **Attributs** displays the amber read-only banner with all schema inputs/buttons disabled, **Catégories** disables the store root selector (`stores.root_category_id`) while keeping category editing enabled, and **Produits** remains fully editable.
+
+13. **Stop the stack and clean up temporary test files**:
+    - Press `Ctrl+C` in Terminal A (stops `[store]`, `[api]`, and `[search]` Meilisearch CE cleanly), then run:
+    ```bash
+    rm -f /tmp/cuppedo-s3-owner.cookies /tmp/cuppedo-s3-ops.cookies /tmp/cuppedo-s3-test.png
+    ```
+    ✅ All three local processes exit cleanly (ports `4200`, `8090`, `7700` are released) and temporary files are removed.

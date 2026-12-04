@@ -27,9 +27,10 @@ data.ms/
 dumps/
 snapshots/
 
-# Local media uploads
+# Local media uploads & dev runner state
 /var/
 /storage/
+/.cuppedo-dev/
 
 # OS & Editor files
 .DS_Store
