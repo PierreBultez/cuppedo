@@ -20,17 +20,24 @@ Expected: ends with `ALL DEFINITION-OF-DONE CHECKS PASSED.` (also builds `dist/`
 
 ## 1. Disposable environment
 
-Load your `.env` and derive URLs pointing to a throwaway database (`cuppedo_manual`):
+Define connection URLs for a throwaway database (`cuppedo_manual`). The defaults are the dev
+passwords created by `scripts/provision-postgres-dev.sql`; adapt them if you provisioned other
+passwords. Do NOT derive them from `.env` — a copied `.env.example` still holds `CHANGE_ME_…`
+placeholders.
 
 ```bash
-set -a; . ./.env; set +a
-export APP_URL="${DATABASE_URL%/*}/cuppedo_manual" MIG_URL="${MIGRATOR_DATABASE_URL%/*}/cuppedo_manual"
+export PG_MIGRATOR="postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432"
+export PG_APP="postgres://cuppedo_app:cuppedo_app_dev@127.0.0.1:5432"
+export MIG_URL="$PG_MIGRATOR/cuppedo_manual" APP_URL="$PG_APP/cuppedo_manual"
+psql "$PG_MIGRATOR/cuppedo" -Atc 'SELECT current_user'
 ```
+
+Expected: `cuppedo_migrator`.
 
 Create the database, migrate, install the demo fixture and two Admin accounts:
 
 ```bash
-psql "$MIGRATOR_DATABASE_URL" -c 'DROP DATABASE IF EXISTS cuppedo_manual' -c 'CREATE DATABASE cuppedo_manual'
+psql "$PG_MIGRATOR/cuppedo" -c 'DROP DATABASE IF EXISTS cuppedo_manual' -c 'CREATE DATABASE cuppedo_manual'
 cargo run -q -p cuppedo-cli -- --database-url "$MIG_URL" migrate
 cargo run -q -p cuppedo-cli -- --database-url "$MIG_URL" demo install
 CUPPEDO_ADMIN_PASSWORD='OwnerPassword!2026' cargo run -q -p cuppedo-cli -- --database-url "$MIG_URL" admin create --email owner@cuppedo.local --role super_admin
@@ -44,7 +51,7 @@ Expected: `Migrations applied cleanly`, a JSON demo report, then two JSON admin 
 Terminal A — API + worker (demo mode, 5-second expiration sweep, readable logs):
 
 ```bash
-set -a; . ./.env; set +a; DATABASE_URL="${DATABASE_URL%/*}/cuppedo_manual" CUPPEDO_DEMO_MODE=true CUPPEDO_BIND_ADDR=127.0.0.1:8090 CUPPEDO_EXPIRY_SWEEP_SECS=5 CUPPEDO_LOG_FORMAT=pretty cargo run -p cuppedo-server
+DATABASE_URL="postgres://cuppedo_app:cuppedo_app_dev@127.0.0.1:5432/cuppedo_manual" CUPPEDO_DEMO_MODE=true CUPPEDO_BIND_ADDR=127.0.0.1:8090 CUPPEDO_EXPIRY_SWEEP_SECS=5 CUPPEDO_LOG_FORMAT=pretty cargo run -p cuppedo-server
 ```
 
 Terminal B — production SSR storefront:
@@ -59,8 +66,9 @@ Back in the first terminal:
 export B=http://127.0.0.1:8090/api/admin/v1 JAR=/tmp/cuppedo-owner.cookies OPS_JAR=/tmp/cuppedo-ops.cookies
 ```
 
-> Note: `.env` values override demo defaults (e.g. `CUPPEDO_BANK_TRANSFER_IBAN`). The demo safety
-> texts checked in scenario 4 are not set in `.env`, so they still apply.
+> Note: `cuppedo-server` also loads `.env` for variables not set on the command line, so `.env`
+> values such as `CUPPEDO_BANK_TRANSFER_IBAN` override demo defaults. The demo safety texts checked
+> in scenario 4 are not set in `.env`, so they still apply.
 
 ## 3. Scenarios
 
@@ -191,6 +199,6 @@ different client IP (`127.0.0.2`) gets `200` (shoppers no longer share one bucke
 Stop terminals A and B (`Ctrl+C`; the worker drains cleanly), then:
 
 ```bash
-psql "$MIGRATOR_DATABASE_URL" -c 'DROP DATABASE IF EXISTS cuppedo_manual'
+psql "$PG_MIGRATOR/cuppedo" -c 'DROP DATABASE IF EXISTS cuppedo_manual'
 rm -f /tmp/cuppedo-owner.cookies /tmp/cuppedo-ops.cookies
 ```
