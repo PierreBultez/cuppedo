@@ -1,8 +1,44 @@
 @import "tailwindcss";
 
+/*
+ * The Material 3 prebuilt theme (angular.json) declares `Roboto` without any fallback and the
+ * font is not shipped (no third-party font CDN), so browsers fell back to a serif face.
+ * Map every M3 typescale token to the native system stack instead.
+ */
+html {
+  --cup-admin-font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --mat-sys-body-large-font: var(--cup-admin-font);
+  --mat-sys-body-medium-font: var(--cup-admin-font);
+  --mat-sys-body-small-font: var(--cup-admin-font);
+  --mat-sys-display-large-font: var(--cup-admin-font);
+  --mat-sys-display-medium-font: var(--cup-admin-font);
+  --mat-sys-display-small-font: var(--cup-admin-font);
+  --mat-sys-headline-large-font: var(--cup-admin-font);
+  --mat-sys-headline-medium-font: var(--cup-admin-font);
+  --mat-sys-headline-small-font: var(--cup-admin-font);
+  --mat-sys-label-large-font: var(--cup-admin-font);
+  --mat-sys-label-medium-font: var(--cup-admin-font);
+  --mat-sys-label-small-font: var(--cup-admin-font);
+  --mat-sys-title-large-font: var(--cup-admin-font);
+  --mat-sys-title-medium-font: var(--cup-admin-font);
+  --mat-sys-title-small-font: var(--cup-admin-font);
+}
+
 html,
 body {
   height: 100%;
   margin: 0;
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: var(--cup-admin-font);
+}
+
+/*
+ * Material 3 ignores `color="primary"` on mat-toolbar (surface container by default), which left
+ * the white header controls (scope selector, user, logout) invisible on a white bar.
+ */
+.cup-admin-toolbar {
+  --mat-toolbar-container-background-color: var(--mat-sys-primary);
+  --mat-toolbar-container-text-color: var(--mat-sys-on-primary);
+  --mat-button-text-label-text-color: var(--mat-sys-on-primary);
+  --mat-button-outlined-label-text-color: var(--mat-sys-on-primary);
+  --mat-button-outlined-outline-color: color-mix(in srgb, var(--mat-sys-on-primary) 60%, transparent);
 }

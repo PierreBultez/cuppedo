@@ -178,6 +178,9 @@ describe('SettingsPageComponent (Declarative Signal Forms renderer)', () => {
     );
     expect(expUpdate?.value).toBe(14);
 
+    // Untouched fields (defaults or global values) MUST NOT be persisted on save.
+    expect(updates).toHaveLength(1);
+
     // Unchanged empty secret MUST NOT be sent in updates payload!
     const secretUpdate = updates.find(
       (u) => u.module_id === 'search_meilisearch' && u.path === 'api_key',
@@ -275,5 +278,110 @@ describe('SettingsPageComponent (Declarative Signal Forms renderer)', () => {
     expect(el.querySelector('[data-testid="settings-read-only"]')).not.toBeNull();
     const submit = el.querySelector<HTMLButtonElement>('button[type="submit"]');
     expect(submit?.disabled).toBe(true);
+    const expInput = el.querySelector<HTMLInputElement>('#cfg-bank_transfer\\:\\:expiration_days');
+    expect(expInput?.disabled).toBe(true);
+    const enabledInput = el.querySelector<HTMLInputElement>('#cfg-bank_transfer\\:\\:enabled');
+    expect(enabledInput?.disabled).toBe(true);
+  });
+
+  it('does not call the API when nothing changed', async () => {
+    const fixture = TestBed.createComponent(SettingsPageComponent);
+    fixture.detectChanges();
+
+    httpMock.expectOne('/api/admin/v1/config/schema').flush(MOCK_SCHEMA);
+    httpMock
+      .expectOne('/api/admin/v1/config/values?scope_type=global')
+      .flush({ scope_type: 'global', values: [] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const el: HTMLElement = fixture.nativeElement;
+    (el.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    httpMock.expectNone('/api/admin/v1/config/values');
+    expect(el.textContent).toContain('Aucune modification à enregistrer');
+  });
+
+  it('on a channel scope only sends the overridden field, never resets for inherited ones', async () => {
+    const channelId = '0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8b02';
+    const loadPromise = scopeService.loadScopes();
+    httpMock.expectOne('/api/admin/v1/scopes').flush({
+      channels: [
+        {
+          id: channelId,
+          code: 'default',
+          name: 'Canal France',
+          base_currency: 'EUR',
+          default_country: 'FR',
+          is_active: true,
+          stores: [],
+        },
+      ],
+    });
+    await loadPromise;
+    scopeService.selectScopeKey(`channel:${channelId}`);
+
+    const fixture = TestBed.createComponent(SettingsPageComponent);
+    fixture.detectChanges();
+    httpMock.expectOne('/api/admin/v1/config/schema').flush(MOCK_SCHEMA);
+    httpMock
+      .expectOne(`/api/admin/v1/config/values?scope_type=channel&scope_id=${channelId}`)
+      .flush({
+        scope_type: 'channel',
+        scope_id: channelId,
+        values: [
+          {
+            module_id: 'bank_transfer',
+            path: 'enabled',
+            field_type: 'boolean',
+            value: true,
+            is_secret: false,
+            secret_configured: false,
+            source: 'global',
+            is_inherited: true,
+          },
+          {
+            module_id: 'bank_transfer',
+            path: 'expiration_days',
+            field_type: 'integer',
+            value: 7,
+            is_secret: false,
+            secret_configured: false,
+            source: 'global',
+            is_inherited: true,
+          },
+        ],
+      });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const el: HTMLElement = fixture.nativeElement;
+    const inherit = el.querySelector<HTMLInputElement>(
+      '[data-testid="inherit-bank_transfer-expiration_days"]',
+    ) as HTMLInputElement;
+    inherit.click();
+    fixture.detectChanges();
+    const expInput = el.querySelector(
+      '#cfg-bank_transfer\\:\\:expiration_days',
+    ) as HTMLInputElement;
+    expInput.value = '10';
+    expInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    (el.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
+    fixture.detectChanges();
+
+    const putReq = httpMock.expectOne('/api/admin/v1/config/values');
+    expect(putReq.request.body.updates).toEqual([
+      { module_id: 'bank_transfer', path: 'expiration_days', value: 10, inherit: false },
+    ]);
+    putReq.flush({ scope_type: 'channel', values: [] });
+    await Promise.resolve();
+    fixture.detectChanges();
+    httpMock
+      .expectOne(`/api/admin/v1/config/values?scope_type=channel&scope_id=${channelId}`)
+      .flush({ scope_type: 'channel', scope_id: channelId, values: [] });
   });
 });
