@@ -51,7 +51,7 @@ Expected: `Migrations applied cleanly`, a JSON demo report, then two JSON admin 
 Terminal A — API + worker (demo mode, 5-second expiration sweep, readable logs):
 
 ```bash
-DATABASE_URL="postgres://cuppedo_app:cuppedo_app_dev@127.0.0.1:5432/cuppedo_manual" CUPPEDO_DEMO_MODE=true CUPPEDO_BIND_ADDR=127.0.0.1:8090 CUPPEDO_EXPIRY_SWEEP_SECS=5 CUPPEDO_LOG_FORMAT=pretty cargo run -p cuppedo-server
+DATABASE_URL="postgres://cuppedo_app:cuppedo_app_dev@127.0.0.1:5432/cuppedo_manual" CUPPEDO_MASTER_KEY=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff CUPPEDO_DEMO_MODE=true CUPPEDO_BIND_ADDR=127.0.0.1:8090 CUPPEDO_EXPIRY_SWEEP_SECS=5 CUPPEDO_LOG_FORMAT=pretty cargo run -p cuppedo-server
 ```
 
 Terminal B — production SSR storefront:
@@ -66,6 +66,10 @@ Back in the first terminal:
 export B=http://127.0.0.1:8090/api/admin/v1 JAR=/tmp/cuppedo-owner.cookies OPS_JAR=/tmp/cuppedo-ops.cookies
 ```
 
+> The master key above is a fixed **test-only** value so encrypted secrets saved in S4 remain
+> readable after a restart; any value from `.env` (including the `CHANGE_ME_…` placeholder, which
+> is rejected even in demo mode) is overridden.
+>
 > Note: `cuppedo-server` also loads `.env` for variables not set on the command line, so `.env`
 > values such as `CUPPEDO_BANK_TRANSFER_IBAN` override demo defaults. The demo safety texts checked
 > in scenario 4 are not set in `.env`, so they still apply.
