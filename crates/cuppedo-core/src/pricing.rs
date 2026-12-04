@@ -348,17 +348,19 @@ pub fn evaluate_omnibus_timeline(
         candidates.push(h.amount);
     }
 
-    if let Some(prior_hist) = history
-        .iter()
-        .filter(|h| h.recorded_at < window_start)
-        .max_by_key(|h| h.recorded_at)
+    // The "last known price before the window" is only needed when no base/promotion interval
+    // covers `window_start`: otherwise the sweep above already captured the price actually in
+    // effect at `window_start`, and an older `price_history` row may describe a promotion that
+    // ended long before the window (it must not leak into the reference price).
+    let interval_covers_window_start =
+        base_at(window_start).is_some() || promotions.iter().any(|p| p.covers(window_start));
+    if !interval_covers_window_start
+        && let Some(prior_hist) = history
+            .iter()
+            .filter(|h| h.recorded_at < window_start)
+            .max_by_key(|h| h.recorded_at)
     {
-        let base_at_window_start = base_at(window_start);
-        if base_at_window_start.is_none()
-            || base_at_window_start.is_some_and(|b| prior_hist.amount < b)
-        {
-            candidates.push(prior_hist.amount);
-        }
+        candidates.push(prior_hist.amount);
     }
 
     let ref_amount_raw = candidates.into_iter().min().unwrap_or(current_base_raw);
@@ -562,48 +564,6 @@ pub async fn compute_omnibus_reference(
 // `price_history` Write Guard (ONLY Once Active)
 // ============================================================================
 
-/// Insert a `price_history` audit row ONLY when the product's current status is `'active'`.
-///
-/// Preserves the Sprint 3 invariant that never-activated `draft` products accumulate zero
-/// `price_history` rows and remain physically deletable (freeing their SKU).
-pub(crate) async fn record_price_history_if_active_tx(
-    tx: &mut Transaction<'_, Postgres>,
-    product_id: Uuid,
-    channel_id: Uuid,
-    currency_code: &str,
-    tax_included: bool,
-    effective_price: Decimal,
-) -> Result<bool, CuppedoError> {
-    let status: Option<String> =
-        sqlx::query_scalar!("SELECT status FROM products WHERE id = $1", product_id)
-            .fetch_optional(&mut **tx)
-            .await
-            .map_err(db_err)?;
-
-    if status.as_deref() != Some("active") {
-        return Ok(false);
-    }
-
-    sqlx::query!(
-        r#"
-        INSERT INTO price_history (
-            product_id, channel_id, currency_code, tax_included, effective_price
-        )
-        VALUES ($1, $2, $3, $4, $5)
-        "#,
-        product_id,
-        channel_id,
-        currency_code,
-        tax_included,
-        effective_price,
-    )
-    .execute(&mut **tx)
-    .await
-    .map_err(db_err)?;
-
-    Ok(true)
-}
-
 /// Record current active effective prices into `price_history` for every channel/currency
 /// where the product has a currently valid base price (`min_qty = 1`, `customer_group_id IS NULL`).
 ///
@@ -612,6 +572,31 @@ pub(crate) async fn snapshot_active_prices_to_history_tx(
     tx: &mut Transaction<'_, Postgres>,
     product_id: Uuid,
 ) -> Result<(), CuppedoError> {
+    snapshot_effective_prices_to_history_tx(tx, product_id, None).await
+}
+
+/// Record the effective price (lowest of the running base price and a lower running promotion
+/// on the same tax basis) into `price_history`, optionally restricted to one channel/currency.
+/// No-op unless the product is `'active'`.
+pub(crate) async fn snapshot_effective_prices_to_history_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    product_id: Uuid,
+    scope: Option<(Uuid, &str)>,
+) -> Result<(), CuppedoError> {
+    let is_active: bool = sqlx::query_scalar!(
+        r#"SELECT EXISTS(SELECT 1 FROM products WHERE id = $1 AND status = 'active') AS "exists!""#,
+        product_id,
+    )
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db_err)?;
+    if !is_active {
+        return Ok(());
+    }
+    let (scope_channel, scope_currency) = match scope {
+        Some((channel_id, currency)) => (Some(channel_id), Some(currency.to_owned())),
+        None => (None, None),
+    };
     let rows = sqlx::query!(
         r#"
         SELECT
@@ -637,8 +622,12 @@ pub(crate) async fn snapshot_active_prices_to_history_tx(
           AND pp.customer_group_id IS NULL
           AND pp.min_qty = 1
           AND pp.valid_period @> now()
+          AND ($2::uuid IS NULL OR pp.channel_id = $2)
+          AND ($3::text IS NULL OR pp.currency_code = $3)
         "#,
         product_id,
+        scope_channel,
+        scope_currency,
     )
     .fetch_all(&mut **tx)
     .await
@@ -675,18 +664,52 @@ pub(crate) async fn enqueue_search_product_job_tx(
     job_type: &str,
     product_id: Uuid,
 ) -> Result<(), CuppedoError> {
+    enqueue_search_product_job_at_tx(tx, job_type, product_id, None).await
+}
+
+/// Enqueue a search job, optionally delayed until `run_at` (`async_jobs.run_at`).
+pub(crate) async fn enqueue_search_product_job_at_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    job_type: &str,
+    product_id: Uuid,
+    run_at: Option<OffsetDateTime>,
+) -> Result<(), CuppedoError> {
     let payload = json!({ "product_id": product_id });
     sqlx::query!(
         r#"
-        INSERT INTO async_jobs (queue, job_type, payload, max_attempts)
-        VALUES ('default', $1, $2, 5)
+        INSERT INTO async_jobs (queue, job_type, payload, max_attempts, run_at)
+        VALUES ('default', $1, $2, 5, COALESCE($3, now()))
         "#,
         job_type,
         payload,
+        run_at,
     )
     .execute(&mut **tx)
     .await
     .map_err(db_err)?;
+    Ok(())
+}
+
+/// Schedule delayed search re-syncs at every future boundary of a dated price/promotion period,
+/// so the indexed effective price flips exactly when a scheduled promotion starts or ends.
+async fn schedule_search_boundary_jobs_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    product_id: Uuid,
+    valid_from: OffsetDateTime,
+    valid_to: Option<OffsetDateTime>,
+    now: OffsetDateTime,
+) -> Result<(), CuppedoError> {
+    for boundary in [Some(valid_from), valid_to].into_iter().flatten() {
+        if boundary > now {
+            enqueue_search_product_job_at_tx(
+                tx,
+                JOB_TYPE_SEARCH_UPSERT_PRODUCT,
+                product_id,
+                Some(boundary),
+            )
+            .await?;
+        }
+    }
     Ok(())
 }
 
@@ -880,16 +903,24 @@ pub async fn create_product_price(
         && input.customer_group_id.is_none()
         && input.min_qty == Decimal::ONE
     {
-        let _ = record_price_history_if_active_tx(
+        // Record the *effective* price now in force (a lower running promotion still wins).
+        snapshot_effective_prices_to_history_tx(
             &mut tx,
             product_id,
-            input.channel_id,
-            input.currency_code.as_str(),
-            input.tax_included,
-            rounded_price,
+            Some((input.channel_id, input.currency_code.as_str())),
         )
         .await?;
         enqueue_search_product_job_tx(&mut tx, JOB_TYPE_SEARCH_UPSERT_PRODUCT, product_id).await?;
+    }
+    if input.customer_group_id.is_none() && input.min_qty == Decimal::ONE {
+        schedule_search_boundary_jobs_tx(
+            &mut tx,
+            product_id,
+            inserted.valid_from,
+            inserted.valid_to,
+            now,
+        )
+        .await?;
     }
 
     tx.commit().await.map_err(db_err)?;
@@ -911,43 +942,133 @@ pub async fn create_product_price(
     })
 }
 
-/// Delete a base price row (allowed for draft products or future/non-only prices; active product
-/// must keep at least one base price or remain archivable).
+/// Delete or end a base price row while preserving Omnibus evidence.
+///
+/// - `draft` products, or rows that have not started yet (`valid_from > now`): physically deleted.
+/// - Rows currently in effect on a non-draft product: ended now (`valid_period` upper bound set to
+///   `now()`) so the price that customers actually saw stays in the 30-day lookback.
+/// - Rows fully in the past on a non-draft product: rejected with `409 price_period_locked`.
 pub async fn delete_product_price(
     pool: &PgPool,
     product_id: Uuid,
     price_id: Uuid,
 ) -> Result<(), CuppedoError> {
     let mut tx = pool.begin().await.map_err(db_err)?;
-    let deleted = sqlx::query!(
-        "DELETE FROM product_prices WHERE id = $1 AND product_id = $2",
+    let status = lock_product_status_tx(&mut tx, product_id).await?;
+
+    let row = sqlx::query!(
+        r#"
+        SELECT
+            lower(valid_period) <= now() AS "started!",
+            (upper_inf(valid_period) OR upper(valid_period) > now()) AS "running_or_future!",
+            lower(valid_period) < now() AS "can_truncate!"
+        FROM product_prices
+        WHERE id = $1 AND product_id = $2
+        FOR UPDATE
+        "#,
         price_id,
         product_id,
     )
-    .execute(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(db_err)?
-    .rows_affected();
+    .ok_or_else(|| CuppedoError::NotFound {
+        resource: format!("product price {price_id}"),
+    })?;
 
-    if deleted == 0 {
-        return Err(CuppedoError::NotFound {
-            resource: format!("product price {price_id}"),
-        });
+    match removal_action(
+        &status,
+        row.started,
+        row.running_or_future,
+        row.can_truncate,
+    ) {
+        PeriodRemoval::Delete => {
+            sqlx::query!(
+                "DELETE FROM product_prices WHERE id = $1 AND product_id = $2",
+                price_id,
+                product_id,
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err)?;
+        }
+        PeriodRemoval::EndNow => {
+            sqlx::query!(
+                r#"
+                UPDATE product_prices
+                SET valid_period = tstzrange(lower(valid_period), now(), '[)'),
+                    updated_at = now()
+                WHERE id = $1 AND product_id = $2
+                "#,
+                price_id,
+                product_id,
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(map_price_range_err)?;
+        }
+        PeriodRemoval::Locked => return Err(period_locked_err("price")),
     }
 
-    let is_active: bool = sqlx::query_scalar!(
-        r#"SELECT EXISTS(SELECT 1 FROM products WHERE id = $1 AND status = 'active') AS "exists!""#,
-        product_id,
-    )
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(db_err)?;
-    if is_active {
+    if status == "active" {
         enqueue_search_product_job_tx(&mut tx, JOB_TYPE_SEARCH_UPSERT_PRODUCT, product_id).await?;
     }
 
     tx.commit().await.map_err(db_err)?;
     Ok(())
+}
+
+/// Outcome of an admin "delete" request on a dated price/promotion period.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PeriodRemoval {
+    Delete,
+    EndNow,
+    Locked,
+}
+
+/// Omnibus evidence guard: only never-started periods (or any period of a never-activated
+/// `draft` product) may be physically deleted.
+fn removal_action(
+    product_status: &str,
+    started: bool,
+    running_or_future: bool,
+    can_truncate: bool,
+) -> PeriodRemoval {
+    if product_status == "draft" || !started {
+        PeriodRemoval::Delete
+    } else if running_or_future && can_truncate {
+        PeriodRemoval::EndNow
+    } else if running_or_future {
+        // Started exactly at `now()`: nothing was ever displayed yet.
+        PeriodRemoval::Delete
+    } else {
+        PeriodRemoval::Locked
+    }
+}
+
+fn period_locked_err(kind: &str) -> CuppedoError {
+    CuppedoError::Conflict {
+        code: format!("{kind}_period_locked"),
+        message: format!(
+            "this {kind} period has already ended on a published product and is kept as Omnibus 30-day price evidence; it cannot be deleted"
+        ),
+    }
+}
+
+async fn lock_product_status_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    product_id: Uuid,
+) -> Result<String, CuppedoError> {
+    sqlx::query_scalar!(
+        "SELECT status FROM products WHERE id = $1 FOR UPDATE",
+        product_id
+    )
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db_err)?
+    .ok_or_else(|| CuppedoError::NotFound {
+        resource: format!("product {product_id}"),
+    })
 }
 
 /// List all dated promotions for a product.
@@ -1102,16 +1223,24 @@ pub async fn create_product_promotion(
     let now = OffsetDateTime::now_utc();
     let covers_now = inserted.valid_from <= now && inserted.valid_to.is_none_or(|end| now < end);
     if status == "active" && covers_now && input.customer_group_id.is_none() {
-        let _ = record_price_history_if_active_tx(
+        // Record the *effective* price now in force (a fake promo >= base records the base price).
+        snapshot_effective_prices_to_history_tx(
             &mut tx,
             product_id,
-            input.channel_id,
-            input.currency_code.as_str(),
-            input.tax_included,
-            rounded_promo,
+            Some((input.channel_id, input.currency_code.as_str())),
         )
         .await?;
         enqueue_search_product_job_tx(&mut tx, JOB_TYPE_SEARCH_UPSERT_PRODUCT, product_id).await?;
+    }
+    if input.customer_group_id.is_none() {
+        schedule_search_boundary_jobs_tx(
+            &mut tx,
+            product_id,
+            inserted.valid_from,
+            inserted.valid_to,
+            now,
+        )
+        .await?;
     }
 
     tx.commit().await.map_err(db_err)?;
@@ -1132,37 +1261,71 @@ pub async fn create_product_promotion(
     })
 }
 
-/// Delete a dated promotion row and enqueue a search update if the product is active.
+/// Delete or end a dated promotion while preserving Omnibus evidence (same rules as
+/// [`delete_product_price`]): future/draft rows are deleted, running rows are ended now, and
+/// past rows on a non-draft product are rejected with `409 promotion_period_locked`.
 pub async fn delete_product_promotion(
     pool: &PgPool,
     product_id: Uuid,
     promotion_id: Uuid,
 ) -> Result<(), CuppedoError> {
     let mut tx = pool.begin().await.map_err(db_err)?;
-    let deleted = sqlx::query!(
-        "DELETE FROM product_promotions WHERE id = $1 AND product_id = $2",
+    let status = lock_product_status_tx(&mut tx, product_id).await?;
+
+    let row = sqlx::query!(
+        r#"
+        SELECT
+            lower(valid_period) <= now() AS "started!",
+            (upper_inf(valid_period) OR upper(valid_period) > now()) AS "running_or_future!",
+            lower(valid_period) < now() AS "can_truncate!"
+        FROM product_promotions
+        WHERE id = $1 AND product_id = $2
+        FOR UPDATE
+        "#,
         promotion_id,
         product_id,
     )
-    .execute(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(db_err)?
-    .rows_affected();
+    .ok_or_else(|| CuppedoError::NotFound {
+        resource: format!("product promotion {promotion_id}"),
+    })?;
 
-    if deleted == 0 {
-        return Err(CuppedoError::NotFound {
-            resource: format!("product promotion {promotion_id}"),
-        });
+    match removal_action(
+        &status,
+        row.started,
+        row.running_or_future,
+        row.can_truncate,
+    ) {
+        PeriodRemoval::Delete => {
+            sqlx::query!(
+                "DELETE FROM product_promotions WHERE id = $1 AND product_id = $2",
+                promotion_id,
+                product_id,
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err)?;
+        }
+        PeriodRemoval::EndNow => {
+            sqlx::query!(
+                r#"
+                UPDATE product_promotions
+                SET valid_period = tstzrange(lower(valid_period), now(), '[)')
+                WHERE id = $1 AND product_id = $2
+                "#,
+                promotion_id,
+                product_id,
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(map_promo_range_err)?;
+        }
+        PeriodRemoval::Locked => return Err(period_locked_err("promotion")),
     }
 
-    let is_active: bool = sqlx::query_scalar!(
-        r#"SELECT EXISTS(SELECT 1 FROM products WHERE id = $1 AND status = 'active') AS "exists!""#,
-        product_id,
-    )
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(db_err)?;
-    if is_active {
+    if status == "active" {
         enqueue_search_product_job_tx(&mut tx, JOB_TYPE_SEARCH_UPSERT_PRODUCT, product_id).await?;
     }
 
@@ -1416,6 +1579,72 @@ mod tests {
         assert!(!res.show_discount_badge);
         assert_eq!(res.promo_chain_start, Some(day(45)));
         assert_eq!(res.reference_price.unwrap().amount, Decimal::new(7000, 2));
+    }
+
+    #[test]
+    fn omnibus_stale_pre_window_history_does_not_leak_into_reference() {
+        // Base 100 throughout; old promo 50 on days 0-10 was recorded in price_history at day 0.
+        let base = vec![PriceInterval {
+            start: day(-60),
+            end: None,
+            amount: Decimal::from(100),
+        }];
+        let promos = vec![
+            PriceInterval {
+                start: day(0),
+                end: Some(day(10)),
+                amount: Decimal::from(50),
+            },
+            PriceInterval {
+                start: day(100),
+                end: Some(day(110)),
+                amount: Decimal::from(90),
+            },
+        ];
+        let history = vec![
+            PriceHistoryPoint {
+                recorded_at: day(-60),
+                amount: Decimal::from(100),
+            },
+            PriceHistoryPoint {
+                recorded_at: day(0),
+                amount: Decimal::from(50),
+            },
+        ];
+
+        let res =
+            evaluate_omnibus_timeline(&base, &promos, &history, eur(), 2, "Europe/Paris", day(101))
+                .unwrap()
+                .unwrap();
+        assert!(res.show_discount_badge);
+        assert_eq!(res.reference_price.unwrap().amount, Decimal::new(10000, 2));
+        assert_eq!(res.discount_percent, Some(10));
+    }
+
+    #[test]
+    fn omnibus_uses_last_history_point_when_no_interval_covers_window_start() {
+        // Base price interval only starts inside the window; history knows the earlier price.
+        let base = vec![PriceInterval {
+            start: day(90),
+            end: None,
+            amount: Decimal::from(100),
+        }];
+        let promos = vec![PriceInterval {
+            start: day(100),
+            end: Some(day(110)),
+            amount: Decimal::from(90),
+        }];
+        let history = vec![PriceHistoryPoint {
+            recorded_at: day(40),
+            amount: Decimal::from(85),
+        }];
+
+        let res =
+            evaluate_omnibus_timeline(&base, &promos, &history, eur(), 2, "Europe/Paris", day(101))
+                .unwrap()
+                .unwrap();
+        assert!(!res.show_discount_badge);
+        assert_eq!(res.reference_price.unwrap().amount, Decimal::new(8500, 2));
     }
 
     #[test]

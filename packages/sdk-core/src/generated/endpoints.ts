@@ -2480,10 +2480,15 @@ export type deleteAdminProductPriceResponse404 = {
   status: 404
 }
 
+export type deleteAdminProductPriceResponse409 = {
+  data: ProblemDetails
+  status: 409
+}
+
 export type deleteAdminProductPriceResponseSuccess = (deleteAdminProductPriceResponse204) & {
   headers: Headers;
 };
-export type deleteAdminProductPriceResponseError = (deleteAdminProductPriceResponse401 | deleteAdminProductPriceResponse404) & {
+export type deleteAdminProductPriceResponseError = (deleteAdminProductPriceResponse401 | deleteAdminProductPriceResponse404 | deleteAdminProductPriceResponse409) & {
   headers: Headers;
 };
 
@@ -2603,10 +2608,15 @@ export type deleteAdminProductPromotionResponse404 = {
   status: 404
 }
 
+export type deleteAdminProductPromotionResponse409 = {
+  data: ProblemDetails
+  status: 409
+}
+
 export type deleteAdminProductPromotionResponseSuccess = (deleteAdminProductPromotionResponse204) & {
   headers: Headers;
 };
-export type deleteAdminProductPromotionResponseError = (deleteAdminProductPromotionResponse401 | deleteAdminProductPromotionResponse404) & {
+export type deleteAdminProductPromotionResponseError = (deleteAdminProductPromotionResponse401 | deleteAdminProductPromotionResponse404 | deleteAdminProductPromotionResponse409) & {
   headers: Headers;
 };
 

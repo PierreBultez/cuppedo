@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT\n            pp.channel_id,\n            pp.currency_code,\n            pp.tax_included,\n            pp.price,\n            promo.promotional_price AS \"promo_price?\",\n            promo.tax_included AS \"promo_tax_included?\"\n        FROM product_prices pp\n        LEFT JOIN LATERAL (\n            SELECT promotional_price, tax_included\n            FROM product_promotions pr\n            WHERE pr.product_id = pp.product_id\n              AND pr.channel_id = pp.channel_id\n              AND pr.customer_group_id IS NULL\n              AND pr.currency_code = pp.currency_code\n              AND pr.valid_period @> now()\n            ORDER BY pr.promotional_price ASC\n            LIMIT 1\n        ) promo ON TRUE\n        WHERE pp.product_id = $1\n          AND pp.customer_group_id IS NULL\n          AND pp.min_qty = 1\n          AND pp.valid_period @> now()\n        ",
+  "query": "\n        SELECT\n            pp.channel_id,\n            pp.currency_code,\n            pp.tax_included,\n            pp.price,\n            promo.promotional_price AS \"promo_price?\",\n            promo.tax_included AS \"promo_tax_included?\"\n        FROM product_prices pp\n        LEFT JOIN LATERAL (\n            SELECT promotional_price, tax_included\n            FROM product_promotions pr\n            WHERE pr.product_id = pp.product_id\n              AND pr.channel_id = pp.channel_id\n              AND pr.customer_group_id IS NULL\n              AND pr.currency_code = pp.currency_code\n              AND pr.valid_period @> now()\n            ORDER BY pr.promotional_price ASC\n            LIMIT 1\n        ) promo ON TRUE\n        WHERE pp.product_id = $1\n          AND pp.customer_group_id IS NULL\n          AND pp.min_qty = 1\n          AND pp.valid_period @> now()\n          AND ($2::uuid IS NULL OR pp.channel_id = $2)\n          AND ($3::text IS NULL OR pp.currency_code = $3)\n        ",
   "describe": {
     "columns": [
       {
@@ -72,7 +72,9 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Uuid",
+        "Uuid",
+        "Text"
       ]
     },
     "nullable": [
@@ -84,5 +86,5 @@
       true
     ]
   },
-  "hash": "f99ef93746de8f5639f69347afa8c659d1bafd8b8985877d8d1d88d10966a953"
+  "hash": "0240de4f060041cd76bf999183c62c50034120841fa0b7e5d4f50856506f685b"
 }

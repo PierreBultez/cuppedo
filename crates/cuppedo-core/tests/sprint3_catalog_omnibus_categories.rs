@@ -332,7 +332,7 @@ async fn hybrid_attributes_validation_draft_deletion_and_slug_301(pool: PgPool) 
     );
 
     // Delete draft -> frees SKU!
-    delete_draft_product(&pool, draft.id)
+    delete_draft_product(&pool, None, draft.id)
         .await
         .expect("draft deletion must succeed");
 
@@ -399,7 +399,9 @@ async fn hybrid_attributes_validation_draft_deletion_and_slug_301(pool: PgPool) 
     );
 
     // Deleting an active product must fail closed with `product_not_deletable`.
-    let del_err = delete_draft_product(&pool, active.id).await.unwrap_err();
+    let del_err = delete_draft_product(&pool, None, active.id)
+        .await
+        .unwrap_err();
     assert!(
         matches!(del_err, CuppedoError::Conflict { code, .. } if code == "product_not_deletable")
     );

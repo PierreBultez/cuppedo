@@ -1,16 +1,16 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT status FROM products WHERE id = $1",
+  "query": "SELECT storage_key FROM product_media WHERE product_id = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "status",
+        "name": "storage_key",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "products",
-            "name": "status"
+            "table": "product_media",
+            "name": "storage_key"
           }
         }
       }
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "a2ae246fef95b128ed76f7bf5d497ff75ece3dbc87a7abf61d23b751d7de2bd5"
+  "hash": "480ef490546e5ba3590094d88115c09486176bc5eb80a9742518fe083af26d4c"
 }

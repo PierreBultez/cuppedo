@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                UPDATE product_promotions\n                SET valid_period = tstzrange(lower(valid_period), now(), '[)')\n                WHERE id = $1 AND product_id = $2\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "af98a9f3577f35f77b00b0f321c1a58b4937f8d26c60e44a38fb288ca4472f46"
+}

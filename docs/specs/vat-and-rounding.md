@@ -447,13 +447,13 @@ Under **EU Directive 2019/2161 (Omnibus)** and **French Art. L112-1-1 Code de la
 2. Gather all interval sources overlapping $W$ (using PostgreSQL range overlap `valid_period && tstzrange(window_start, chain_start, '[)')`):
    - All `product_prices` rows (`min_qty = 1`, `customer_group_id IS NULL`) overlapping $W$ — note that because `valid_period` is half-open `[start, end)` with open `NULL` upper bound, this **automatically includes the last effective base price strictly prior to `window_start`** that remained active into `window_start`!
    - All `product_promotions` rows (`customer_group_id IS NULL`) overlapping $W$.
-   - All `price_history` rows with `recorded_at >= window_start AND recorded_at < chain_start`, PLUS the **single most recent `price_history` row with `recorded_at < window_start`** (covers historical prices if an admin previously overwrote/closed a `product_prices` row).
+   - All `price_history` rows with `recorded_at >= window_start AND recorded_at < chain_start`, PLUS — **only when no `product_prices`/`product_promotions` interval covers `window_start`** — the **single most recent `price_history` row with `recorded_at < window_start`** (covers historical prices if an admin previously overwrote/closed a `product_prices` row). When an interval covers `window_start`, the sweep already captures the price actually in effect there, and an older history row may describe a promotion that ended long before $W$: it MUST NOT lower $P_{\text{ref}}$ (otherwise a legitimate discount badge would be wrongly suppressed).
 3. **Piecewise-Constant Timeline Sweep**:
    - Collect all boundary timestamps from the clipped `product_prices` and `product_promotions` intervals inside $W$, plus `window_start` and `chain_start`. Sort and deduplicate them into $t_0 < t_1 < \dots < t_m$ (where $t_0 = \text{window\_start}$, $t_m = \text{chain\_start}$).
    - For each elementary interval $[t_j, t_{j+1})$ ($j = 0 \dots m-1$):
      - Evaluate $P_{\text{base}}(t_j)$ and optional $P_{\text{promo}}(t_j)$ (valid on the entire sub-interval $[t_j, t_{j+1})$).
      - Record candidate price $P_{\text{eff}}(t_j) = \min(P_{\text{base}}(t_j), P_{\text{promo}}(t_j))$.
-   - Also include every `price_history.effective_price` with `recorded_at` inside $W$ — and if the latest `price_history` row strictly prior to `window_start` had no covering `product_prices` row at `window_start`, include it as well (and if a `price_history` row records a price strictly lower than `product_prices` at `window_start`, include it conservatively).
+   - Also include every `price_history.effective_price` with `recorded_at` inside $W$ — and if no `product_prices`/`product_promotions` interval covers `window_start`, include the latest `price_history` row strictly prior to `window_start` as well.
 4. **Reference Price**:
    $$P_{\text{ref}} = \min(\text{all candidate prices in } W)$$
    - If the product was newly published less than 30 days before `chain_start` (no price existed at `window_start`), $P_{\text{ref}}$ is the minimum effective price over the active portion of $W$ from first activation until `chain_start`.
@@ -464,7 +464,13 @@ Under **EU Directive 2019/2161 (Omnibus)** and **French Art. L112-1-1 Code de la
   $$\text{discount\_pct} = \left\lfloor \frac{(P_{\text{ref}} - P_{\text{curr}}) \times 100}{P_{\text{ref}}} \right\rfloor$$
   *(Never round up: e.g., `29.5%` MUST display `-29%`, NEVER `-30%`, to avoid exaggerating a consumer price reduction under French DGCCRF / misleading commercial practices rules. If `0 < exact_pct < 1`, display the strikethrough reference price without a `-0%` or inflated `-1%` badge.)*
 - **Suppressed Fake Discount**: If `current_effective_price >= P_ref` (e.g., promo is `85 €`, but a flash sale 10 days ago was `80 €`), the storefront MUST NOT show a strikethrough price or discount percentage (renders `85.00 €` as a plain price), and the Admin UI SHOULD display a compliance warning explaining why the badge is suppressed.
-- **Draft Product Deletion Preservation**: `price_history` rows MUST ONLY be inserted once `products.status = 'active'` (and on transition `draft -> active`). Never-activated `draft` products have zero `price_history` rows and remain physically deletable (freeing their SKU).
+- **Draft Product Deletion Preservation**: `price_history` rows MUST ONLY be inserted once `products.status = 'active'` (and on every transition into `active`, including reactivation after `archived`). Never-activated `draft` products have zero `price_history` rows and remain physically deletable (freeing their SKU).
+- **Effective Price Recording**: every `price_history` row records the **effective** price in force (lowest of the running base price and a strictly lower running promotion on the same tax basis) — never the raw input of the row being created (a promotion priced at or above the base price records the base price).
+- **Omnibus Evidence Retention**: because $P_{\text{ref}}$ is computed from `product_prices` + `product_promotions` intervals, a period that has started on a non-`draft` product MUST NOT be physically deleted. An Admin "delete" request:
+  - physically deletes the row when the product is `draft` or the period has not started yet (`lower(valid_period) > now()`);
+  - **ends** a currently running period at `now()` (`valid_period = [lower, now())`), keeping the row as evidence;
+  - rejects a fully past period with `409 urn:cuppedo:error:price_period_locked` / `promotion_period_locked`.
+- **Scheduled Boundary Re-indexing**: creating a dated price (`min_qty = 1`, no customer group) or promotion enqueues delayed `search.upsert_product` jobs (`async_jobs.run_at`) at each future `valid_from` / `valid_to` boundary, so search documents switch to the new effective price exactly when a scheduled period starts or ends.
 
 ---
 

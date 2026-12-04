@@ -695,6 +695,22 @@ pub async fn delete_category(pool: &PgPool, category_id: Uuid) -> Result<(), Cup
         });
     }
 
+    // Products linked to this category must drop it from their search documents
+    // (`product_categories` rows are removed by `ON DELETE CASCADE`).
+    let linked_active_products: Vec<Uuid> = sqlx::query_scalar!(
+        r#"
+        SELECT pc.product_id
+        FROM product_categories pc
+        JOIN products p ON p.id = pc.product_id
+        WHERE pc.category_id = $1
+          AND p.status = 'active'
+        "#,
+        category_id,
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(db_err)?;
+
     delete_entity_routes_tx(&mut tx, "category", category_id).await?;
 
     let deleted = sqlx::query!("DELETE FROM categories WHERE id = $1", category_id)
@@ -707,6 +723,10 @@ pub async fn delete_category(pool: &PgPool, category_id: Uuid) -> Result<(), Cup
         return Err(CuppedoError::NotFound {
             resource: format!("category {category_id}"),
         });
+    }
+
+    for product_id in linked_active_products {
+        enqueue_search_product_job_tx(&mut tx, JOB_TYPE_SEARCH_UPSERT_PRODUCT, product_id).await?;
     }
 
     tx.commit().await.map_err(db_err)?;
@@ -831,13 +851,15 @@ pub(crate) async fn sync_subtree_route_aliases_tx(
             }
 
             let labels: Vec<&str> = node.ltree_path.split('.').collect();
-            let relative_labels = if !root_prefix_labels.is_empty()
-                && labels.len() > root_prefix_labels.len()
+            let relative_labels = if root_prefix_labels.is_empty() {
+                &labels[..]
+            } else if labels.len() > root_prefix_labels.len()
                 && labels[..root_prefix_labels.len()] == root_prefix_labels[..]
             {
                 &labels[root_prefix_labels.len()..]
             } else {
-                &labels[..]
+                // Not part of this store's category tree: never publish an alias here.
+                continue;
             };
 
             let mut segments = Vec::with_capacity(relative_labels.len());

@@ -639,14 +639,24 @@ function stableJson(obj: unknown): string {
                                 Du {{ pr.valid_from }} au {{ pr.valid_to ?? 'ouvert (NULL)' }}
                               </div>
                             </div>
-                            <button
-                              mat-stroked-button
-                              type="button"
-                              [disabled]="busy()"
-                              (click)="deletePrice(pr.id)"
-                            >
-                              Supprimer
-                            </button>
+                            @let prAction = periodRemovalLabel(pr.valid_from, pr.valid_to);
+                            @if (prAction) {
+                              <button
+                                mat-stroked-button
+                                type="button"
+                                [disabled]="busy()"
+                                (click)="deletePrice(pr.id)"
+                              >
+                                {{ prAction }}
+                              </button>
+                            } @else {
+                              <span
+                                class="text-slate-500"
+                                [attr.data-testid]="'period-locked-' + pr.id"
+                              >
+                                Conservé (preuve Omnibus)
+                              </span>
+                            }
                           </div>
                         }
                       </div>
@@ -702,14 +712,24 @@ function stableJson(obj: unknown): string {
                                 Du {{ promo.valid_from }} au {{ promo.valid_to ?? 'ouvert (NULL)' }}
                               </div>
                             </div>
-                            <button
-                              mat-stroked-button
-                              type="button"
-                              [disabled]="busy()"
-                              (click)="deletePromotion(promo.id)"
-                            >
-                              Supprimer
-                            </button>
+                            @let promoAction = periodRemovalLabel(promo.valid_from, promo.valid_to);
+                            @if (promoAction) {
+                              <button
+                                mat-stroked-button
+                                type="button"
+                                [disabled]="busy()"
+                                (click)="deletePromotion(promo.id)"
+                              >
+                                {{ promoAction }}
+                              </button>
+                            } @else {
+                              <span
+                                class="text-slate-500"
+                                [attr.data-testid]="'period-locked-' + promo.id"
+                              >
+                                Conservé (preuve Omnibus)
+                              </span>
+                            }
                           </div>
                         }
                         @if ((product()?.promotions?.length ?? 0) === 0) {
@@ -1638,6 +1658,22 @@ export class ProductEditPageComponent {
     }
   }
 
+  /**
+   * Mirrors the backend Omnibus evidence guard: never-started periods (or any period of a draft
+   * product) can be deleted, running periods are ended now, and past periods of a published
+   * product are kept (`409 *_period_locked`).
+   */
+  protected periodRemovalLabel(validFrom: string, validTo: string | null | undefined): string | null {
+    const now = Date.now();
+    if (this.product()?.status === 'draft' || Date.parse(validFrom) > now) {
+      return 'Supprimer';
+    }
+    if (validTo == null || Date.parse(validTo) > now) {
+      return 'Terminer maintenant';
+    }
+    return null;
+  }
+
   protected async deletePrice(priceId: string): Promise<void> {
     const prod = this.product();
     if (!prod) return;
@@ -1647,7 +1683,7 @@ export class ProductEditPageComponent {
       await firstValueFrom(this.api.deleteAdminProductPrice(prod.id, priceId));
       const refreshed = await firstValueFrom(this.api.getAdminProduct(prod.id));
       this.hydrateFromProduct(refreshed);
-      this.statusMessage.set('Tarif supprimé.');
+      this.statusMessage.set('Tarif supprimé ou terminé.');
     } catch (err) {
       this.errorMessage.set(formatAdminApiError(err, 'Impossible de supprimer le tarif.'));
     } finally {
@@ -1694,7 +1730,7 @@ export class ProductEditPageComponent {
       await firstValueFrom(this.api.deleteAdminProductPromotion(prod.id, promoId));
       const refreshed = await firstValueFrom(this.api.getAdminProduct(prod.id));
       this.hydrateFromProduct(refreshed);
-      this.statusMessage.set('Promotion supprimée.');
+      this.statusMessage.set('Promotion supprimée ou terminée.');
     } catch (err) {
       this.errorMessage.set(formatAdminApiError(err, 'Impossible de supprimer la promotion.'));
     } finally {

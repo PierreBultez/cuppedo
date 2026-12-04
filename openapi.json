@@ -2587,7 +2587,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Price deleted"
+            "description": "Price deleted (not started yet or draft product) or ended now (currently in effect)"
           },
           "401": {
             "description": "Authentication required",
@@ -2601,6 +2601,16 @@
           },
           "404": {
             "description": "Price not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Past price period kept as Omnibus evidence (`price_period_locked`)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2726,7 +2736,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Promotion deleted"
+            "description": "Promotion deleted (not started yet or draft product) or ended now (currently in effect)"
           },
           "401": {
             "description": "Authentication required",
@@ -2740,6 +2750,16 @@
           },
           "404": {
             "description": "Promotion not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Past promotion period kept as Omnibus evidence (`promotion_period_locked`)",
             "content": {
               "application/problem+json": {
                 "schema": {

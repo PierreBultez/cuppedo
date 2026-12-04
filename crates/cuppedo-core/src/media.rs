@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use cuppedo_ext::MediaStorage;
 use cuppedo_types::CuppedoError;
 use image::imageops::FilterType;
-use image::{DynamicImage, GenericImageView};
+use image::{DynamicImage, GenericImageView, ImageDecoder};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -222,8 +222,19 @@ pub fn process_uploaded_image(
         )));
     }
 
-    let img = image::load_from_memory(raw_bytes)
+    // Decode through `ImageDecoder` so the EXIF `Orientation` tag (phone photos) is applied
+    // before resizing: the WebP output carries no EXIF, so it must be baked into the pixels.
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(raw_bytes))
+        .with_guessed_format()
+        .map_err(|err| invalid_image_err(&format!("unable to detect image format: {err}")))?
+        .into_decoder()
         .map_err(|err| invalid_image_err(&format!("failed to decode image: {err}")))?;
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = DynamicImage::from_decoder(decoder)
+        .map_err(|err| invalid_image_err(&format!("failed to decode image: {err}")))?;
+    img.apply_orientation(orientation);
 
     let (w, h) = img.dimensions();
     let resized = if w > max_edge || h > max_edge {
@@ -644,6 +655,34 @@ mod tests {
         assert_eq!(&encoded.bytes[0..4], b"RIFF");
         assert_eq!(&encoded.bytes[8..12], b"WEBP");
         assert_eq!(&encoded.bytes[12..16], b"VP8 ");
+    }
+
+    /// Minimal JPEG with an EXIF APP1 segment carrying `Orientation = 6` (rotate 90° CW).
+    fn synthetic_jpeg_with_orientation_6(width: u32, height: u32) -> Vec<u8> {
+        let img = RgbImage::from_pixel(width, height, Rgb([200, 30, 30]));
+        let mut jpeg = Vec::new();
+        DynamicImage::ImageRgb8(img)
+            .write_to(&mut std::io::Cursor::new(&mut jpeg), ImageFormat::Jpeg)
+            .unwrap();
+        let mut exif: Vec<u8> = b"Exif\0\0".to_vec();
+        // Big-endian TIFF header, IFD0 at offset 8 with a single SHORT entry 0x0112 = 6.
+        exif.extend_from_slice(&[
+            b'M', b'M', 0x00, 0x2A, 0x00, 0x00, 0x00, 0x08, 0x00, 0x01, 0x01, 0x12, 0x00, 0x03,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ]);
+        let seg_len = u16::try_from(exif.len() + 2).unwrap();
+        let mut out = vec![0xFF, 0xD8, 0xFF, 0xE1];
+        out.extend_from_slice(&seg_len.to_be_bytes());
+        out.extend_from_slice(&exif);
+        out.extend_from_slice(&jpeg[2..]);
+        out
+    }
+
+    #[test]
+    fn applies_exif_orientation_before_encoding() {
+        let raw = synthetic_jpeg_with_orientation_6(40, 20);
+        let encoded = process_uploaded_image(&raw, 2_000, 80).unwrap();
+        assert_eq!((encoded.width, encoded.height), (20, 40));
     }
 
     #[test]

@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cuppedo_ext::MediaStorage;
 use cuppedo_types::{CuppedoError, Money, round_currency};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -1340,7 +1341,9 @@ pub async fn update_admin_product(
         }
     }
 
-    if existing.status == "draft" && new_status == "active" {
+    // Any transition into `active` (first activation or reactivation after archival) snapshots
+    // the effective prices, so changes made while unpublished are not missing from the audit trail.
+    if existing.status != "active" && new_status == "active" {
         snapshot_active_prices_to_history_tx(&mut tx, product_id).await?;
     }
 
@@ -1375,7 +1378,14 @@ pub async fn archive_admin_product(
 ///
 /// Strictly rejected with `409 urn:cuppedo:error:product_not_deletable` if the product is
 /// `active`, `archived`, or has any `price_history`, `order_items`, or `inventory_reservations`.
-pub async fn delete_draft_product(pool: &PgPool, product_id: Uuid) -> Result<(), CuppedoError> {
+///
+/// Media blobs referenced by the cascaded `product_media` rows are removed from `storage`
+/// after commit (best effort, like [`crate::delete_product_media`]).
+pub async fn delete_draft_product(
+    pool: &PgPool,
+    storage: Option<&dyn MediaStorage>,
+    product_id: Uuid,
+) -> Result<(), CuppedoError> {
     let mut tx = pool.begin().await.map_err(db_err)?;
 
     let row = sqlx::query!(
@@ -1433,6 +1443,14 @@ pub async fn delete_draft_product(pool: &PgPool, product_id: Uuid) -> Result<(),
     .map_err(db_err)?;
     delete_entity_routes_tx(&mut tx, "product", product_id).await?;
 
+    let media_keys: Vec<String> = sqlx::query_scalar!(
+        "SELECT storage_key FROM product_media WHERE product_id = $1",
+        product_id,
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(db_err)?;
+
     sqlx::query!("DELETE FROM products WHERE id = $1", product_id)
         .execute(&mut *tx)
         .await
@@ -1440,6 +1458,21 @@ pub async fn delete_draft_product(pool: &PgPool, product_id: Uuid) -> Result<(),
 
     enqueue_search_product_job_tx(&mut tx, JOB_TYPE_SEARCH_DELETE_PRODUCT, product_id).await?;
     tx.commit().await.map_err(db_err)?;
+
+    // Remove binaries outside the SQL transaction (rows are already gone).
+    if let Some(storage) = storage {
+        for key in media_keys {
+            if let Err(err) = storage.delete(&key).await {
+                tracing::warn!(storage_key = %key, error = %err, "failed to delete media blob from storage");
+            }
+        }
+    } else if !media_keys.is_empty() {
+        tracing::warn!(
+            product_id = %product_id,
+            orphaned_blobs = media_keys.len(),
+            "no MediaStorage configured; draft product media blobs left in storage"
+        );
+    }
     Ok(())
 }
 

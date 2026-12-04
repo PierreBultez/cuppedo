@@ -123,3 +123,69 @@ Covers the Sprint 3 engineering deliverables on branch `sprint/3-catalog-search`
     rm -f /tmp/cuppedo-s3-owner.cookies /tmp/cuppedo-s3-ops.cookies /tmp/cuppedo-s3-test.png
     ```
     ✅ All three local processes exit cleanly (ports `4200`, `8090`, `7700` are released) and temporary files are removed.
+
+## Retest after fix (PR #11 review — Omnibus evidence, scheduled re-indexing, categories, media)
+
+Fixes covered: Omnibus reference no longer leaks a stale pre-window `price_history` row; started price/promotion periods on published products are kept as Omnibus evidence (running → ended now, past → `409`); scheduled periods enqueue delayed search re-syncs at each boundary; `price_history` records the effective price (also on archived → active); category deletion re-indexes linked products; category aliases stay inside their store tree; EXIF orientation applied to uploads; draft deletion removes media blobs. The category, multi-store and EXIF fixes are covered by the automated tests in step R1 (`crates/cuppedo-core/tests/sprint3_review_fixes.rs`, `media::tests::applies_exif_orientation_before_encoding`).
+
+R1. **Rerun the full gate** (Terminal B):
+   ```bash
+   git checkout sprint/3-catalog-search && git pull --ff-only && DATABASE_URL="postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo" ./scripts/check-all.sh
+   ```
+   ✅ Ends with `ALL DEFINITION-OF-DONE CHECKS PASSED.`
+
+R2. **Start a fresh stack** (Terminal A — keep open):
+   ```bash
+   npm run dev -- --fresh
+   ```
+   ✅ Same summary as step 2.
+
+R3. **Log in as `super_admin`** (Terminal B):
+   ```bash
+   curl -s -o /dev/null -w 'owner login: %{http_code}\n' -c /tmp/cuppedo-s3-owner.cookies -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' -d '{"email":"owner@cuppedo.local","password":"OwnerPassword!2026"}' http://127.0.0.1:8090/api/admin/v1/auth/login
+   ```
+   ✅ `owner login: 200`.
+
+R4. **A past promotion on a published product cannot be deleted** (Terminal B):
+   ```bash
+   curl -s -w '\npast promo delete: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-owner.cookies -X DELETE -H 'X-Cuppedo-Client: manual-test' "http://127.0.0.1:8090/api/admin/v1/products/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT id FROM products WHERE sku='CUP-CARE-004'")/promotions/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT pr.id FROM product_promotions pr JOIN products p ON p.id=pr.product_id WHERE p.sku='CUP-CARE-004' AND upper(pr.valid_period) < now()")"
+   ```
+   ✅ Problem JSON with `"type":"urn:cuppedo:error:promotion_period_locked"`, then `past promo delete: HTTP 409`.
+
+R5. **A scheduled promotion enqueues one delayed search job at its start and one at its end, and can still be deleted** (Terminal B):
+   ```bash
+   curl -s -o /dev/null -w 'create future promo: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-owner.cookies -X POST -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' -d "$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT json_build_object('channel_id',(SELECT id FROM channels LIMIT 1),'currency_code','EUR','tax_included',true,'promotional_price','15.00','valid_from',to_char((now()+interval '20 days') AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'),'valid_to',to_char((now()+interval '25 days') AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'))")" "http://127.0.0.1:8090/api/admin/v1/products/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT id FROM products WHERE sku='CUP-HOODIE-001'")/promotions"
+   psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -c "SELECT job_type, run_at::date - now()::date AS in_days FROM async_jobs WHERE status='pending' AND run_at > now() ORDER BY run_at"
+   curl -s -o /dev/null -w 'future promo delete: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-owner.cookies -X DELETE -H 'X-Cuppedo-Client: manual-test' "http://127.0.0.1:8090/api/admin/v1/products/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT id FROM products WHERE sku='CUP-HOODIE-001'")/promotions/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT pr.id FROM product_promotions pr JOIN products p ON p.id=pr.product_id WHERE p.sku='CUP-HOODIE-001' AND lower(pr.valid_period) > now()")"
+   ```
+   ✅ `create future promo: HTTP 201`, two `search.upsert_product` rows with `in_days` = `20` and `25`, then `future promo delete: HTTP 204`.
+
+R6. **Ending a running promotion keeps it as evidence** (Terminal B):
+   ```bash
+   curl -s -o /dev/null -w 'running promo end: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-owner.cookies -X DELETE -H 'X-Cuppedo-Client: manual-test' "http://127.0.0.1:8090/api/admin/v1/products/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT id FROM products WHERE sku='CUP-CARE-004'")/promotions/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT pr.id FROM product_promotions pr JOIN products p ON p.id=pr.product_id WHERE p.sku='CUP-CARE-004' AND pr.valid_period @> now()")"
+   psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -c "SELECT p.sku, pr.promotional_price, upper(pr.valid_period) <= now() AS ended FROM product_promotions pr JOIN products p ON p.id=pr.product_id ORDER BY p.sku, lower(pr.valid_period)"
+   ```
+   ✅ `running promo end: HTTP 204`; the table still lists both `CUP-CARE-004` rows (`12.0000` and `11.0000`, `ended = t`) and `CUP-SHOE-002 | 79.0000 | f`.
+
+R7. **Deleting a draft product removes its uploaded media files** (Terminal B):
+   ```bash
+   python3 -c 'import zlib,struct; raw=b"".join(b"\x00"+b"\xff\x00\x00\xff"*4 for _ in range(4)); chunk=lambda t,d: struct.pack(">I",len(d))+t+d+struct.pack(">I",zlib.crc32(t+d)&0xffffffff); png=b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",4,4,8,6,0,0,0))+chunk(b"IDAT",zlib.compress(raw))+chunk(b"IEND",b""); open("/tmp/cuppedo-s3-test.png","wb").write(png)'
+   ( set -e
+     ID=$(curl -s -b /tmp/cuppedo-s3-owner.cookies -X POST -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' -d "$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT json_build_object('sku','CUP-TEST-MEDIA-DRAFT','attribute_set_id',(SELECT id FROM attribute_sets WHERE code='default'),'tax_class_id',(SELECT id FROM tax_classes WHERE code='product_standard'),'status','draft')")" http://127.0.0.1:8090/api/admin/v1/products | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')
+     curl -s -o /dev/null -w "upload: HTTP %{http_code}\n" -b /tmp/cuppedo-s3-owner.cookies -X POST -H 'X-Cuppedo-Client: manual-test' -F 'file=@/tmp/cuppedo-s3-test.png' -F 'role=main' "http://127.0.0.1:8090/api/admin/v1/products/${ID}/media"
+     echo "files before delete: $(ls .cuppedo-dev/media/products/${ID} | wc -l)"
+     curl -s -o /dev/null -w "delete draft: HTTP %{http_code}\n" -b /tmp/cuppedo-s3-owner.cookies -X DELETE -H 'X-Cuppedo-Client: manual-test' "http://127.0.0.1:8090/api/admin/v1/products/${ID}"
+     echo "files after delete: $(ls .cuppedo-dev/media/products/${ID} 2>/dev/null | wc -l)"
+   )
+   ```
+   ✅ `upload: HTTP 201`, `files before delete: 1`, `delete draft: HTTP 204`, `files after delete: 0`.
+
+R8. **Admin UI shows the evidence rule** (browser):
+   - Open `http://127.0.0.1:8090/admin/`, log in as `owner@cuppedo.local` / `OwnerPassword!2026`, open **Produits** → `CUP-SHOE-002` → tab **Prix, Promos & Omnibus**.
+   ✅ The running `79.00` promotion shows a **Terminer maintenant** button, and the open-ended base price row shows **Terminer maintenant** too. Open `CUP-CARE-004`: both ended promotions show **Conservé (preuve Omnibus)** with no button.
+
+R9. **Stop and clean up**: press `Ctrl+C` in Terminal A, then run:
+   ```bash
+   rm -f /tmp/cuppedo-s3-owner.cookies /tmp/cuppedo-s3-test.png
+   ```
+   ✅ All processes exit and the temporary files are removed.

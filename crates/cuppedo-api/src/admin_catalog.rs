@@ -1317,7 +1317,8 @@ pub async fn delete_product(
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     let inst = format!("/api/admin/v1/products/{id}");
-    delete_draft_product(&state.db, id)
+    let storage = state.registry.media_storage();
+    delete_draft_product(&state.db, storage.as_deref(), id)
         .await
         .map_err(|err| ApiError::from(err).with_instance(&inst))?;
     tracing::info!(
@@ -1413,9 +1414,10 @@ pub async fn post_product_price(
         ("price_id" = Uuid, Path, description = "Price UUID"),
     ),
     responses(
-        (status = 204, description = "Price deleted"),
+        (status = 204, description = "Price deleted (not started yet or draft product) or ended now (currently in effect)"),
         (status = 401, description = "Authentication required", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Price not found", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Past price period kept as Omnibus evidence (`price_period_locked`)", body = ProblemDetails, content_type = "application/problem+json"),
     )
 )]
 pub async fn delete_product_price_handler(
@@ -1509,9 +1511,10 @@ pub async fn post_product_promotion(
         ("promotion_id" = Uuid, Path, description = "Promotion UUID"),
     ),
     responses(
-        (status = 204, description = "Promotion deleted"),
+        (status = 204, description = "Promotion deleted (not started yet or draft product) or ended now (currently in effect)"),
         (status = 401, description = "Authentication required", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Promotion not found", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Past promotion period kept as Omnibus evidence (`promotion_period_locked`)", body = ProblemDetails, content_type = "application/problem+json"),
     )
 )]
 pub async fn delete_product_promotion_handler(
