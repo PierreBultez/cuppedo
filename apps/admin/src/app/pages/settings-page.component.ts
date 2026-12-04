@@ -48,6 +48,9 @@ export interface DeclarativeFieldModel {
   scopeEditable: boolean;
   min: number | null;
   max: number | null;
+  /** Hydration snapshot: only fields that differ from it are sent on save. */
+  initialInherit: boolean;
+  initialPayload: string;
 }
 
 interface DeclarativeSettingsFormModel {
@@ -127,6 +130,16 @@ function serializeNonSecretToText(fieldType: ConfigFieldType, value: unknown): s
         >
           {{ saveError() }}
         </div>
+      }
+      @if (!canWriteConfig()) {
+        <p
+          role="note"
+          data-testid="settings-read-only"
+          class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
+        >
+          Lecture seule : votre rôle ({{ auth.admin()?.role_code }}) ne permet pas de modifier la
+          configuration.
+        </p>
       }
 
       @if (schemaResource.isLoading() || valuesResource.isLoading()) {
@@ -233,7 +246,7 @@ function serializeNonSecretToText(fieldType: ConfigFieldType, value: unknown): s
                       <p class="text-xs text-slate-500">{{ entry.description }}</p>
                     }
 
-                    @let fieldDisabled = !group.editableAtCurrentScope || entry.inherit;
+                    @let fieldDisabled = !canWriteConfig() || !group.editableAtCurrentScope || entry.inherit;
 
                     @switch (entry.fieldType) {
                       @case ('boolean') {
@@ -352,12 +365,6 @@ function serializeNonSecretToText(fieldType: ConfigFieldType, value: unknown): s
           <mat-divider />
 
           <div class="flex items-center justify-end gap-3">
-            @if (!canWriteConfig()) {
-              <p class="text-sm text-slate-600" role="note" data-testid="settings-read-only">
-                Lecture seule : votre rôle ({{ auth.admin()?.role_code }}) ne permet pas de modifier
-                la configuration.
-              </p>
-            }
             <button
               mat-flat-button
               color="primary"
@@ -404,11 +411,14 @@ export class SettingsPageComponent {
     (schemaPath) => {
       applyEach(schemaPath.entries, (entry) => {
         disabled(entry.textValue, {
-          when: ({ valueOf }) => !valueOf(entry.scopeEditable) || valueOf(entry.inherit),
+          when: ({ valueOf }) =>
+            !this.canWriteConfig() || !valueOf(entry.scopeEditable) || valueOf(entry.inherit),
         });
         disabled(entry.boolValue, {
-          when: ({ valueOf }) => !valueOf(entry.scopeEditable) || valueOf(entry.inherit),
+          when: ({ valueOf }) =>
+            !this.canWriteConfig() || !valueOf(entry.scopeEditable) || valueOf(entry.inherit),
         });
+        disabled(entry.inherit, { when: () => !this.canWriteConfig() });
 
         validate(entry.textValue, ({ value, valueOf }) => {
           const scopeEditable = valueOf(entry.scopeEditable);
@@ -549,7 +559,9 @@ export class SettingsPageComponent {
           const isSecret = field.field_type === 'secret';
           const effectiveVal = resolved?.value ?? field.default_value;
 
-          entries.push({
+          const inherit =
+            selectedScope.scopeType === 'global' ? false : (resolved?.is_inherited ?? true);
+          const entry: DeclarativeFieldModel = {
             key,
             moduleId: section.module_id,
             sectionId: section.section_id,
@@ -562,10 +574,7 @@ export class SettingsPageComponent {
             multiValue: Array.isArray(effectiveVal)
               ? effectiveVal.filter((x): x is string => typeof x === 'string')
               : [],
-            inherit:
-              selectedScope.scopeType === 'global'
-                ? false
-                : (resolved?.is_inherited ?? true),
+            inherit,
             required: field.required ?? false,
             isSecret,
             secretConfigured: resolved?.secret_configured ?? false,
@@ -573,7 +582,11 @@ export class SettingsPageComponent {
             scopeEditable: editable,
             min: field.min ?? null,
             max: field.max ?? null,
-          });
+            initialInherit: inherit,
+            initialPayload: '',
+          };
+          entry.initialPayload = isSecret ? '' : this.payloadFingerprint(entry);
+          entries.push(entry);
         }
       }
 
@@ -647,11 +660,10 @@ export class SettingsPageComponent {
         continue;
       }
       if (entry.inherit) {
-        updates.push({
-          module_id: entry.moduleId,
-          path: entry.path,
-          inherit: true,
-        });
+        // Only reset overrides that actually exist at this scope.
+        if (!entry.initialInherit) {
+          updates.push({ module_id: entry.moduleId, path: entry.path, inherit: true });
+        }
         continue;
       }
 
@@ -669,13 +681,23 @@ export class SettingsPageComponent {
         continue;
       }
 
-      const rawValue = this.extractPayloadValue(entry);
+      // Never persist untouched values: an unchanged default or inherited value must keep
+      // following its source (startup config, parent scope) instead of being frozen here.
+      if (!entry.initialInherit && this.payloadFingerprint(entry) === entry.initialPayload) {
+        continue;
+      }
       updates.push({
         module_id: entry.moduleId,
         path: entry.path,
-        value: rawValue,
+        value: this.extractPayloadValue(entry),
         inherit: false,
       });
+    }
+
+    if (updates.length === 0) {
+      this.saveError.set(null);
+      this.saveMessage.set(`Aucune modification à enregistrer pour le scope ${scope.label}.`);
+      return;
     }
 
     this.saving.set(true);
@@ -702,6 +724,15 @@ export class SettingsPageComponent {
       }
     } finally {
       this.saving.set(false);
+    }
+  }
+
+  private payloadFingerprint(entry: DeclarativeFieldModel): string {
+    try {
+      return JSON.stringify(this.extractPayloadValue(entry)) ?? '';
+    } catch {
+      // Invalid JSON table text: always treated as a change (validation blocks submission).
+      return `invalid:${entry.textValue}`;
     }
   }
 

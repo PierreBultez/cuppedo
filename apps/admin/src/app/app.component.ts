@@ -15,7 +15,7 @@ import { AdminScopeService } from './core/admin-scope.service';
   selector: 'cup-admin-root',
   imports: [MatToolbarModule, MatButtonModule, RouterLink, RouterLinkActive, RouterOutlet],
   template: `
-    <mat-toolbar color="primary" class="flex flex-wrap items-center justify-between gap-4 px-6">
+    <mat-toolbar class="cup-admin-toolbar flex flex-wrap items-center justify-between gap-4 px-6">
       <div class="flex items-center gap-6">
         <a routerLink="/orders" class="text-lg font-bold tracking-tight text-inherit no-underline">
           Cuppedo Admin
