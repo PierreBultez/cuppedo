@@ -8,7 +8,7 @@ Cuppedo runs **100% natively** without Docker.
 - **Cargo tools**: `cargo-deny` (`cargo install --locked cargo-deny`), `sqlx-cli` (`cargo install --locked sqlx-cli --no-default-features --features postgres,rustls,sqlx-toml`)
 - **PostgreSQL**: `18+` (with `ltree`, `pg_trgm`, and `btree_gist` — bundled in standard `postgresql-18`)
 - **Meilisearch Community Edition** (MIT, native Rust binary — required starting Sprint 3; never use the Enterprise binary)
-- **Node.js**: `22+` and `npm` (for Orval 8 SDK generation, TypeScript `~6.0`, `@cuppedo/admin-sdk`, Angular v22 SSR storefront & Material Admin)
+- **Node.js**: `22+` and `npm` (for Orval 8 SDK generation, TypeScript `~6.0`, `@cuppedo/admin-sdk`, Angular v22 SSR storefront & Material Admin). CI installs with **npm 10** (Node 22): if you use npm 11+ locally, resync the lockfile with `npm run lock:sync` after changing dependencies (`./scripts/check-all.sh` verifies it via `npm run lock:check`).
 
 ## 2. Provision Native PostgreSQL 18+
 
@@ -57,6 +57,12 @@ CUPPEDO_ADMIN_PASSWORD="ChangeMeStrongPassword!2026" \
     --role super_admin \
     --if-not-exists
 ```
+
+> **Roles (until P2 RBAC)**: `super_admin` and `admin` have full access. `operator` handles day-to-day
+> order operations (list, view, confirm bank transfer, cancel) but has **read-only** access to module
+> configuration (`PUT /api/admin/v1/config/values` returns `403 urn:cuppedo:error:insufficient_role`).
+> Logins, configuration changes (fields only, never values), bank-transfer confirmations and
+> cancellations are logged on the `cuppedo::audit` tracing target.
 
 ## 4. Run Cuppedo Locally
 

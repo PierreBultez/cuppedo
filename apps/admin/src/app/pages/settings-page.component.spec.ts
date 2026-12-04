@@ -1,8 +1,10 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
+import { AdminAuthService } from '../core/admin-auth.service';
 import { AdminScopeService } from '../core/admin-scope.service';
 import { SettingsPageComponent } from './settings-page.component';
 
@@ -61,11 +63,18 @@ const MOCK_SCHEMA = {
 describe('SettingsPageComponent (Declarative Signal Forms renderer)', () => {
   let httpMock: HttpTestingController;
   let scopeService: AdminScopeService;
+  const adminSignal = signal<{ role_code: string } | null>({ role_code: 'super_admin' });
 
   beforeEach(async () => {
+    adminSignal.set({ role_code: 'super_admin' });
     await TestBed.configureTestingModule({
       imports: [SettingsPageComponent],
-      providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: AdminAuthService, useValue: { admin: adminSignal } },
+      ],
     }).compileComponents();
 
     httpMock = TestBed.inject(HttpTestingController);
@@ -249,5 +258,22 @@ describe('SettingsPageComponent (Declarative Signal Forms renderer)', () => {
     expect(el.textContent).toContain('Lecture seule sur le scope channel');
     const sourceBadge = el.querySelector('[data-testid="source-bank_transfer-expiration_days"]');
     expect(sourceBadge?.textContent?.trim()).toBe('Hérité de Global');
+  });
+  it('renders configuration read-only for the operator role', async () => {
+    adminSignal.set({ role_code: 'operator' });
+    const fixture = TestBed.createComponent(SettingsPageComponent);
+    fixture.detectChanges();
+
+    httpMock.expectOne('/api/admin/v1/config/schema').flush(MOCK_SCHEMA);
+    httpMock
+      .expectOne('/api/admin/v1/config/values?scope_type=global')
+      .flush({ scope_type: 'global', values: [] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const el: HTMLElement = fixture.nativeElement;
+    expect(el.querySelector('[data-testid="settings-read-only"]')).not.toBeNull();
+    const submit = el.querySelector<HTMLButtonElement>('button[type="submit"]');
+    expect(submit?.disabled).toBe(true);
   });
 });

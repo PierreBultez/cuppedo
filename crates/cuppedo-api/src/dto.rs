@@ -348,9 +348,8 @@ pub struct CartDto {
     pub grand_total: Money,
     pub grand_total_display: String,
     pub tax_breakdown: Vec<TaxBreakdownEntryDto>,
-    #[serde(default)]
-    #[schema(value_type = Object)]
-    pub extension_data: serde_json::Value,
+    // `extension_data` is intentionally NOT exposed on the public Storefront cart: modules may
+    // store internal data there (fraud scores, ERP ids…). It stays server-side / Admin-only.
     #[schema(format = DateTime)]
     pub expires_at: String,
 }
@@ -379,7 +378,6 @@ impl From<CartView> for CartDto {
             grand_total: v.grand_total,
             grand_total_display: v.grand_total_display,
             tax_breakdown: v.tax_breakdown.into_iter().map(Into::into).collect(),
-            extension_data: v.extension_data,
             expires_at: format_rfc3339(v.expires_at),
         }
     }

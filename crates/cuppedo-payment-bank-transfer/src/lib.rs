@@ -201,62 +201,47 @@ impl BankTransferProvider {
         let scope = Scope::Channel(channel_id);
         let mut cfg = self.config.clone();
 
-        if let Some(val) = resolver
-            .get_value(scope, BANK_TRANSFER_CODE, "enabled")
-            .await?
-            && let Some(b) = val.as_bool()
-        {
+        // Only EXPLICIT rows stored in `config_values` override the startup configuration
+        // (env / demo mode). Schema defaults never silently replace startup values.
+        let explicit = resolver
+            .get_module_values(scope, BANK_TRANSFER_CODE)
+            .await?;
+        let text = |path: &str| {
+            explicit
+                .get(path)
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+
+        if let Some(b) = explicit.get("enabled").and_then(serde_json::Value::as_bool) {
             cfg.enabled = b;
         }
-        if let Some(val) = resolver
-            .get_value(scope, BANK_TRANSFER_CODE, "title")
-            .await?
-            && let Some(s) = val.as_str()
-            && !s.trim().is_empty()
-        {
-            cfg.title = s.to_owned();
+        if let Some(v) = text("title") {
+            cfg.title = v;
         }
-        if let Some(val) = resolver
-            .get_value(scope, BANK_TRANSFER_CODE, "account_holder")
-            .await?
-            && let Some(s) = val.as_str()
-            && !s.trim().is_empty()
-        {
-            cfg.account_holder = s.to_owned();
+        if let Some(v) = text("account_holder") {
+            cfg.account_holder = v;
         }
-        if let Some(val) = resolver
-            .get_value(scope, BANK_TRANSFER_CODE, "bank_name")
-            .await?
-            && let Some(s) = val.as_str()
+        if let Some(v) = explicit
+            .get("bank_name")
+            .and_then(serde_json::Value::as_str)
         {
-            cfg.bank_name = s.to_owned();
+            cfg.bank_name = v.to_owned();
         }
-        if let Some(val) = resolver
-            .get_value(scope, BANK_TRANSFER_CODE, "iban")
-            .await?
-            && let Some(s) = val.as_str()
-            && !s.trim().is_empty()
-        {
-            cfg.iban = s.to_owned();
+        if let Some(v) = text("iban") {
+            cfg.iban = v;
         }
-        if let Some(val) = resolver.get_value(scope, BANK_TRANSFER_CODE, "bic").await?
-            && let Some(s) = val.as_str()
-            && !s.trim().is_empty()
-        {
-            cfg.bic = s.to_owned();
+        if let Some(v) = text("bic") {
+            cfg.bic = v;
         }
-        if let Some(val) = resolver
-            .get_value(scope, BANK_TRANSFER_CODE, "instructions_i18n")
-            .await?
-            && let Some(s) = val.as_str()
-            && !s.trim().is_empty()
-        {
-            cfg.instructions_i18n = s.to_owned();
+        if let Some(v) = text("instructions_i18n") {
+            cfg.instructions_i18n = v;
         }
-        if let Some(val) = resolver
-            .get_value(scope, BANK_TRANSFER_CODE, "expiration_days")
-            .await?
-            && let Some(days) = val.as_i64()
+        if let Some(days) = explicit
+            .get("expiration_days")
+            .and_then(serde_json::Value::as_i64)
         {
             cfg.expiration_days = days;
         }
@@ -265,7 +250,35 @@ impl BankTransferProvider {
         Ok(cfg)
     }
 
-    /// Return the declarative [`ConfigSectionSchema`] rendered by the Admin UI.
+    /// Declarative schema whose `default_value`s mirror the effective startup configuration
+    /// (env vars / demo mode), so the Admin UI "default" badge and any default-based resolution
+    /// always match what checkout actually uses when no explicit override exists.
+    #[must_use]
+    pub fn config_section_schema_with_defaults(
+        startup: &BankTransferConfig,
+    ) -> ConfigSectionSchema {
+        let mut schema = Self::config_section_schema();
+        let non_empty = |v: &str| {
+            let t = v.trim();
+            (!t.is_empty()).then(|| json!(t))
+        };
+        for field in &mut schema.fields {
+            field.default_value = match field.path.as_str() {
+                "enabled" => Some(json!(startup.enabled)),
+                "title" => non_empty(&startup.title),
+                "account_holder" => non_empty(&startup.account_holder),
+                "bank_name" => non_empty(&startup.bank_name),
+                "iban" => non_empty(&startup.iban),
+                "bic" => non_empty(&startup.bic),
+                "instructions_i18n" => non_empty(&startup.instructions_i18n),
+                "expiration_days" => Some(json!(startup.expiration_days)),
+                _ => field.default_value.take(),
+            };
+        }
+        schema
+    }
+
+    /// Return the declarative [`ConfigSectionSchema`] with specification defaults (`§5.1`).
     #[must_use]
     pub fn config_section_schema() -> ConfigSectionSchema {
         ConfigSectionSchema {
@@ -393,7 +406,7 @@ impl CuppedoModule for BankTransferProvider {
     }
 
     fn config_sections(&self) -> Vec<ConfigSectionSchema> {
-        vec![Self::config_section_schema()]
+        vec![Self::config_section_schema_with_defaults(&self.config)]
     }
 }
 
@@ -509,6 +522,19 @@ mod tests {
                 .map(|(_, v)| v.clone()))
         }
 
+        async fn get_module_values(
+            &self,
+            _scope: Scope,
+            module_id: &str,
+        ) -> Result<BTreeMap<String, serde_json::Value>, CuppedoError> {
+            Ok(self
+                .0
+                .iter()
+                .filter(|((m, _), _)| *m == module_id)
+                .map(|((_, p), v)| ((*p).to_owned(), v.clone()))
+                .collect())
+        }
+
         async fn get_secret(
             &self,
             _scope: Scope,
@@ -607,5 +633,34 @@ mod tests {
         assert_eq!(wire.amount_display, "89.90");
         assert_eq!(wire.currency, "EUR");
         assert_eq!(wire.iban, "FR7630001007941234567890185");
+    }
+
+    #[tokio::test]
+    async fn startup_config_wins_over_schema_defaults_without_explicit_overrides() {
+        let mut startup = BankTransferConfig::demo_defaults();
+        startup.expiration_days = 14;
+        let provider = BankTransferProvider::new(startup.clone())
+            .unwrap()
+            .with_config_resolver(Arc::new(MapConfigResolver(BTreeMap::new())));
+
+        let effective = provider
+            .resolve_config_for_channel(Uuid::now_v7())
+            .await
+            .unwrap();
+        assert_eq!(effective.title, startup.title);
+        assert_eq!(effective.instructions_i18n, startup.instructions_i18n);
+        assert_eq!(effective.expiration_days, 14);
+
+        // Admin UI defaults mirror the startup configuration as well.
+        let schema = &provider.config_sections()[0];
+        let default_of = |path: &str| {
+            schema
+                .fields
+                .iter()
+                .find(|f| f.path == path)
+                .and_then(|f| f.default_value.clone())
+        };
+        assert_eq!(default_of("title"), Some(json!(startup.title)));
+        assert_eq!(default_of("expiration_days"), Some(json!(14)));
     }
 }

@@ -129,11 +129,13 @@ export class LoginPageComponent {
           this.errorMessage.set(
             String(
               err.error?.detail ??
-                'Compte temporairement verrouillé ou trop de tentatives. Réessayez plus tard.',
+                'Trop de tentatives de connexion depuis votre adresse. Réessayez dans une minute.',
             ),
           );
         } else if (err.status === 401) {
-          this.errorMessage.set('Identifiants invalides. Vérifiez votre e-mail et mot de passe.');
+          this.errorMessage.set(
+            'Identifiants invalides ou compte temporairement verrouillé après plusieurs échecs. Vérifiez vos identifiants ou réessayez dans 15 minutes.',
+          );
         } else if (err.error?.detail) {
           this.errorMessage.set(String(err.error.detail));
         } else {

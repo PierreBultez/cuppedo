@@ -8,7 +8,7 @@ import {
 import { provideRouter, withComponentInputBinding } from '@angular/router';
 
 import { routes } from './app.routes';
-import { apiOriginInterceptor, cartTokenInterceptor } from './core/api-origin';
+import { apiOriginInterceptor, cartTokenInterceptor, forwardedForInterceptor } from './core/api-origin';
 
 export const appConfig: ApplicationConfig = {
   providers: [
@@ -22,7 +22,7 @@ export const appConfig: ApplicationConfig = {
     ),
     provideHttpClient(
       withFetch(),
-      withInterceptors([apiOriginInterceptor, cartTokenInterceptor]),
+      withInterceptors([apiOriginInterceptor, cartTokenInterceptor, forwardedForInterceptor]),
     ),
   ],
 };

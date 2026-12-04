@@ -35,13 +35,27 @@ pub trait CuppedoModule: Send + Sync {
 /// multi-scope settings (`Store -> Channel -> Global -> Rust schema default`).
 #[async_trait]
 pub trait ConfigResolver: Send + Sync {
-    /// Resolve a non-secret configuration value for the given scope.
+    /// Resolve a non-secret configuration value for the given scope, falling back to the
+    /// field's schema `default_value` when no explicit row exists.
     async fn get_value(
         &self,
         scope: Scope,
         module_id: &str,
         path: &str,
     ) -> Result<Option<serde_json::Value>, CuppedoError>;
+
+    /// Return only the EXPLICIT non-secret values stored for `module_id`, resolved with
+    /// `Store -> Channel -> Global` precedence, keyed by field path.
+    ///
+    /// Unlike [`Self::get_value`], schema `default_value`s are NEVER included: modules holding a
+    /// startup configuration (env vars, demo mode) must layer these explicit overrides on top of
+    /// it rather than letting schema defaults silently replace it. Implementations should resolve
+    /// the whole module in a single round-trip.
+    async fn get_module_values(
+        &self,
+        scope: Scope,
+        module_id: &str,
+    ) -> Result<std::collections::BTreeMap<String, serde_json::Value>, CuppedoError>;
 
     /// Resolve and decrypt a `Secret` configuration value for the given scope.
     async fn get_secret(
@@ -318,6 +332,11 @@ impl CartHookContext {
 }
 
 /// Lifecycle hook invoked during cart recalculation.
+///
+/// **Contract**: hooks run INSIDE the cart's SQL transaction (row lock + pooled connection held),
+/// so they MUST be pure in-memory logic: no HTTP, SMTP, file, or database I/O. The core enforces a
+/// 2-second timeout and rejects writes outside `extension_data[<hook id>]` (use
+/// `ctx.set_module_data(self.id(), …)`). Defer any external work to an [`OrderEventSubscriber`].
 #[async_trait]
 pub trait CartHook: Send + Sync {
     fn id(&self) -> &'static str;
@@ -356,6 +375,11 @@ impl CheckoutHookContext {
 }
 
 /// Lifecycle hook invoked during checkout validation before Phase 1 commits the order.
+///
+/// **Contract**: runs INSIDE `PlaceOrder` Phase 1 (cart row lock held, before stock reservation),
+/// so it MUST NOT perform external I/O (AGENTS.md: never call external APIs inside a SQL
+/// transaction). The core enforces a 2-second timeout and namespacing on
+/// `extension_data[<hook id>]`. External calls belong in an [`OrderEventSubscriber`].
 #[async_trait]
 pub trait CheckoutHook: Send + Sync {
     fn id(&self) -> &'static str;
@@ -411,6 +435,10 @@ pub struct OrderEvent {
 }
 
 /// Subscriber invoked asynchronously on domain order events from the `SKIP LOCKED` worker.
+///
+/// **Delivery is at-least-once**: if any subscriber fails (or the worker crashes mid-job), the
+/// event is redelivered to EVERY subscriber on retry. Implementations MUST be idempotent, e.g. by
+/// deduplicating on `(order_id, kind)` before sending an email or calling an external system.
 #[async_trait]
 pub trait OrderEventSubscriber: Send + Sync {
     fn id(&self) -> &'static str;

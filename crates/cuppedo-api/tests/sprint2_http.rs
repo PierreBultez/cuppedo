@@ -603,3 +603,166 @@ async fn trusted_proxy_rate_limiter_ignores_forged_xff_from_untrusted_peer(pool:
         );
     }
 }
+
+/// Review regression: `operator` can read configuration but MUST NOT change it (e.g. the IBAN),
+/// and the Admin static bundle is served with anti-clickjacking headers.
+#[sqlx::test(migrator = "cuppedo_core::MIGRATOR")]
+async fn operator_role_is_read_only_on_configuration(pool: PgPool) {
+    install_demo_data(&pool).await.expect("demo install");
+    let app_pool = connect_as_cuppedo_app(&pool).await;
+
+    create_admin_user(
+        &app_pool,
+        &CreateAdminInput {
+            email: "ops@cuppedo.example".to_owned(),
+            password: "OperatorPassword!2026".to_owned(),
+            first_name: "Ops".to_owned(),
+            last_name: "Desk".to_owned(),
+            role_code: "operator".to_owned(),
+        },
+    )
+    .await
+    .expect("create operator");
+
+    let bt_base = BankTransferProvider::demo();
+    let schemas = bt_base.config_sections();
+    let config_service = Arc::new(
+        ConfigService::new(app_pool.clone(), MasterKey::generate(), schemas)
+            .expect("config service"),
+    );
+    let bt = Arc::new(bt_base.with_config_resolver(config_service.clone()));
+    let registry = Arc::new(
+        CuppedoBuilder::new()
+            .register_module(bt.clone())
+            .register_payment_provider(bt)
+            .build()
+            .expect("registry"),
+    );
+
+    let tmp_dir =
+        std::env::temp_dir().join(format!("cuppedo-admin-static-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&tmp_dir).expect("mkdir tmp static");
+    std::fs::write(tmp_dir.join("index.html"), "<!doctype html><html></html>")
+        .expect("write index.html");
+
+    let state = AppState::new(
+        app_pool.clone(),
+        registry,
+        config_service,
+        AppStateConfig {
+            demo_mode: true,
+            trusted_proxies: TrustedProxies::parse("127.0.0.1/32,::1/128").unwrap(),
+            ..AppStateConfig::default()
+        },
+    );
+    let app = build_app_router(state, &[], Some(tmp_dir.clone()));
+    let local = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
+    let resp_login = app
+        .clone()
+        .oneshot(with_peer(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/admin/v1/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(CSRF_CLIENT_HEADER, "cuppedo-admin")
+                .body(Body::from(
+                    json!({ "email": "ops@cuppedo.example", "password": "OperatorPassword!2026" })
+                        .to_string(),
+                ))
+                .unwrap(),
+            local,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_login.status(), StatusCode::OK);
+    let cookie_pair = resp_login
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+
+    // Reading configuration is allowed.
+    let resp_get = app
+        .clone()
+        .oneshot(with_peer(
+            Request::builder()
+                .uri("/api/admin/v1/config/values?scope_type=global")
+                .header(header::COOKIE, &cookie_pair)
+                .body(Body::empty())
+                .unwrap(),
+            local,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_get.status(), StatusCode::OK);
+
+    // Changing the IBAN is forbidden for operators.
+    let resp_put = app
+        .clone()
+        .oneshot(with_peer(
+            Request::builder()
+                .method(Method::PUT)
+                .uri("/api/admin/v1/config/values")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &cookie_pair)
+                .header(CSRF_CLIENT_HEADER, "cuppedo-admin")
+                .body(Body::from(
+                    json!({
+                        "scope_type": "global",
+                        "updates": [
+                            { "module_id": "bank_transfer", "path": "iban", "value": "FR7630001007941234567890185" }
+                        ]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+            local,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_put.status(), StatusCode::FORBIDDEN);
+    let problem: ProblemDetails =
+        serde_json::from_slice(&to_bytes(resp_put.into_body(), 16 * 1024).await.unwrap()).unwrap();
+    assert_eq!(problem.problem_type, "urn:cuppedo:error:insufficient_role");
+
+    let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM config_values")
+        .fetch_one(&app_pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        stored, 0,
+        "no configuration row may be written by an operator"
+    );
+
+    // Admin SPA HTML cannot be framed by another origin.
+    let resp_html = app
+        .oneshot(with_peer(
+            Request::builder()
+                .uri("/admin/")
+                .body(Body::empty())
+                .unwrap(),
+            local,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_html.status(), StatusCode::OK);
+    assert_eq!(
+        resp_html.headers().get(header::X_FRAME_OPTIONS).unwrap(),
+        "DENY"
+    );
+    assert_eq!(
+        resp_html
+            .headers()
+            .get(header::CONTENT_SECURITY_POLICY)
+            .unwrap(),
+        "frame-ancestors 'none'"
+    );
+
+    std::fs::remove_dir_all(&tmp_dir).ok();
+}

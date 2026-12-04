@@ -155,12 +155,23 @@ pub struct IpRateLimiter {
 impl IpRateLimiter {
     #[must_use]
     pub fn new(max_requests: u32, window: Duration) -> Self {
+        Self::with_capacity(max_requests, window, 16_384)
+    }
+
+    /// Limiter tracking at most `max_tracked_ips` distinct IPs (memory bound).
+    #[must_use]
+    pub fn with_capacity(max_requests: u32, window: Duration, max_tracked_ips: usize) -> Self {
         Self {
             max_requests: max_requests.max(1),
             window,
-            max_tracked_ips: 16_384,
+            max_tracked_ips: max_tracked_ips.max(8),
             buckets: Mutex::new(HashMap::new()),
         }
+    }
+
+    #[cfg(test)]
+    fn tracked_ips(&self) -> usize {
+        self.buckets.lock().map(|m| m.len()).unwrap_or(0)
     }
 
     /// Check and consume one request quota unit for `ip`.
@@ -173,8 +184,24 @@ impl IpRateLimiter {
             return Ok(());
         };
 
-        if map.len() >= self.max_tracked_ips {
+        if map.len() >= self.max_tracked_ips && !map.contains_key(&ip) {
             map.retain(|_, (_, started)| now.duration_since(*started) < self.window);
+            // Hard memory bound: if every tracked window is still active (e.g. a flood of
+            // distinct source IPs), evict the oldest windows instead of growing without limit.
+            if map.len() >= self.max_tracked_ips {
+                let excess = map.len() + 1 - self.max_tracked_ips;
+                let mut by_age: Vec<(IpAddr, Instant)> = map
+                    .iter()
+                    .map(|(ip, (_, started))| (*ip, *started))
+                    .collect();
+                by_age.sort_by_key(|(_, started)| *started);
+                for (old_ip, _) in by_age
+                    .into_iter()
+                    .take(excess.max(self.max_tracked_ips / 8))
+                {
+                    map.remove(&old_ip);
+                }
+            }
         }
 
         let entry = map.entry(ip).or_insert((0, now));
@@ -398,6 +425,16 @@ mod tests {
             trusted.extract_client_ip(local_proxy, Some("203.0.113.42, not-an-ip")),
             local_proxy
         );
+    }
+
+    #[test]
+    fn rate_limiter_memory_stays_bounded_under_ip_flood() {
+        let limiter = IpRateLimiter::with_capacity(5, Duration::from_secs(60), 64);
+        for i in 0..10_000_u32 {
+            let ip = IpAddr::V4(Ipv4Addr::from(0x0A00_0000 + i));
+            assert!(limiter.check(ip).is_ok());
+        }
+        assert!(limiter.tracked_ips() <= 64);
     }
 
     #[test]

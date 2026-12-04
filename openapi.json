@@ -286,7 +286,7 @@
             }
           },
           "403": {
-            "description": "Missing X-Cuppedo-Client anti-CSRF header",
+            "description": "Missing X-Cuppedo-Client anti-CSRF header, or role not allowed to change configuration",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1962,9 +1962,6 @@
           "expires_at": {
             "type": "string",
             "format": "date-time"
-          },
-          "extension_data": {
-            "type": "object"
           },
           "grand_total": {
             "$ref": "#/components/schemas/Money"

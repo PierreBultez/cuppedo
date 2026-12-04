@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT\n            id,\n            email,\n            password_hash,\n            first_name,\n            last_name,\n            role_code,\n            is_active,\n            failed_login_attempts,\n            locked_until,\n            last_login_at,\n            created_at,\n            now() AS \"db_now!\"\n        FROM admin_users\n        WHERE LOWER(email) = LOWER($1)\n        FOR UPDATE\n        ",
+  "query": "\n        SELECT\n            id,\n            email,\n            password_hash,\n            first_name,\n            last_name,\n            role_code,\n            is_active,\n            failed_login_attempts,\n            locked_until,\n            last_login_at,\n            created_at,\n            now() AS \"db_now!\"\n        FROM admin_users\n        WHERE id = $1\n        FOR UPDATE\n        ",
   "describe": {
     "columns": [
       {
@@ -133,7 +133,7 @@
     ],
     "parameters": {
       "Left": [
-        "Text"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -151,5 +151,5 @@
       null
     ]
   },
-  "hash": "bd90c90ac376c52b2a207aea0bc6f6548e103d28da34ca840be4a6d4faa171ee"
+  "hash": "a77b6c8c2cd4ed8c5968d99d20875fcd26c5c13dc11ece6980631532738d8ce3"
 }

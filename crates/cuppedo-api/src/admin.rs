@@ -12,9 +12,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use cuppedo_core::{
-    AdminOrderListFilter, ConfigValueUpdate, ConfirmBankTransferInput, authenticate_admin,
-    cancel_order, confirm_bank_transfer, get_admin_order_detail, list_admin_orders,
-    list_admin_scopes, revoke_admin_session,
+    AdminOrderListFilter, CONFIG_WRITE_ROLES, ConfigValueUpdate, ConfirmBankTransferInput,
+    authenticate_admin, can_write_config, cancel_order, confirm_bank_transfer,
+    get_admin_order_detail, list_admin_orders, list_admin_scopes, revoke_admin_session,
 };
 use cuppedo_types::{
     CuppedoError, FulfillmentStatus, OrderStatus, PaymentStatus, ProblemDetails, Scope, ScopeLevel,
@@ -278,16 +278,35 @@ pub async fn get_config_values(
     responses(
         (status = 200, description = "Updated resolved multi-scope configuration values", body = AdminConfigValuesResponseDto),
         (status = 401, description = "Authentication required", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 403, description = "Missing X-Cuppedo-Client anti-CSRF header", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Missing X-Cuppedo-Client anti-CSRF header, or role not allowed to change configuration", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Target channel or store not found", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Schema validation error", body = ProblemDetails, content_type = "application/problem+json"),
     )
 )]
 pub async fn put_config_values(
     State(state): State<AppState>,
-    _auth: AuthenticatedAdmin,
+    auth: AuthenticatedAdmin,
     Json(body): Json<UpdateAdminConfigValuesRequestDto>,
 ) -> Result<Json<AdminConfigValuesResponseDto>, ApiError> {
+    let admin = &auth.session.admin;
+    if !can_write_config(&admin.role_code) {
+        tracing::warn!(
+            target: "cuppedo::audit",
+            admin_id = %admin.id,
+            role = %admin.role_code,
+            "config update rejected: role is read-only for configuration"
+        );
+        return Err(ApiError::from(CuppedoError::ForbiddenCode {
+            code: "insufficient_role".to_owned(),
+            message: format!(
+                "role '{}' cannot change configuration (requires one of: {})",
+                admin.role_code,
+                CONFIG_WRITE_ROLES.join(", ")
+            ),
+        })
+        .with_instance("/api/admin/v1/config/values"));
+    }
+
     let scope = resolve_scope_params(body.scope_type, body.scope_id)
         .map_err(|err| ApiError::from(err).with_instance("/api/admin/v1/config/values"))?;
 
@@ -297,6 +316,32 @@ pub async fn put_config_values(
         .update_values(scope, &updates)
         .await
         .map_err(|err| ApiError::from(err).with_instance("/api/admin/v1/config/values"))?;
+
+    // Audit trail: WHO changed WHICH fields at WHICH scope (never the values: secrets and IBANs
+    // must not leak into logs).
+    let changed_fields: Vec<String> = updates
+        .iter()
+        .map(|u| {
+            format!(
+                "{}.{}{}",
+                u.module_id,
+                u.path,
+                if u.inherit {
+                    " (reset to inherited)"
+                } else {
+                    ""
+                }
+            )
+        })
+        .collect();
+    tracing::info!(
+        target: "cuppedo::audit",
+        admin_id = %admin.id,
+        scope_type = %scope.scope_type(),
+        scope_id = ?scope.id(),
+        fields = ?changed_fields,
+        "admin configuration updated"
+    );
 
     Ok(Json(AdminConfigValuesResponseDto {
         scope_type: scope.level(),
@@ -442,6 +487,12 @@ pub async fn post_confirm_bank_transfer(
             ApiError::from(err)
                 .with_instance(format!("/api/admin/v1/orders/{id}/confirm-bank-transfer"))
         })?;
+    tracing::info!(
+        target: "cuppedo::audit",
+        admin_id = %auth.session.admin.id,
+        order_id = %id,
+        "admin confirmed bank transfer"
+    );
 
     Ok(Json(detail.into()))
 }
@@ -481,6 +532,12 @@ pub async fn post_cancel_order(
     .map_err(|err| {
         ApiError::from(err).with_instance(format!("/api/admin/v1/orders/{id}/cancel"))
     })?;
+    tracing::info!(
+        target: "cuppedo::audit",
+        admin_id = %auth.session.admin.id,
+        order_id = %id,
+        "admin canceled order"
+    );
 
     Ok(Json(detail.into()))
 }

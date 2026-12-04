@@ -11,6 +11,7 @@ pub mod catalog;
 pub mod config;
 pub mod db;
 pub mod demo;
+pub mod hooks;
 pub mod orders;
 pub mod seed;
 pub mod tax;
@@ -18,9 +19,10 @@ pub mod worker;
 
 pub use auth::{
     ALLOWED_ADMIN_ROLES, AdminLoginResult, AdminUserView, AuthenticatedAdminSession,
-    CreateAdminInput, DEFAULT_ADMIN_SESSION_TTL_HOURS, LOCKOUT_DURATION_MINUTES,
-    MAX_FAILED_LOGIN_ATTEMPTS, MIN_ADMIN_PASSWORD_LEN, authenticate_admin, create_admin_user,
-    hash_password, revoke_admin_session, verify_admin_session, verify_password,
+    CONFIG_WRITE_ROLES, CreateAdminInput, DEFAULT_ADMIN_SESSION_TTL_HOURS,
+    LOCKOUT_DURATION_MINUTES, MAX_FAILED_LOGIN_ATTEMPTS, MIN_ADMIN_PASSWORD_LEN,
+    authenticate_admin, can_write_config, create_admin_user, hash_password, revoke_admin_session,
+    verify_admin_session, verify_password, verify_password_off_runtime,
 };
 pub use cart::{
     CartItemView, CartView, CartWithToken, add_cart_item, add_cart_item_with_hooks,
@@ -54,7 +56,8 @@ pub use tax::{
     calculate_cart_totals, resolve_tax_rate_with_short_circuits, resolve_vat_territory,
 };
 pub use worker::{
-    AsyncJobHandler, AsyncWorker, ClaimedAsyncJob, ExpireSweepReport, JOB_TYPE_EXPIRE_UNPAID_SWEEP,
-    WorkerConfig, WorkerStepOutcome, claim_next_job, complete_job, compute_backoff_seconds,
-    enqueue_async_job, fail_job, sweep_expired_unpaid_orders,
+    AsyncJobHandler, AsyncWorker, ClaimedAsyncJob, ExpireSweepReport, HousekeepingReport,
+    JOB_TYPE_EXPIRE_UNPAID_SWEEP, WorkerConfig, WorkerStepOutcome, claim_next_job, complete_job,
+    compute_backoff_seconds, enqueue_async_job, fail_job, purge_housekeeping,
+    sweep_expired_unpaid_orders,
 };

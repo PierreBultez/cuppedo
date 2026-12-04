@@ -374,15 +374,20 @@ async fn admin_auth_case_insensitive_lockout_and_session_revocation(pool: PgPool
             12,
         )
         .await;
-        if attempt < MAX_FAILED_LOGIN_ATTEMPTS {
-            assert!(matches!(res, Err(CuppedoError::Unauthorized { .. })));
-        } else {
-            assert!(
-                matches!(res, Err(CuppedoError::TooManyRequests { ref code, .. }) if code == "account_locked"),
-                "5th failure must lock account"
-            );
-        }
+        // Every failure (including the one that triggers the lockout) returns the same generic
+        // 401 so responses never reveal whether an account exists or is locked.
+        assert!(
+            matches!(res, Err(CuppedoError::Unauthorized { .. })),
+            "attempt {attempt} must return generic 401"
+        );
     }
+    let locked_until: Option<time::OffsetDateTime> =
+        sqlx::query_scalar("SELECT locked_until FROM admin_users WHERE id = $1")
+            .bind(created.id)
+            .fetch_one(&app_pool)
+            .await
+            .expect("locked_until");
+    assert!(locked_until.is_some(), "5th failure must lock the account");
 
     // Even with the right password, locked account MUST be rejected until locked_until passes.
     let locked_try = authenticate_admin(
@@ -395,7 +400,8 @@ async fn admin_auth_case_insensitive_lockout_and_session_revocation(pool: PgPool
     )
     .await;
     assert!(
-        matches!(locked_try, Err(CuppedoError::TooManyRequests { ref code, .. }) if code == "account_locked")
+        matches!(locked_try, Err(CuppedoError::Unauthorized { .. })),
+        "locked account must be rejected with the same generic 401 as a wrong password"
     );
 
     // Expire lockout in DB -> valid case-insensitive login succeeds and resets failed_login_attempts.
@@ -467,10 +473,10 @@ struct RecordingCartHook;
 #[async_trait]
 impl CartHook for RecordingCartHook {
     fn id(&self) -> &'static str {
-        "recording_cart_hook"
+        "loyalty_preview"
     }
     async fn after_recalculate(&self, ctx: &mut CartHookContext) -> Result<(), CuppedoError> {
-        ctx.set_module_data("loyalty_preview", json!({ "points": 89 }));
+        ctx.set_module_data(self.id(), json!({ "points": 89 }));
         Ok(())
     }
 }
@@ -479,10 +485,10 @@ struct RecordingCheckoutHook;
 #[async_trait]
 impl CheckoutHook for RecordingCheckoutHook {
     fn id(&self) -> &'static str {
-        "recording_checkout_hook"
+        "erp_sync"
     }
     async fn before_place_order(&self, ctx: &mut CheckoutHookContext) -> Result<(), CuppedoError> {
-        ctx.set_module_data("erp_sync", json!({ "queued": true }));
+        ctx.set_module_data(self.id(), json!({ "queued": true }));
         Ok(())
     }
 }

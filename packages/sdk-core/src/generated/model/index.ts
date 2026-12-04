@@ -30,7 +30,6 @@ export * from './adminUserDto';
 export * from './bankTransferInstructionsDto';
 export * from './cancelOrderRequestDto';
 export * from './cartDto';
-export * from './cartDtoExtensionData';
 export * from './cartItemDto';
 export * from './cartItemDtoCustomOptions';
 export * from './cartResponseDto';

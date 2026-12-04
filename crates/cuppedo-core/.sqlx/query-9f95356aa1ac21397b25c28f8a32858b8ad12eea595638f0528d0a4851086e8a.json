@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        DELETE FROM sessions\n        WHERE (expires_at < now() - ($1::bigint * interval '1 second'))\n           OR (revoked_at IS NOT NULL AND revoked_at < now() - ($1::bigint * interval '1 second'))\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9f95356aa1ac21397b25c28f8a32858b8ad12eea595638f0528d0a4851086e8a"
+}

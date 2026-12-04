@@ -5,7 +5,6 @@
  * Cuppedo open-source e-commerce engine REST API (Storefront, Admin Auth, Multi-Scope Declarative Config, and Orders).
  * OpenAPI spec version: 0.1.0
  */
-import type { CartDtoExtensionData } from './cartDtoExtensionData';
 import type { CartItemDto } from './cartItemDto';
 import type { CurrencyCode } from './currencyCode';
 import type { Money } from './money';
@@ -21,7 +20,6 @@ export interface CartDto {
   destination_postcode?: string | null;
   discount_amount: Money;
   expires_at: string;
-  extension_data?: CartDtoExtensionData;
   grand_total: Money;
   grand_total_display: string;
   /** `true` when at least one cart line is no longer active/enabled and must be removed before checkout. */

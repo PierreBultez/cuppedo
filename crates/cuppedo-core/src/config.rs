@@ -808,6 +808,41 @@ impl ConfigResolver for ConfigService {
             .and_then(|(_, f)| f.default_value.clone()))
     }
 
+    async fn get_module_values(
+        &self,
+        scope: Scope,
+        module_id: &str,
+    ) -> Result<BTreeMap<String, serde_json::Value>, CuppedoError> {
+        let (channel_id, store_id) = self.resolve_scope_chain(scope).await?;
+        let rows = sqlx::query!(
+            r#"
+            SELECT path, value_json AS "value_json!"
+            FROM (
+                SELECT DISTINCT ON (path) path, value_json,
+                       CASE scope_type WHEN 'store' THEN 0 WHEN 'channel' THEN 1 ELSE 2 END AS rank
+                FROM config_values
+                WHERE module_id = $1
+                  AND is_secret = FALSE
+                  AND value_json IS NOT NULL
+                  AND (
+                      (scope_type = 'global' AND scope_id IS NULL)
+                      OR ($2::uuid IS NOT NULL AND scope_type = 'channel' AND scope_id = $2)
+                      OR ($3::uuid IS NOT NULL AND scope_type = 'store' AND scope_id = $3)
+                  )
+                ORDER BY path, rank
+            ) effective
+            "#,
+            module_id,
+            channel_id,
+            store_id,
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_err)?;
+
+        Ok(rows.into_iter().map(|r| (r.path, r.value_json)).collect())
+    }
+
     async fn get_secret(
         &self,
         scope: Scope,

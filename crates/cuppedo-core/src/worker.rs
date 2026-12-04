@@ -57,6 +57,8 @@ pub struct ExpireSweepReport {
     pub scanned: usize,
     pub expired: usize,
     pub already_handled: usize,
+    /// Orders whose expiration failed (logged and skipped; retried on the next sweep).
+    pub failed: usize,
 }
 
 /// Extensible job handler trait for custom `async_jobs.job_type` workers.
@@ -74,6 +76,10 @@ pub struct WorkerConfig {
     pub expiry_batch_size: i64,
     pub base_backoff_seconds: i64,
     pub max_backoff_seconds: i64,
+    /// Jobs left in `processing` longer than this (worker crash / kill) are reclaimed.
+    pub visibility_timeout: StdDuration,
+    /// Retention of `completed` jobs and expired/revoked `sessions` before purge.
+    pub housekeeping_retention: StdDuration,
 }
 
 impl Default for WorkerConfig {
@@ -83,8 +89,11 @@ impl Default for WorkerConfig {
             poll_interval: StdDuration::from_secs(1),
             expiry_sweep_interval: StdDuration::from_secs(60),
             expiry_batch_size: 100,
-            base_backoff_seconds: 5,
+            // 30 s, 60 s, 120 s, 240 s… so transient outages (SMTP, search) survive several minutes.
+            base_backoff_seconds: 30,
             max_backoff_seconds: 3_600,
+            visibility_timeout: StdDuration::from_secs(300),
+            housekeeping_retention: StdDuration::from_secs(7 * 86_400),
         }
     }
 }
@@ -132,19 +141,28 @@ pub async fn enqueue_async_job(
 
 /// Atomically claim the next ready job on `queue` using PostgreSQL `FOR UPDATE SKIP LOCKED`.
 ///
-/// Guarantees that concurrent workers NEVER process the same job simultaneously.
+/// Guarantees that concurrent workers NEVER process the same job simultaneously. Jobs stuck in
+/// `processing` for longer than `visibility_timeout` (worker crashed or was killed mid-job) are
+/// reclaimed, giving at-least-once delivery instead of silently losing outbox events.
 pub async fn claim_next_job(
     pool: &PgPool,
     queue: &str,
+    visibility_timeout: StdDuration,
 ) -> Result<Option<ClaimedAsyncJob>, CuppedoError> {
+    let visibility_secs = i64::try_from(visibility_timeout.as_secs())
+        .unwrap_or(i64::MAX)
+        .max(1);
     let row = sqlx::query!(
         r#"
         WITH next_job AS (
             SELECT id
             FROM async_jobs
             WHERE queue = $1
-              AND status = 'pending'
-              AND run_at <= now()
+              AND (
+                  (status = 'pending' AND run_at <= now())
+                  OR (status = 'processing'
+                      AND locked_at < now() - ($2::bigint * interval '1 second'))
+              )
             ORDER BY run_at ASC, id ASC
             FOR UPDATE SKIP LOCKED
             LIMIT 1
@@ -158,6 +176,7 @@ pub async fn claim_next_job(
         RETURNING j.id, j.queue, j.job_type, j.payload, j.attempts, j.max_attempts
         "#,
         queue,
+        visibility_secs,
     )
     .fetch_optional(pool)
     .await
@@ -300,21 +319,80 @@ pub async fn sweep_expired_unpaid_orders(
         scanned: candidate_ids.len(),
         expired: 0,
         already_handled: 0,
+        failed: 0,
     };
 
+    // A single inconsistent order (e.g. reserved_qty manually lowered) must never block the
+    // expiration of every other due order: log, count, and continue.
     for order_id in candidate_ids {
-        match expire_unpaid_order(pool, order_id).await? {
-            ExpireOrderOutcome::Expired => {
+        match expire_unpaid_order(pool, order_id).await {
+            Ok(ExpireOrderOutcome::Expired) => {
                 report.expired += 1;
                 tracing::info!(order_id = %order_id, "expired unpaid order and released reserved stock");
             }
-            ExpireOrderOutcome::AlreadyHandled => {
+            Ok(ExpireOrderOutcome::AlreadyHandled) => {
                 report.already_handled += 1;
+            }
+            Err(err) => {
+                report.failed += 1;
+                tracing::error!(
+                    order_id = %order_id,
+                    error = %err,
+                    "failed to expire unpaid order; skipping it and continuing the sweep"
+                );
             }
         }
     }
 
     Ok(report)
+}
+
+/// Summary of one housekeeping pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HousekeepingReport {
+    pub purged_jobs: u64,
+    pub purged_sessions: u64,
+}
+
+/// Purge `completed` jobs and expired/revoked `sessions` older than `retention`
+/// (`dead` jobs are kept for operator inspection).
+pub async fn purge_housekeeping(
+    pool: &PgPool,
+    retention: StdDuration,
+) -> Result<HousekeepingReport, CuppedoError> {
+    let retention_secs = i64::try_from(retention.as_secs())
+        .unwrap_or(i64::MAX)
+        .max(60);
+    let purged_jobs = sqlx::query!(
+        r#"
+        DELETE FROM async_jobs
+        WHERE status = 'completed'
+          AND created_at < now() - ($1::bigint * interval '1 second')
+        "#,
+        retention_secs,
+    )
+    .execute(pool)
+    .await
+    .map_err(db_err)?
+    .rows_affected();
+
+    let purged_sessions = sqlx::query!(
+        r#"
+        DELETE FROM sessions
+        WHERE (expires_at < now() - ($1::bigint * interval '1 second'))
+           OR (revoked_at IS NOT NULL AND revoked_at < now() - ($1::bigint * interval '1 second'))
+        "#,
+        retention_secs,
+    )
+    .execute(pool)
+    .await
+    .map_err(db_err)?
+    .rows_affected();
+
+    Ok(HousekeepingReport {
+        purged_jobs,
+        purged_sessions,
+    })
 }
 
 /// PostgreSQL `SKIP LOCKED` async job worker with graceful shutdown and periodic unpaid-order expiry.
@@ -350,7 +428,13 @@ impl AsyncWorker {
 
     /// Claim and process at most one ready job on the configured queue.
     pub async fn process_one(&self) -> Result<WorkerStepOutcome, CuppedoError> {
-        let Some(job) = claim_next_job(&self.pool, &self.config.queue).await? else {
+        let Some(job) = claim_next_job(
+            &self.pool,
+            &self.config.queue,
+            self.config.visibility_timeout,
+        )
+        .await?
+        else {
             return Ok(WorkerStepOutcome::Idle);
         };
 
@@ -429,8 +513,11 @@ impl AsyncWorker {
         })
     }
 
-    /// Run the worker loop until `shutdown_rx` becomes `true`, finishing any in-flight job cleanly.
-    pub async fn run(self, mut shutdown_rx: watch::Receiver<bool>) -> Result<(), CuppedoError> {
+    /// Run the worker until `shutdown_rx` becomes `true`, finishing any in-flight job cleanly.
+    ///
+    /// The job loop and the periodic maintenance loop (unpaid-order expiration sweep +
+    /// housekeeping) run concurrently, so a continuously busy queue can never starve expirations.
+    pub async fn run(self, shutdown_rx: watch::Receiver<bool>) -> Result<(), CuppedoError> {
         tracing::info!(
             queue = %self.config.queue,
             poll_ms = self.config.poll_interval.as_millis() as u64,
@@ -438,9 +525,14 @@ impl AsyncWorker {
             "PostgreSQL SKIP LOCKED async worker started"
         );
 
-        let mut expiry_ticker = tokio::time::interval(self.config.expiry_sweep_interval);
-        expiry_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        tokio::join!(
+            self.run_job_loop(shutdown_rx.clone()),
+            self.run_maintenance_loop(shutdown_rx)
+        );
+        Ok(())
+    }
 
+    async fn run_job_loop(&self, mut shutdown_rx: watch::Receiver<bool>) {
         loop {
             if *shutdown_rx.borrow() {
                 tracing::info!("async worker received shutdown signal; exiting cleanly");
@@ -450,27 +542,12 @@ impl AsyncWorker {
             match self.process_one().await {
                 Ok(WorkerStepOutcome::Idle) => {
                     tokio::select! {
-                        _ = shutdown_rx.wait_for(|v| *v) => {
-                            tracing::info!("async worker shutting down");
-                            break;
-                        }
-                        _ = expiry_ticker.tick() => {
-                            if let Err(err) = sweep_expired_unpaid_orders(&self.pool, self.config.expiry_batch_size).await {
-                                tracing::error!(error = %err, "periodic unpaid-order expiration sweep failed");
-                            }
-                        }
+                        _ = shutdown_rx.wait_for(|v| *v) => break,
                         () = tokio::time::sleep(self.config.poll_interval) => {}
                     }
                 }
-                Ok(
-                    WorkerStepOutcome::Completed { .. }
-                    | WorkerStepOutcome::Retried { .. }
-                    | WorkerStepOutcome::DeadLettered { .. },
-                ) => {
-                    // Drain queued work immediately without sleeping, still respecting shutdown.
-                    if *shutdown_rx.borrow() {
-                        break;
-                    }
+                Ok(_) => {
+                    // Drain queued work immediately; shutdown is re-checked at loop start.
                 }
                 Err(err) => {
                     tracing::error!(error = %err, "async worker poll error; backing off briefly");
@@ -481,8 +558,45 @@ impl AsyncWorker {
                 }
             }
         }
+    }
 
-        Ok(())
+    async fn run_maintenance_loop(&self, mut shutdown_rx: watch::Receiver<bool>) {
+        let mut ticker = tokio::time::interval(self.config.expiry_sweep_interval);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut ticks: u64 = 0;
+
+        loop {
+            tokio::select! {
+                _ = shutdown_rx.wait_for(|v| *v) => break,
+                _ = ticker.tick() => {}
+            }
+
+            match sweep_expired_unpaid_orders(&self.pool, self.config.expiry_batch_size).await {
+                Ok(report) if report.failed > 0 => {
+                    tracing::warn!(
+                        ?report,
+                        "unpaid-order expiration sweep completed with failures"
+                    );
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    tracing::error!(error = %err, "periodic unpaid-order expiration sweep failed");
+                }
+            }
+
+            // Housekeeping roughly once an hour (and on the very first tick).
+            let ticks_per_hour =
+                (3_600 / self.config.expiry_sweep_interval.as_secs().max(1)).max(1);
+            if ticks.is_multiple_of(ticks_per_hour) {
+                match purge_housekeeping(&self.pool, self.config.housekeeping_retention).await {
+                    Ok(report) => {
+                        tracing::info!(?report, "async_jobs / sessions housekeeping done")
+                    }
+                    Err(err) => tracing::error!(error = %err, "housekeeping failed"),
+                }
+            }
+            ticks = ticks.wrapping_add(1);
+        }
     }
 }
 

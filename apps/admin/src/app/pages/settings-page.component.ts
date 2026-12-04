@@ -26,6 +26,7 @@ import {
 } from '@cuppedo/sdk-angular';
 import { firstValueFrom } from 'rxjs';
 
+import { AdminAuthService } from '../core/admin-auth.service';
 import { AdminScopeService } from '../core/admin-scope.service';
 
 export interface DeclarativeFieldModel {
@@ -351,11 +352,19 @@ function serializeNonSecretToText(fieldType: ConfigFieldType, value: unknown): s
           <mat-divider />
 
           <div class="flex items-center justify-end gap-3">
+            @if (!canWriteConfig()) {
+              <p class="text-sm text-slate-600" role="note" data-testid="settings-read-only">
+                Lecture seule : votre rôle ({{ auth.admin()?.role_code }}) ne permet pas de modifier
+                la configuration.
+              </p>
+            }
             <button
               mat-flat-button
               color="primary"
               type="submit"
-              [disabled]="saving() || settingsForm().invalid() || !hasEditableSections()"
+              [disabled]="
+                !canWriteConfig() || saving() || settingsForm().invalid() || !hasEditableSections()
+              "
             >
               @if (saving()) {
                 Enregistrement…
@@ -371,7 +380,13 @@ function serializeNonSecretToText(fieldType: ConfigFieldType, value: unknown): s
 })
 export class SettingsPageComponent {
   private readonly api = inject(CuppedoAPIService);
+  protected readonly auth = inject(AdminAuthService);
   protected readonly scopeService = inject(AdminScopeService);
+
+  /** Mirrors `cuppedo_core::CONFIG_WRITE_ROLES`: `operator` is read-only on configuration. */
+  protected readonly canWriteConfig = computed(() =>
+    ['super_admin', 'admin'].includes(this.auth.admin()?.role_code ?? ''),
+  );
 
   protected readonly schemaResource = getAdminConfigSchemaResource();
   protected readonly valuesResource = getAdminConfigValuesResource(

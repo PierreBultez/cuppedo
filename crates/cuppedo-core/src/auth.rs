@@ -30,6 +30,18 @@ pub const DEFAULT_ADMIN_SESSION_TTL_HOURS: i64 = 12;
 /// Allowed Admin role codes in P0/P1.
 pub const ALLOWED_ADMIN_ROLES: &[&str] = &["super_admin", "admin", "operator"];
 
+/// Roles allowed to change module configuration (payment details such as the IBAN, secrets…).
+///
+/// Full multi-role RBAC lands in P2; until then `operator` is restricted to day-to-day order
+/// operations (list, view, confirm bank transfer, cancel) and can only READ configuration.
+pub const CONFIG_WRITE_ROLES: &[&str] = &["super_admin", "admin"];
+
+/// Whether `role_code` may modify `config_values`.
+#[must_use]
+pub fn can_write_config(role_code: &str) -> bool {
+    CONFIG_WRITE_ROLES.contains(&role_code)
+}
+
 /// Public representation of an authenticated Admin user (never includes `password_hash`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdminUserView {
@@ -205,8 +217,50 @@ pub async fn create_admin_user(
     }
 }
 
+/// Bounds concurrent `Argon2id` verifications (each costs ~19 MiB and tens of ms of CPU) so a
+/// login burst can neither exhaust memory nor monopolize the blocking thread pool.
+fn argon2_permits() -> &'static tokio::sync::Semaphore {
+    static PERMITS: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+    PERMITS.get_or_init(|| {
+        let cpus = std::thread::available_parallelism().map_or(2, std::num::NonZeroUsize::get);
+        tokio::sync::Semaphore::new(cpus.clamp(2, 8))
+    })
+}
+
+/// Verify a password on the blocking thread pool (never on an async runtime worker thread),
+/// bounded by [`argon2_permits`].
+pub async fn verify_password_off_runtime(
+    password: &str,
+    phc_hash: &str,
+) -> Result<bool, CuppedoError> {
+    let _permit = argon2_permits()
+        .acquire()
+        .await
+        .map_err(|_| CuppedoError::Internal {
+            message: "Argon2id verification semaphore closed".to_owned(),
+        })?;
+    let password = password.to_owned();
+    let phc_hash = phc_hash.to_owned();
+    tokio::task::spawn_blocking(move || verify_password(&password, &phc_hash))
+        .await
+        .map_err(|err| CuppedoError::Internal {
+            message: format!("Argon2id verification task failed: {err}"),
+        })
+}
+
+fn invalid_credentials() -> CuppedoError {
+    CuppedoError::Unauthorized {
+        message: "invalid email or password".to_owned(),
+    }
+}
+
 /// Authenticate an Admin user by case-insensitive email and password, enforcing brute-force
 /// lockout (`MAX_FAILED_LOGIN_ATTEMPTS`) and issuing a PostgreSQL-backed SHA-256 hashed session.
+///
+/// Security properties:
+/// - `Argon2id` runs on the blocking pool, OUTSIDE any SQL transaction or row lock.
+/// - Unknown, inactive, and locked accounts all return the same `401` after an equal-cost
+///   dummy verification, so responses never reveal whether an account exists or is locked.
 pub async fn authenticate_admin(
     pool: &PgPool,
     email: &str,
@@ -217,13 +271,47 @@ pub async fn authenticate_admin(
 ) -> Result<AdminLoginResult, CuppedoError> {
     let trimmed_email = email.trim();
     if trimmed_email.is_empty() || password.is_empty() {
-        return Err(CuppedoError::Unauthorized {
-            message: "invalid email or password".to_owned(),
-        });
+        return Err(invalid_credentials());
     }
 
-    let mut tx = pool.begin().await.map_err(db_err)?;
+    // 1. Read the account WITHOUT any lock or open transaction.
+    let candidate = sqlx::query!(
+        r#"
+        SELECT id, password_hash, is_active, locked_until, now() AS "db_now!"
+        FROM admin_users
+        WHERE LOWER(email) = LOWER($1)
+        "#,
+        trimmed_email,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(db_err)?;
 
+    let Some(candidate) = candidate else {
+        let _ = verify_password_off_runtime(password, DUMMY_ARGON2ID_HASH).await?;
+        return Err(invalid_credentials());
+    };
+    let is_locked = candidate
+        .locked_until
+        .is_some_and(|until| until > candidate.db_now);
+    if !candidate.is_active || is_locked {
+        let _ = verify_password_off_runtime(password, DUMMY_ARGON2ID_HASH).await?;
+        if is_locked {
+            tracing::warn!(
+                target: "cuppedo::audit",
+                admin_id = %candidate.id,
+                ip = ?ip_address,
+                "admin login rejected: account temporarily locked"
+            );
+        }
+        return Err(invalid_credentials());
+    }
+
+    // 2. Expensive verification off the async runtime, with no DB connection held.
+    let password_ok = verify_password_off_runtime(password, &candidate.password_hash).await?;
+
+    // 3. Short transaction: re-read under lock and apply the outcome on the FRESH row.
+    let mut tx = pool.begin().await.map_err(db_err)?;
     let user = sqlx::query!(
         r#"
         SELECT
@@ -240,10 +328,10 @@ pub async fn authenticate_admin(
             created_at,
             now() AS "db_now!"
         FROM admin_users
-        WHERE LOWER(email) = LOWER($1)
+        WHERE id = $1
         FOR UPDATE
         "#,
-        trimmed_email,
+        candidate.id,
     )
     .fetch_optional(&mut *tx)
     .await
@@ -251,47 +339,31 @@ pub async fn authenticate_admin(
 
     let Some(user) = user else {
         tx.rollback().await.map_err(db_err)?;
-        // Equalize timing for non-existent emails.
-        let _ = verify_password(password, DUMMY_ARGON2ID_HASH);
-        return Err(CuppedoError::Unauthorized {
-            message: "invalid email or password".to_owned(),
-        });
+        return Err(invalid_credentials());
     };
+    let locked_now = user.locked_until.is_some_and(|until| until > user.db_now);
+    // A password change, deactivation, or concurrent lockout between steps 2 and 3 invalidates
+    // the verification result.
+    let still_valid = password_ok
+        && user.is_active
+        && !locked_now
+        && user.password_hash == candidate.password_hash;
 
-    if !user.is_active {
-        tx.rollback().await.map_err(db_err)?;
-        let _ = verify_password(password, DUMMY_ARGON2ID_HASH);
-        return Err(CuppedoError::Unauthorized {
-            message: "invalid email or password".to_owned(),
-        });
-    }
+    if !still_valid {
+        if !user.is_active || locked_now {
+            tx.rollback().await.map_err(db_err)?;
+            return Err(invalid_credentials());
+        }
 
-    if let Some(locked_until) = user.locked_until
-        && locked_until > user.db_now
-    {
-        let remaining = (locked_until - user.db_now).whole_seconds().max(1);
-        tx.rollback().await.map_err(db_err)?;
-        return Err(CuppedoError::TooManyRequests {
-            code: "account_locked".to_owned(),
-            message: "account is temporarily locked due to repeated failed login attempts"
-                .to_owned(),
-            retry_after_secs: Some(u64::try_from(remaining).unwrap_or(60)),
-        });
-    }
-
-    if !verify_password(password, &user.password_hash) {
         // Reset counter if a previous lockout already elapsed before incrementing.
-        let base_attempts = if user.locked_until.is_some_and(|lu| lu <= user.db_now) {
+        let base_attempts = if user.locked_until.is_some() {
             0
         } else {
             user.failed_login_attempts
         };
         let next_attempts = base_attempts.saturating_add(1);
-        let new_locked_until = if next_attempts >= MAX_FAILED_LOGIN_ATTEMPTS {
-            Some(user.db_now + Duration::minutes(LOCKOUT_DURATION_MINUTES))
-        } else {
-            None
-        };
+        let new_locked_until = (next_attempts >= MAX_FAILED_LOGIN_ATTEMPTS)
+            .then(|| user.db_now + Duration::minutes(LOCKOUT_DURATION_MINUTES));
 
         sqlx::query!(
             r#"
@@ -308,21 +380,17 @@ pub async fn authenticate_admin(
         .execute(&mut *tx)
         .await
         .map_err(db_err)?;
-
         tx.commit().await.map_err(db_err)?;
 
-        if new_locked_until.is_some() {
-            return Err(CuppedoError::TooManyRequests {
-                code: "account_locked".to_owned(),
-                message: "account is temporarily locked due to repeated failed login attempts"
-                    .to_owned(),
-                retry_after_secs: Some(u64::try_from(LOCKOUT_DURATION_MINUTES * 60).unwrap_or(900)),
-            });
-        }
-
-        return Err(CuppedoError::Unauthorized {
-            message: "invalid email or password".to_owned(),
-        });
+        tracing::warn!(
+            target: "cuppedo::audit",
+            admin_id = %user.id,
+            ip = ?ip_address,
+            failed_attempts = next_attempts,
+            locked = new_locked_until.is_some(),
+            "admin login failed"
+        );
+        return Err(invalid_credentials());
     }
 
     let ttl_hours = session_ttl_hours.clamp(1, 24 * 30);
@@ -366,6 +434,14 @@ pub async fn authenticate_admin(
     .map_err(db_err)?;
 
     tx.commit().await.map_err(db_err)?;
+
+    tracing::info!(
+        target: "cuppedo::audit",
+        admin_id = %user.id,
+        session_id = %session_id,
+        ip = ?ip_address,
+        "admin login succeeded"
+    );
 
     Ok(AdminLoginResult {
         session_token,

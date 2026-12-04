@@ -54,6 +54,7 @@ async fn serve_admin_index(root: &Path) -> Response {
             );
             resp.headers_mut()
                 .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+            apply_security_headers(&mut resp);
             resp
         }
         Err(_) => ApiError::from(CuppedoError::NotFound {
@@ -105,14 +106,18 @@ async fn serve_admin_path(root: &Path, rel_path: &str) -> Response {
         let mime = content_type_for_path(&canon_file);
         let cache = if rel_path.ends_with(".html") {
             "no-cache"
-        } else {
+        } else if is_fingerprinted(&canon_file) {
             "public, max-age=31536000, immutable"
+        } else {
+            // Non-hashed files (favicon.ico, robots.txt, assets/…) may change between releases.
+            "public, max-age=3600"
         };
         let mut resp = (StatusCode::OK, bytes).into_response();
         resp.headers_mut()
             .insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
         resp.headers_mut()
             .insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+        apply_security_headers(&mut resp);
         return resp;
     }
 
@@ -127,6 +132,34 @@ async fn serve_admin_path(root: &Path, rel_path: &str) -> Response {
 
     // Client-side Angular SPA route (e.g. `/admin/orders`, `/admin/settings`, `/admin/login`).
     serve_admin_index(root).await
+}
+
+/// Anti-clickjacking & hardening headers for every Admin static response: the Admin UI exposes
+/// sensitive one-click actions (confirm bank transfer, cancel order, change IBAN) and must
+/// never be framed by another origin.
+fn apply_security_headers(resp: &mut Response) {
+    let headers = resp.headers_mut();
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("frame-ancestors 'none'"),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("same-origin"),
+    );
+}
+
+/// Angular CLI emits content-hashed bundles such as `main-ABCD1234.js` / `styles-WXYZ9876.css`.
+fn is_fingerprinted(path: &Path) -> bool {
+    path.file_stem()
+        .and_then(|stem| stem.to_str())
+        .and_then(|stem| stem.rsplit_once('-'))
+        .is_some_and(|(_, hash)| hash.len() >= 8 && hash.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 fn has_asset_extension(path: &Path) -> bool {
@@ -176,5 +209,18 @@ fn content_type_for_path(path: &Path) -> &'static str {
         Some("woff") => "font/woff",
         Some("txt") => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_content_hashed_bundles_are_immutable() {
+        assert!(is_fingerprinted(Path::new("main-ABCD1234.js")));
+        assert!(is_fingerprinted(Path::new("styles-WXYZ9876.css")));
+        assert!(!is_fingerprinted(Path::new("favicon.ico")));
+        assert!(!is_fingerprinted(Path::new("my-logo.svg")));
     }
 }

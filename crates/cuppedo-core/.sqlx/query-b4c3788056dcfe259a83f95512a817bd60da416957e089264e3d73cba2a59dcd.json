@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT path, value_json AS \"value_json!\"\n            FROM (\n                SELECT DISTINCT ON (path) path, value_json,\n                       CASE scope_type WHEN 'store' THEN 0 WHEN 'channel' THEN 1 ELSE 2 END AS rank\n                FROM config_values\n                WHERE module_id = $1\n                  AND is_secret = FALSE\n                  AND value_json IS NOT NULL\n                  AND (\n                      (scope_type = 'global' AND scope_id IS NULL)\n                      OR ($2::uuid IS NOT NULL AND scope_type = 'channel' AND scope_id = $2)\n                      OR ($3::uuid IS NOT NULL AND scope_type = 'store' AND scope_id = $3)\n                  )\n                ORDER BY path, rank\n            ) effective\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "config_values",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "value_json!",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "config_values",
+            "name": "value_json"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "b4c3788056dcfe259a83f95512a817bd60da416957e089264e3d73cba2a59dcd"
+}

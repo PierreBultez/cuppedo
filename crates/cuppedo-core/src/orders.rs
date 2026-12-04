@@ -619,7 +619,13 @@ async fn place_order_inner(
             extension_data: order_extension_data,
         };
         for hook in checkout_hooks {
-            if let Err(err) = hook.before_place_order(&mut hook_ctx).await {
+            let before = hook_ctx.extension_data.clone();
+            let outcome = crate::hooks::run_hook(hook.id(), hook.before_place_order(&mut hook_ctx))
+                .await
+                .and_then(|()| {
+                    crate::hooks::ensure_namespaced(hook.id(), &before, &hook_ctx.extension_data)
+                });
+            if let Err(err) = outcome {
                 tx.rollback().await.map_err(db_err)?;
                 return Err(err);
             }

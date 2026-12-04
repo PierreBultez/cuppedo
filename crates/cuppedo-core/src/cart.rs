@@ -1147,7 +1147,9 @@ pub(crate) async fn recalculate_cart_tx(
             extension_data,
         };
         for hook in cart_hooks {
-            hook.after_recalculate(&mut hook_ctx).await?;
+            let before = hook_ctx.extension_data.clone();
+            crate::hooks::run_hook(hook.id(), hook.after_recalculate(&mut hook_ctx)).await?;
+            crate::hooks::ensure_namespaced(hook.id(), &before, &hook_ctx.extension_data)?;
         }
         extension_data = hook_ctx.extension_data;
     }
