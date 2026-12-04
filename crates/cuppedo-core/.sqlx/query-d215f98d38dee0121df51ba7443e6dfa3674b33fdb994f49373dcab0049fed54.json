@@ -1,0 +1,196 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT\n            id, sku, attribute_set_id, tax_class_id, status, visibility,\n            weight_grams, unit_measure, unit_quantity,\n            is_withdrawal_excluded, withdrawal_exclusion_reason,\n            gpsr_manufacturer, gpsr_eu_responsible, gpsr_safety_warnings_i18n,\n            attributes\n        FROM products\n        WHERE id = $1\n        FOR UPDATE\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "products",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "sku",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "products",
+            "name": "sku"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "attribute_set_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "products",
+            "name": "attribute_set_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "tax_class_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "products",
+            "name": "tax_class_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "products",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "visibility",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "products",
+            "name": "visibility"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "weight_grams",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "products",
+            "name": "weight_grams"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "unit_measure",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "products",
+            "name": "unit_measure"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "unit_quantity",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "products",
+            "name": "unit_quantity"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "is_withdrawal_excluded",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "products",
+            "name": "is_withdrawal_excluded"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "withdrawal_exclusion_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "products",
+            "name": "withdrawal_exclusion_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "gpsr_manufacturer",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "products",
+            "name": "gpsr_manufacturer"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "gpsr_eu_responsible",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "products",
+            "name": "gpsr_eu_responsible"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "gpsr_safety_warnings_i18n",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "products",
+            "name": "gpsr_safety_warnings_i18n"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "attributes",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "products",
+            "name": "attributes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "d215f98d38dee0121df51ba7443e6dfa3674b33fdb994f49373dcab0049fed54"
+}

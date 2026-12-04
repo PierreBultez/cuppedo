@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT source_code, quantity, reserved_qty, manage_stock, allow_backorder, low_stock_threshold\n        FROM inventory_items\n        WHERE product_id = $1 AND source_code = 'default'\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "source_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "inventory_items",
+            "name": "source_code"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "quantity",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "inventory_items",
+            "name": "quantity"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "reserved_qty",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "inventory_items",
+            "name": "reserved_qty"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "manage_stock",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "inventory_items",
+            "name": "manage_stock"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "allow_backorder",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "inventory_items",
+            "name": "allow_backorder"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "low_stock_threshold",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "inventory_items",
+            "name": "low_stock_threshold"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "b7deca390a93f1441a81536f5de6b58220774d3c65e33414c7eb25f60b9e43e6"
+}

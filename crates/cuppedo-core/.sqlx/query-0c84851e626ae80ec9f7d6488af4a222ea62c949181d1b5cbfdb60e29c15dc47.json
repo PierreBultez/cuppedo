@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO product_promotions (\n            product_id, channel_id, customer_group_id,\n            currency_code, tax_included, promotional_price, valid_period\n        )\n        VALUES\n            ($1, $2, NULL, 'EUR', TRUE, $3, tstzrange(now() - interval '20 days', now() - interval '15 days', '[)')),\n            ($1, $2, NULL, 'EUR', TRUE, $4, tstzrange(now() - interval '1 day', now() + interval '7 days', '[)'))\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Numeric",
+        "Numeric"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0c84851e626ae80ec9f7d6488af4a222ea62c949181d1b5cbfdb60e29c15dc47"
+}

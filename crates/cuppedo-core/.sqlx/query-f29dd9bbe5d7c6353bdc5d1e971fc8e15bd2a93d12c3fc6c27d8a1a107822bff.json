@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM attribute_options WHERE id = $1 AND attribute_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f29dd9bbe5d7c6353bdc5d1e971fc8e15bd2a93d12c3fc6c27d8a1a107822bff"
+}

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE product_media SET role = 'gallery' WHERE product_id = $1 AND role = 'main' AND id <> $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4a913f14ce645f2c174abbc9d8803c1df7040c3976c92e0c65989faf9da62904"
+}

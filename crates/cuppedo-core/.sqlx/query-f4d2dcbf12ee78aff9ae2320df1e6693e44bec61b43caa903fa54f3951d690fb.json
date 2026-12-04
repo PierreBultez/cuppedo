@@ -1,0 +1,112 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT\n            ph.id,\n            ph.product_id,\n            ph.channel_id,\n            ph.currency_code,\n            ph.tax_included,\n            ph.effective_price,\n            ph.recorded_at,\n            cur.minor_units\n        FROM price_history ph\n        JOIN currencies cur ON cur.code = ph.currency_code\n        WHERE ph.product_id = $1\n        ORDER BY ph.recorded_at DESC\n        LIMIT 100\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "price_history",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "product_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "price_history",
+            "name": "product_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "channel_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "price_history",
+            "name": "channel_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "currency_code",
+        "type_info": "Bpchar",
+        "origin": {
+          "Table": {
+            "table": "price_history",
+            "name": "currency_code"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "tax_included",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "price_history",
+            "name": "tax_included"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "effective_price",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "price_history",
+            "name": "effective_price"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "recorded_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "price_history",
+            "name": "recorded_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "minor_units",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "currencies",
+            "name": "minor_units"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f4d2dcbf12ee78aff9ae2320df1e6693e44bec61b43caa903fa54f3951d690fb"
+}

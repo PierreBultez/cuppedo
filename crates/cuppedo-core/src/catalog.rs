@@ -7,7 +7,13 @@ use cuppedo_types::{CuppedoError, CurrencyCode, Money, format_rate, round_curren
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
+use time::OffsetDateTime;
 use uuid::Uuid;
+
+use crate::pricing::{
+    OmnibusReferenceView, UnitPriceDisplay, compute_omnibus_reference, compute_unit_price,
+};
+use crate::products::{ProductMediaView, list_product_media_rows};
 
 /// Active shipping/billing country exposed in storefront bootstrap for checkout dropdowns.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,7 +45,7 @@ pub struct StorefrontBootstrap {
     pub featured_products: Vec<StorefrontProductSummary>,
 }
 
-/// Compact product card surfaced on the home/bootstrap payload.
+/// Compact product card surfaced on the home/bootstrap and category payloads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorefrontProductSummary {
     pub id: Uuid,
@@ -52,6 +58,8 @@ pub struct StorefrontProductSummary {
     pub price_display: String,
     pub tax_included: bool,
     pub in_stock: bool,
+    pub image_url: Option<String>,
+    pub omnibus: Option<OmnibusReferenceView>,
 }
 
 /// Full product details returned when `/resolve?path=...` hits an active product.
@@ -79,11 +87,29 @@ pub struct StorefrontProductDetail {
     pub weight_grams: Option<i32>,
     pub unit_measure: Option<String>,
     pub unit_quantity: Option<String>,
+    pub unit_price: Option<UnitPriceDisplay>,
     pub is_withdrawal_excluded: bool,
     pub withdrawal_exclusion_reason: Option<String>,
     pub gpsr_manufacturer: Option<serde_json::Value>,
     pub gpsr_eu_responsible: Option<serde_json::Value>,
     pub gpsr_safety_warnings_i18n: Option<serde_json::Value>,
+    pub attributes: serde_json::Value,
+    pub attributes_i18n: serde_json::Value,
+    pub omnibus: Option<OmnibusReferenceView>,
+    pub media: Vec<ProductMediaView>,
+}
+
+/// Storefront category page detail returned when `/resolve?path=...` hits an active category.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorefrontCategoryDetail {
+    pub id: Uuid,
+    pub name: String,
+    pub slug: String,
+    pub canonical_path: String,
+    pub description: Option<String>,
+    pub meta_title: Option<String>,
+    pub meta_description: Option<String>,
+    pub products: Vec<StorefrontProductSummary>,
 }
 
 /// Outcome of resolving a normalized storefront path via `route_aliases`.
@@ -94,6 +120,11 @@ pub enum ResolvedStorefrontRoute {
         http_status: u16,
         canonical_path: String,
         product: Box<StorefrontProductDetail>,
+    },
+    Category {
+        http_status: u16,
+        canonical_path: String,
+        category: Box<StorefrontCategoryDetail>,
     },
     Redirect {
         http_status: u16,
@@ -273,7 +304,8 @@ pub async fn get_storefront_bootstrap(
             inv.quantity AS "quantity?",
             inv.reserved_qty AS "reserved_qty?",
             inv.manage_stock AS "manage_stock?",
-            inv.allow_backorder AS "allow_backorder?"
+            inv.allow_backorder AS "allow_backorder?",
+            media.storage_key AS "image_key?"
         FROM products p
         JOIN product_channels pc
           ON pc.product_id = p.id
@@ -313,6 +345,13 @@ pub async fn get_storefront_bootstrap(
         LEFT JOIN inventory_items inv
           ON inv.product_id = p.id
          AND inv.source_code = 'default'
+        LEFT JOIN LATERAL (
+            SELECT storage_key
+            FROM product_media
+            WHERE product_id = p.id
+            ORDER BY CASE WHEN role = 'main' THEN 0 ELSE 1 END ASC, position ASC, created_at ASC
+            LIMIT 1
+        ) media ON TRUE
         WHERE p.status = 'active'
           AND p.visibility IN ('catalog_search', 'catalog')
         ORDER BY p.created_at ASC
@@ -326,43 +365,49 @@ pub async fn get_storefront_bootstrap(
     .await
     .map_err(db_err)?;
 
-    let featured_products = product_rows
-        .into_iter()
-        .map(|row| {
-            let (effective_price, tax_included) = resolve_effective_catalog_price(
-                row.price,
-                row.tax_included,
-                row.promo_price,
-                row.promo_tax_included,
-            );
-            let rounded_price = round_currency(effective_price, minor_units);
-            let money = Money::new(rounded_price, currency);
-            let price_display = money.display_with_minor_units(minor_units);
-            let in_stock = match (
-                row.manage_stock,
-                row.allow_backorder,
-                row.quantity,
-                row.reserved_qty,
-            ) {
-                (Some(false), _, _, _) | (_, Some(true), _, _) => true,
-                (Some(true), Some(false), Some(qty), Some(res)) => (qty - res) > Decimal::ZERO,
-                _ => false,
-            };
+    let eval_ts = OffsetDateTime::now_utc();
+    let mut featured_products = Vec::with_capacity(product_rows.len());
+    for row in product_rows {
+        let (effective_price, tax_included) = resolve_effective_catalog_price(
+            row.price,
+            row.tax_included,
+            row.promo_price,
+            row.promo_tax_included,
+        );
+        let rounded_price = round_currency(effective_price, minor_units);
+        let money = Money::new(rounded_price, currency);
+        let price_display = money.display_with_minor_units(minor_units);
+        let in_stock = match (
+            row.manage_stock,
+            row.allow_backorder,
+            row.quantity,
+            row.reserved_qty,
+        ) {
+            (Some(false), _, _, _) | (_, Some(true), _, _) => true,
+            (Some(true), Some(false), Some(qty), Some(res)) => (qty - res) > Decimal::ZERO,
+            _ => false,
+        };
+        let omnibus = if row.promo_price.is_some() {
+            compute_omnibus_reference(pool, row.id, store.channel_id, currency, eval_ts).await?
+        } else {
+            None
+        };
 
-            StorefrontProductSummary {
-                id: row.id,
-                sku: row.sku,
-                name: row.name,
-                slug: row.slug,
-                path: row.path,
-                short_description: row.short_description,
-                price: money,
-                price_display,
-                tax_included,
-                in_stock,
-            }
-        })
-        .collect();
+        featured_products.push(StorefrontProductSummary {
+            id: row.id,
+            sku: row.sku,
+            name: row.name,
+            slug: row.slug,
+            path: row.path,
+            short_description: row.short_description,
+            price: money,
+            price_display,
+            tax_included,
+            in_stock,
+            image_url: row.image_key.map(|k| format!("/media/{k}")),
+            omnibus,
+        });
+    }
 
     Ok(StorefrontBootstrap {
         store_id: store.store_id,
@@ -427,6 +472,14 @@ pub async fn resolve_storefront_path(
         });
     }
 
+    if alias.target_type == "category" {
+        let category_id = alias.target_id.ok_or_else(|| CuppedoError::NotFound {
+            resource: format!("category for route '{path}'"),
+        })?;
+        return resolve_storefront_category(pool, &store, currency, minor_units, category_id, path)
+            .await;
+    }
+
     if alias.target_type != "product" {
         return Err(CuppedoError::NotFound {
             resource: format!("route '{path}'"),
@@ -452,12 +505,14 @@ pub async fn resolve_storefront_path(
             p.gpsr_manufacturer,
             p.gpsr_eu_responsible,
             p.gpsr_safety_warnings_i18n,
+            p.attributes,
             pt.name,
             pt.slug,
             pt.short_description,
             pt.description,
             pt.meta_title,
             pt.meta_description,
+            pt.attributes_i18n,
             pp.price,
             pp.tax_included,
             promo.promotional_price AS "promo_price?",
@@ -558,6 +613,17 @@ pub async fn resolve_storefront_path(
     let money = Money::new(rounded_price, currency);
     let price_display = money.display_with_minor_units(minor_units);
 
+    let eval_ts = OffsetDateTime::now_utc();
+    let omnibus =
+        compute_omnibus_reference(pool, row.id, store.channel_id, currency, eval_ts).await?;
+    let unit_price = compute_unit_price(
+        money,
+        minor_units,
+        row.unit_measure.as_deref(),
+        row.unit_quantity,
+    );
+    let media = list_product_media_rows(pool, row.id).await?;
+
     let manage_stock = row.manage_stock.unwrap_or(true);
     let allow_backorder = row.allow_backorder.unwrap_or(false);
     let available = match (row.quantity, row.reserved_qty) {
@@ -590,11 +656,181 @@ pub async fn resolve_storefront_path(
             weight_grams: row.weight_grams,
             unit_measure: row.unit_measure,
             unit_quantity: row.unit_quantity.map(|q| q.normalize().to_string()),
+            unit_price,
             is_withdrawal_excluded: row.is_withdrawal_excluded,
             withdrawal_exclusion_reason: row.withdrawal_exclusion_reason,
             gpsr_manufacturer: row.gpsr_manufacturer,
             gpsr_eu_responsible: row.gpsr_eu_responsible,
             gpsr_safety_warnings_i18n: row.gpsr_safety_warnings_i18n,
+            attributes: row.attributes,
+            attributes_i18n: row.attributes_i18n,
+            omnibus,
+            media,
+        }),
+    })
+}
+
+async fn resolve_storefront_category(
+    pool: &PgPool,
+    store: &ActiveStoreRow,
+    currency: CurrencyCode,
+    minor_units: u32,
+    category_id: Uuid,
+    canonical_path: String,
+) -> Result<ResolvedStorefrontRoute, CuppedoError> {
+    let cat = sqlx::query!(
+        r#"
+        SELECT c.id, c.path::text AS "ltree_path!", ct.name, ct.slug, ct.description, ct.meta_title, ct.meta_description
+        FROM categories c
+        JOIN category_translations ct ON ct.category_id = c.id AND ct.store_id = $2
+        WHERE c.id = $1 AND c.is_active = TRUE
+        "#,
+        category_id,
+        store.store_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(db_err)?
+    .ok_or_else(|| CuppedoError::NotFound {
+        resource: format!("category '{canonical_path}'"),
+    })?;
+
+    let product_rows = sqlx::query!(
+        r#"
+        SELECT DISTINCT ON (p.id)
+            p.id,
+            p.sku,
+            pt.name,
+            pt.slug,
+            pt.short_description,
+            COALESCE(ra.path, pt.slug) AS "path!",
+            pp.price,
+            pp.tax_included,
+            promo.promotional_price AS "promo_price?",
+            promo.tax_included AS "promo_tax_included?",
+            inv.quantity AS "quantity?",
+            inv.reserved_qty AS "reserved_qty?",
+            inv.manage_stock AS "manage_stock?",
+            inv.allow_backorder AS "allow_backorder?",
+            media.storage_key AS "image_key?"
+        FROM product_categories pc_link
+        JOIN categories desc_c ON desc_c.id = pc_link.category_id AND desc_c.is_active = TRUE
+        JOIN products p ON p.id = pc_link.product_id
+        JOIN product_channels pc
+          ON pc.product_id = p.id
+         AND pc.channel_id = $1
+         AND pc.is_enabled = TRUE
+        JOIN product_translations pt
+          ON pt.product_id = p.id
+         AND pt.store_id = $2
+        JOIN LATERAL (
+            SELECT price, tax_included
+            FROM product_prices
+            WHERE product_id = p.id
+              AND channel_id = $1
+              AND customer_group_id IS NULL
+              AND currency_code = $3
+              AND min_qty = 1
+              AND valid_period @> now()
+            ORDER BY updated_at DESC
+            LIMIT 1
+        ) pp ON TRUE
+        LEFT JOIN LATERAL (
+            SELECT promotional_price, tax_included
+            FROM product_promotions
+            WHERE product_id = p.id
+              AND channel_id = $1
+              AND customer_group_id IS NULL
+              AND currency_code = $3
+              AND valid_period @> now()
+            ORDER BY promotional_price ASC
+            LIMIT 1
+        ) promo ON TRUE
+        LEFT JOIN route_aliases ra
+          ON ra.store_id = $2
+         AND ra.target_type = 'product'
+         AND ra.target_id = p.id
+         AND ra.http_status = 200
+        LEFT JOIN inventory_items inv
+          ON inv.product_id = p.id
+         AND inv.source_code = 'default'
+        LEFT JOIN LATERAL (
+            SELECT storage_key
+            FROM product_media
+            WHERE product_id = p.id
+            ORDER BY CASE WHEN role = 'main' THEN 0 ELSE 1 END ASC, position ASC, created_at ASC
+            LIMIT 1
+        ) media ON TRUE
+        WHERE desc_c.path <@ text2ltree($4)
+          AND p.status = 'active'
+          AND p.visibility IN ('catalog_search', 'catalog')
+        ORDER BY p.id ASC, pc_link.position ASC
+        LIMIT 48
+        "#,
+        store.channel_id,
+        store.store_id,
+        store.currency_code.trim(),
+        cat.ltree_path,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(db_err)?;
+
+    let eval_ts = OffsetDateTime::now_utc();
+    let mut products = Vec::with_capacity(product_rows.len());
+    for row in product_rows {
+        let (effective_price, tax_included) = resolve_effective_catalog_price(
+            row.price,
+            row.tax_included,
+            row.promo_price,
+            row.promo_tax_included,
+        );
+        let rounded_price = round_currency(effective_price, minor_units);
+        let money = Money::new(rounded_price, currency);
+        let price_display = money.display_with_minor_units(minor_units);
+        let in_stock = match (
+            row.manage_stock,
+            row.allow_backorder,
+            row.quantity,
+            row.reserved_qty,
+        ) {
+            (Some(false), _, _, _) | (_, Some(true), _, _) => true,
+            (Some(true), Some(false), Some(qty), Some(res)) => (qty - res) > Decimal::ZERO,
+            _ => false,
+        };
+        let omnibus = if row.promo_price.is_some() {
+            compute_omnibus_reference(pool, row.id, store.channel_id, currency, eval_ts).await?
+        } else {
+            None
+        };
+        products.push(StorefrontProductSummary {
+            id: row.id,
+            sku: row.sku,
+            name: row.name,
+            slug: row.slug,
+            path: row.path,
+            short_description: row.short_description,
+            price: money,
+            price_display,
+            tax_included,
+            in_stock,
+            image_url: row.image_key.map(|k| format!("/media/{k}")),
+            omnibus,
+        });
+    }
+
+    Ok(ResolvedStorefrontRoute::Category {
+        http_status: 200,
+        canonical_path: canonical_path.clone(),
+        category: Box::new(StorefrontCategoryDetail {
+            id: cat.id,
+            name: cat.name,
+            slug: cat.slug,
+            canonical_path,
+            description: cat.description,
+            meta_title: cat.meta_title,
+            meta_description: cat.meta_description,
+            products,
         }),
     })
 }

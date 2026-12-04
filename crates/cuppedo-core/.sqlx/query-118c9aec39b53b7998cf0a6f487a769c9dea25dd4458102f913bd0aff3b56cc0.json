@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE route_aliases\n            SET redirect_to = $3\n            WHERE store_id = $1\n              AND http_status IN (301, 302)\n              AND redirect_to = $2\n              AND path <> $3\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "118c9aec39b53b7998cf0a6f487a769c9dea25dd4458102f913bd0aff3b56cc0"
+}

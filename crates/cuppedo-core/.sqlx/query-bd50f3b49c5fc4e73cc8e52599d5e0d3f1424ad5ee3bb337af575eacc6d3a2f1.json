@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT path\n        FROM route_aliases\n        WHERE store_id = $1\n          AND target_type = 'category'\n          AND target_id = $2\n          AND http_status = 200\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "route_aliases",
+            "name": "path"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "bd50f3b49c5fc4e73cc8e52599d5e0d3f1424ad5ee3bb337af575eacc6d3a2f1"
+}

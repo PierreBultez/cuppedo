@@ -177,9 +177,13 @@ async fn demo_install_and_bootstrap_resolve_vertical_slice_under_cuppedo_app(poo
     let bootstrap = get_storefront_bootstrap(&app_pool, None)
         .await
         .expect("bootstrap");
-    assert_eq!(bootstrap.featured_products.len(), 1);
-    assert_eq!(bootstrap.featured_products[0].id, report.demo_product_id);
-    assert_eq!(bootstrap.featured_products[0].price_display, "89.90");
+    assert!(!bootstrap.featured_products.is_empty());
+    let demo_card = bootstrap
+        .featured_products
+        .iter()
+        .find(|p| p.id == report.demo_product_id)
+        .expect("demo hoodie must be in featured_products");
+    assert_eq!(demo_card.price_display, "89.90");
 
     let resolved = resolve_storefront_path(&app_pool, DEMO_PRODUCT_SLUG, None)
         .await

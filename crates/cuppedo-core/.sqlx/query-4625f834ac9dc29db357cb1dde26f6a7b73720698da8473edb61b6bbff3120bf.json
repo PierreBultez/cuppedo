@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO attribute_definitions (\n            code, label_i18n, data_type, is_translatable,\n            is_filterable, is_searchable, is_variant_axis, is_required, sort_order\n        )\n        VALUES (\n            'season', '{\"fr\": \"Saison\", \"en\": \"Season\"}'::jsonb, 'select', FALSE,\n            TRUE, TRUE, FALSE, FALSE, 30\n        )\n        ON CONFLICT (code) DO UPDATE SET label_i18n = EXCLUDED.label_i18n\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "attribute_definitions",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4625f834ac9dc29db357cb1dde26f6a7b73720698da8473edb61b6bbff3120bf"
+}

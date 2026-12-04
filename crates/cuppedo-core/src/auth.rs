@@ -32,14 +32,27 @@ pub const ALLOWED_ADMIN_ROLES: &[&str] = &["super_admin", "admin", "operator"];
 
 /// Roles allowed to change module configuration (payment details such as the IBAN, secrets…).
 ///
-/// Full multi-role RBAC lands in P2; until then `operator` is restricted to day-to-day order
-/// operations (list, view, confirm bank transfer, cancel) and can only READ configuration.
+/// Full multi-role RBAC lands in P2; until then `operator` handles day-to-day catalog & order
+/// operations (products, prices/promos, stock, media, categories, orders) while having
+/// **read-only** access to module configuration and catalog schema (attribute definitions,
+/// attribute options, attribute sets, and store root category).
 pub const CONFIG_WRITE_ROLES: &[&str] = &["super_admin", "admin"];
+
+/// Roles allowed to mutate catalog schema definitions (`attribute_definitions`,
+/// `attribute_options`, `attribute_sets`) and store root category assignment.
+pub const CATALOG_SCHEMA_WRITE_ROLES: &[&str] = &["super_admin", "admin"];
 
 /// Whether `role_code` may modify `config_values`.
 #[must_use]
 pub fn can_write_config(role_code: &str) -> bool {
     CONFIG_WRITE_ROLES.contains(&role_code)
+}
+
+/// Whether `role_code` may modify catalog schema (`attribute_definitions`, `attribute_options`,
+/// `attribute_sets`, `stores.root_category_id`).
+#[must_use]
+pub fn can_write_catalog_schema(role_code: &str) -> bool {
+    CATALOG_SCHEMA_WRITE_ROLES.contains(&role_code)
 }
 
 /// Public representation of an authenticated Admin user (never includes `password_hash`).

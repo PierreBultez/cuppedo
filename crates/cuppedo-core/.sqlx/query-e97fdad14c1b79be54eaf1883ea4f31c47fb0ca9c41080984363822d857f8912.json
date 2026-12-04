@@ -1,0 +1,138 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT\n            pr.id,\n            pr.product_id,\n            pr.channel_id,\n            pr.customer_group_id,\n            pr.currency_code,\n            pr.tax_included,\n            pr.promotional_price,\n            lower(pr.valid_period) AS \"valid_from!\",\n            CASE WHEN upper_inf(pr.valid_period) THEN NULL ELSE upper(pr.valid_period) END AS \"valid_to?\",\n            pr.created_at,\n            cur.minor_units\n        FROM product_promotions pr\n        JOIN currencies cur ON cur.code = pr.currency_code\n        WHERE pr.product_id = $1\n        ORDER BY lower(pr.valid_period) DESC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "product_promotions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "product_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "product_promotions",
+            "name": "product_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "channel_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "product_promotions",
+            "name": "channel_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "customer_group_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "product_promotions",
+            "name": "customer_group_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "currency_code",
+        "type_info": "Bpchar",
+        "origin": {
+          "Table": {
+            "table": "product_promotions",
+            "name": "currency_code"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "tax_included",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "product_promotions",
+            "name": "tax_included"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "promotional_price",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "product_promotions",
+            "name": "promotional_price"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "valid_from!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "valid_to?",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "product_promotions",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "minor_units",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "currencies",
+            "name": "minor_units"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      null,
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "e97fdad14c1b79be54eaf1883ea4f31c47fb0ca9c41080984363822d857f8912"
+}

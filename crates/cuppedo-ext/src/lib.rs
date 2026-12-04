@@ -197,14 +197,40 @@ pub struct SearchDocument {
     pub sku: String,
     pub name: String,
     pub slug: String,
+    /// Canonical storefront path (e.g. `hoodie-essentiel-cuppedo-noir`).
+    #[serde(default)]
+    pub path: String,
+    /// Short localized product teaser.
+    #[serde(default)]
+    pub short_description: Option<String>,
     /// Integer minor units for deterministic range filtering and sorting.
     pub price_minor: i64,
     /// Pre-formatted commercial price string produced by `Money::display()`.
     pub price_display: String,
     /// ISO 4217 currency code.
     pub currency: String,
+    /// Stock availability flag (never exposes exact warehouse quantity).
+    #[serde(default)]
+    pub in_stock: bool,
+    /// Assigned category UUIDs for filtering.
+    #[serde(default)]
+    pub category_ids: Vec<Uuid>,
+    /// Localized category names for full-text search.
+    #[serde(default)]
+    pub category_names: Vec<String>,
+    /// Optional primary image public path (e.g. `/media/products/.../main.webp`).
+    #[serde(default)]
+    pub image_url: Option<String>,
     /// Flattened filterable & searchable attributes.
     pub attributes: serde_json::Value,
+}
+
+/// Index-level settings synchronized from `attribute_definitions` (`is_searchable`, `is_filterable`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SearchIndexSettings {
+    pub searchable_attributes: Vec<String>,
+    pub filterable_attributes: Vec<String>,
+    pub sortable_attributes: Vec<String>,
 }
 
 /// Storefront search request parameters.
@@ -226,6 +252,15 @@ pub struct SearchResults {
 /// Search engine extension trait (`cuppedo-search-meilisearch` in P0/P1, optional OpenSearch in P2).
 #[async_trait]
 pub trait SearchEngine: Send + Sync {
+    /// Synchronize searchable, filterable, and sortable attributes for a store index.
+    async fn configure_index(
+        &self,
+        _store_code: &str,
+        _settings: &SearchIndexSettings,
+    ) -> Result<(), CuppedoError> {
+        Ok(())
+    }
+
     /// Index or update a batch of documents for a specific store code.
     async fn upsert_documents(
         &self,
@@ -240,6 +275,11 @@ pub trait SearchEngine: Send + Sync {
         product_ids: &[Uuid],
     ) -> Result<(), CuppedoError>;
 
+    /// Remove all documents from a store index before a full reindex.
+    async fn clear_index(&self, _store_code: &str) -> Result<(), CuppedoError> {
+        Ok(())
+    }
+
     /// Execute a storefront search query.
     async fn search(&self, query: &SearchQuery) -> Result<SearchResults, CuppedoError>;
 }
@@ -250,6 +290,14 @@ pub struct NoopSearchEngine;
 
 #[async_trait]
 impl SearchEngine for NoopSearchEngine {
+    async fn configure_index(
+        &self,
+        _store_code: &str,
+        _settings: &SearchIndexSettings,
+    ) -> Result<(), CuppedoError> {
+        Ok(())
+    }
+
     async fn upsert_documents(
         &self,
         _store_code: &str,
@@ -263,6 +311,10 @@ impl SearchEngine for NoopSearchEngine {
         _store_code: &str,
         _product_ids: &[Uuid],
     ) -> Result<(), CuppedoError> {
+        Ok(())
+    }
+
+    async fn clear_index(&self, _store_code: &str) -> Result<(), CuppedoError> {
         Ok(())
     }
 
@@ -280,6 +332,9 @@ pub trait MediaStorage: Send + Sync {
         bytes: Vec<u8>,
         mime_type: &str,
     ) -> Result<(), CuppedoError>;
+
+    async fn get(&self, storage_key: &str) -> Result<Option<Vec<u8>>, CuppedoError>;
+
     async fn delete(&self, storage_key: &str) -> Result<(), CuppedoError>;
 }
 
@@ -460,6 +515,7 @@ pub struct CuppedoRegistry {
     payment_providers: BTreeMap<&'static str, Arc<dyn PaymentProvider>>,
     shipping_carriers: BTreeMap<&'static str, Arc<dyn ShippingCarrier>>,
     search_engine: Option<Arc<dyn SearchEngine>>,
+    media_storage: Option<Arc<dyn MediaStorage>>,
     cart_hooks: Vec<Arc<dyn CartHook>>,
     checkout_hooks: Vec<Arc<dyn CheckoutHook>>,
     order_event_subscribers: Vec<Arc<dyn OrderEventSubscriber>>,
@@ -521,6 +577,12 @@ impl CuppedoRegistry {
         self.search_engine.clone()
     }
 
+    /// Active media storage backend (if registered).
+    #[must_use]
+    pub fn media_storage(&self) -> Option<Arc<dyn MediaStorage>> {
+        self.media_storage.clone()
+    }
+
     /// Registered cart recalculation hooks in deterministic execution order.
     #[must_use]
     pub fn cart_hooks(&self) -> &[Arc<dyn CartHook>] {
@@ -547,6 +609,7 @@ pub struct CuppedoBuilder {
     payment_providers: Vec<Arc<dyn PaymentProvider>>,
     shipping_carriers: Vec<Arc<dyn ShippingCarrier>>,
     search_engine: Option<Arc<dyn SearchEngine>>,
+    media_storage: Option<Arc<dyn MediaStorage>>,
     cart_hooks: Vec<Arc<dyn CartHook>>,
     checkout_hooks: Vec<Arc<dyn CheckoutHook>>,
     order_event_subscribers: Vec<Arc<dyn OrderEventSubscriber>>,
@@ -583,6 +646,13 @@ impl CuppedoBuilder {
     #[must_use]
     pub fn with_search_engine(mut self, engine: Arc<dyn SearchEngine>) -> Self {
         self.search_engine = Some(engine);
+        self
+    }
+
+    /// Register the active [`MediaStorage`] implementation.
+    #[must_use]
+    pub fn with_media_storage(mut self, storage: Arc<dyn MediaStorage>) -> Self {
+        self.media_storage = Some(storage);
         self
     }
 
@@ -734,6 +804,7 @@ impl CuppedoBuilder {
             payment_providers,
             shipping_carriers,
             search_engine: self.search_engine,
+            media_storage: self.media_storage,
             cart_hooks: self.cart_hooks,
             checkout_hooks: self.checkout_hooks,
             order_event_subscribers: self.order_event_subscribers,

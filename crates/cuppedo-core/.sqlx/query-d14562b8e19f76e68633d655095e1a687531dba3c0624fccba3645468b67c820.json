@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO product_channels (product_id, channel_id, is_enabled)\n            VALUES ($1, $2, $3)\n            ON CONFLICT (product_id, channel_id) DO UPDATE SET is_enabled = EXCLUDED.is_enabled\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d14562b8e19f76e68633d655095e1a687531dba3c0624fccba3645468b67c820"
+}
