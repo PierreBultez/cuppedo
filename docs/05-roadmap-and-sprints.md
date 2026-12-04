@@ -222,9 +222,19 @@ Every sprint or Clean Room spec session MUST conclude with the following checkli
    - Keep `README.md`, `README.fr.md`, `.env.example`, and `AGENTS.md` strictly synchronized with any new commands, env vars, crates, or invariants.
 3. **Update the Printable Roadmap Poster (`docs/roadmap-poster.html`)**:
    - Mark every completed task checkbox for the finished sprint/block with the HTML `checked` attribute (leaving unfinished tasks unchecked so both static print output and `localStorage` defaults stay accurate).
-4. **Commit & Push on the Dedicated Sprint Branch**:
+4. **Write the Local Manual Test Walkthrough** (`docs/manual-testing/sprint-<n>.md`, rules in `docs/manual-testing/README.md`):
+   - Disposable database (`cuppedo_manual`), migrations, fixtures and accounts; services to start on non-conflicting ports; one scenario per deliverable with exact commands and expected results; destructive scenarios last; cleanup.
+   - Every command MUST have been executed by the author before publication.
+5. **Commit & Push on the Dedicated Sprint Branch**:
    - Ensure no secrets (`.env`), build artifacts (`target/`, `dist/`), or `node_modules/` are staged.
    - Commit using English Conventional Commits and push exclusively to `origin/<sprint-branch>` (**never to `master`**).
-5. **Open the Pull Request & Hand Off for Owner Squash-Merge**:
+6. **Open the Pull Request & Hand Off for Owner Squash-Merge**:
    - Open a PR against `master` (`gh pr create --base master --head <sprint-branch>`) with an English Conventional Commit title and a concise summary of deliverables, verification results, and any manual steps/follow-ups.
+   - Paste the full walkthrough into the PR description under `## How to test locally`.
    - **Do NOT merge the PR automatically**: the repository owner reviews CI + diff and performs the **Squash and Merge** into `master`.
+
+### 7.3. Sprint Fix Routine (Fixes Pushed to an Open Sprint PR)
+After any fix commit on an open sprint PR (e.g. review findings):
+1. Rerun `./scripts/check-all.sh`.
+2. Add a `Retest after fix` subsection to `docs/manual-testing/sprint-<n>.md` listing only the scenarios impacted by the fix (new or changed expected results).
+3. Update the PR description's `## How to test locally` section to match, and give the owner the walkthrough in the chat.
