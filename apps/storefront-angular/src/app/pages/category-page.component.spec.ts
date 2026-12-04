@@ -46,7 +46,7 @@ describe('CategoryPageComponent (SSR statuses)', () => {
       mock
         .expectOne('/api/store/v1/resolve?path=inconnue')
         .flush(
-          { type: 'urn:cuppedo:error:not_found', title: 'Not Found', status: 404 },
+          { type: 'urn:gelyan:error:not_found', title: 'Not Found', status: 404 },
           { status: 404, statusText: 'Not Found' },
         ),
     );

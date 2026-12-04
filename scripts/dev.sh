@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cuppedo local dev/test runner — one command for the whole stack (100% native, zero Docker).
+# Gelyan local dev/test runner — one command for the whole stack (100% native, zero Docker).
 #
 #   npm run dev                 # build + start Meilisearch CE, API/worker (+ /admin) and SSR storefront
 #   npm run dev -- --fresh      # same, but drop & recreate dev DB, Meilisearch data, and local media
@@ -10,13 +10,13 @@
 #
 # Overridable environment variables (defaults are the local dev values from
 # scripts/provision-postgres-dev.sql — never use this script in production):
-#   CUPPEDO_DEV_DB            database name                     (cuppedo_dev)
-#   CUPPEDO_DEV_API_PORT      cuppedo-server port (API + /admin) (8090)
-#   CUPPEDO_DEV_STORE_PORT    SSR storefront port                (4200)
-#   CUPPEDO_DEV_SEARCH_PORT   Meilisearch CE port                (7700)
-#   CUPPEDO_DEV_PG            host:port of PostgreSQL            (127.0.0.1:5432)
-#   CUPPEDO_DEV_MIGRATOR_PASSWORD / CUPPEDO_DEV_APP_PASSWORD
-#   CUPPEDO_DEV_SWEEP_SECS    unpaid-order expiration sweep      (5)
+#   GELYAN_DEV_DB            database name                     (gelyan_dev)
+#   GELYAN_DEV_API_PORT      gelyan-server port (API + /admin) (8090)
+#   GELYAN_DEV_STORE_PORT    SSR storefront port                (4200)
+#   GELYAN_DEV_SEARCH_PORT   Meilisearch CE port                (7700)
+#   GELYAN_DEV_PG            host:port of PostgreSQL            (127.0.0.1:5432)
+#   GELYAN_DEV_MIGRATOR_PASSWORD / GELYAN_DEV_APP_PASSWORD
+#   GELYAN_DEV_SWEEP_SECS    unpaid-order expiration sweep      (5)
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -43,31 +43,31 @@ for arg in "$@"; do
   esac
 done
 
-DB="${CUPPEDO_DEV_DB:-cuppedo_dev}"
-API_PORT="${CUPPEDO_DEV_API_PORT:-8090}"
-STORE_PORT="${CUPPEDO_DEV_STORE_PORT:-4200}"
-SEARCH_PORT="${CUPPEDO_DEV_SEARCH_PORT:-7700}"
-PG="${CUPPEDO_DEV_PG:-127.0.0.1:5432}"
-MIG_PW="${CUPPEDO_DEV_MIGRATOR_PASSWORD:-cuppedo_migrator_dev}"
-APP_PW="${CUPPEDO_DEV_APP_PASSWORD:-cuppedo_app_dev}"
-SWEEP_SECS="${CUPPEDO_DEV_SWEEP_SECS:-5}"
+DB="${GELYAN_DEV_DB:-gelyan_dev}"
+API_PORT="${GELYAN_DEV_API_PORT:-8090}"
+STORE_PORT="${GELYAN_DEV_STORE_PORT:-4200}"
+SEARCH_PORT="${GELYAN_DEV_SEARCH_PORT:-7700}"
+PG="${GELYAN_DEV_PG:-127.0.0.1:5432}"
+MIG_PW="${GELYAN_DEV_MIGRATOR_PASSWORD:-gelyan_migrator_dev}"
+APP_PW="${GELYAN_DEV_APP_PASSWORD:-gelyan_app_dev}"
+SWEEP_SECS="${GELYAN_DEV_SWEEP_SECS:-5}"
 
-MIG_ROOT="postgres://cuppedo_migrator:${MIG_PW}@${PG}"
+MIG_ROOT="postgres://gelyan_migrator:${MIG_PW}@${PG}"
 MIG_URL="${MIG_ROOT}/${DB}"
-APP_URL="postgres://cuppedo_app:${APP_PW}@${PG}/${DB}"
+APP_URL="postgres://gelyan_app:${APP_PW}@${PG}/${DB}"
 # Fixed, test-only keys so encrypted settings & Meilisearch dev indexes survive restarts.
 DEV_MASTER_KEY="00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
-DEV_SEARCH_KEY="${CUPPEDO_DEV_SEARCH_KEY:-cuppedo_dev_meilisearch_master_key_32chars}"
-DEV_STATE_DIR=".cuppedo-dev"
+DEV_SEARCH_KEY="${GELYAN_DEV_SEARCH_KEY:-gelyan_dev_meilisearch_master_key_32chars}"
+DEV_STATE_DIR=".gelyan-dev"
 MEDIA_DIR="${DEV_STATE_DIR}/media"
 MEILI_DATA_DIR="${DEV_STATE_DIR}/meilisearch"
-OWNER_EMAIL="owner@cuppedo.local"
+OWNER_EMAIL="owner@gelyan.local"
 OWNER_PASSWORD='OwnerPassword!2026'
-OPS_EMAIL="ops@cuppedo.local"
+OPS_EMAIL="ops@gelyan.local"
 OPS_PASSWORD='OperatorPassword!2026'
 
 if [[ ! "$DB" =~ ^[a-z_][a-z0-9_]*$ ]]; then
-  echo "CUPPEDO_DEV_DB must be a plain lowercase identifier (got '$DB')." >&2
+  echo "GELYAN_DEV_DB must be a plain lowercase identifier (got '$DB')." >&2
   exit 2
 fi
 
@@ -89,26 +89,26 @@ fi
 # --- 1. Preflight -------------------------------------------------------------------------
 step "Checking PostgreSQL and ports"
 psql "${MIG_ROOT}/postgres" -Atqc 'SELECT 1' >/dev/null 2>&1 ||
-  fail "cannot connect as cuppedo_migrator on ${PG}. Run once: sudo -u postgres psql -f scripts/provision-postgres-dev.sql"
+  fail "cannot connect as gelyan_migrator on ${PG}. Run once: sudo -u postgres psql -f scripts/provision-postgres-dev.sql"
 for port in "$API_PORT" "$STORE_PORT"; do
-  port_in_use "$port" && fail "port ${port} is already in use (stop that process or override CUPPEDO_DEV_API_PORT / CUPPEDO_DEV_STORE_PORT)"
+  port_in_use "$port" && fail "port ${port} is already in use (stop that process or override GELYAN_DEV_API_PORT / GELYAN_DEV_STORE_PORT)"
 done
 if $HAS_MEILISEARCH && port_in_use "$SEARCH_PORT"; then
-  fail "port ${SEARCH_PORT} is already in use (stop the existing Meilisearch instance or override CUPPEDO_DEV_SEARCH_PORT)"
+  fail "port ${SEARCH_PORT} is already in use (stop the existing Meilisearch instance or override GELYAN_DEV_SEARCH_PORT)"
 fi
 
 # --- 2. Builds ----------------------------------------------------------------------------
 if $BUILD; then
-  step "Building cuppedo-server and cuppedo-cli"
-  cargo build -q -p cuppedo-server -p cuppedo-cli
+  step "Building gelyan-server and gelyan-cli"
+  cargo build -q -p gelyan-server -p gelyan-cli
   step "Building Angular Admin (/admin) and SSR storefront"
   npm run -s build:admin >/dev/null
   npm run -s build:storefront >/dev/null
 fi
-for f in target/debug/cuppedo-server target/debug/cuppedo-cli dist/admin/browser/index.html dist/storefront-angular/server/server.mjs; do
+for f in target/debug/gelyan-server target/debug/gelyan-cli dist/admin/browser/index.html dist/storefront-angular/server/server.mjs; do
   [[ -e "$f" ]] || fail "missing build output '$f' (run without --no-build)"
 done
-CLI=(target/debug/cuppedo-cli --database-url "$MIG_URL")
+CLI=(target/debug/gelyan-cli --database-url "$MIG_URL")
 
 # --- 3. Database & local dev state --------------------------------------------------------
 db_exists=$(psql "${MIG_ROOT}/postgres" -Atqc "SELECT 1 FROM pg_database WHERE datname = '${DB}'")
@@ -131,9 +131,9 @@ else
   step "Reusing database ${DB} (applying pending migrations)"
   "${CLI[@]}" migrate >/dev/null
 fi
-CUPPEDO_ADMIN_PASSWORD="$OWNER_PASSWORD" "${CLI[@]}" admin create --email "$OWNER_EMAIL" \
+GELYAN_ADMIN_PASSWORD="$OWNER_PASSWORD" "${CLI[@]}" admin create --email "$OWNER_EMAIL" \
   --role super_admin --if-not-exists >/dev/null
-CUPPEDO_ADMIN_PASSWORD="$OPS_PASSWORD" "${CLI[@]}" admin create --email "$OPS_EMAIL" \
+GELYAN_ADMIN_PASSWORD="$OPS_PASSWORD" "${CLI[@]}" admin create --email "$OPS_EMAIL" \
   --first-name Ops --last-name Desk --role operator --if-not-exists >/dev/null
 
 # --- 4. Services --------------------------------------------------------------------------
@@ -190,25 +190,25 @@ fi
 
 run_prefixed api 36 env \
   DATABASE_URL="$APP_URL" \
-  CUPPEDO_MASTER_KEY="$DEV_MASTER_KEY" \
-  CUPPEDO_DEMO_MODE=true \
-  CUPPEDO_BIND_ADDR="127.0.0.1:${API_PORT}" \
-  CUPPEDO_ADMIN_STATIC_DIR=dist/admin/browser \
-  CUPPEDO_MEDIA_DIR="$MEDIA_DIR" \
-  CUPPEDO_EXPIRY_SWEEP_SECS="$SWEEP_SECS" \
-  CUPPEDO_LOG_FORMAT=pretty \
+  GELYAN_MASTER_KEY="$DEV_MASTER_KEY" \
+  GELYAN_DEMO_MODE=true \
+  GELYAN_BIND_ADDR="127.0.0.1:${API_PORT}" \
+  GELYAN_ADMIN_STATIC_DIR=dist/admin/browser \
+  GELYAN_MEDIA_DIR="$MEDIA_DIR" \
+  GELYAN_EXPIRY_SWEEP_SECS="$SWEEP_SECS" \
+  GELYAN_LOG_FORMAT=pretty \
   ${MEILI_ENV[@]+"${MEILI_ENV[@]}"} \
-  target/debug/cuppedo-server
+  target/debug/gelyan-server
 
 for _ in $(seq 60); do
   curl -sf -o /dev/null "http://127.0.0.1:${API_PORT}/health" && break
   sleep 0.5
 done
-curl -sf -o /dev/null "http://127.0.0.1:${API_PORT}/health" || fail "cuppedo-server did not become healthy (see [api] logs above)"
+curl -sf -o /dev/null "http://127.0.0.1:${API_PORT}/health" || fail "gelyan-server did not become healthy (see [api] logs above)"
 
 run_prefixed store 35 env \
-  CUPPEDO_API_INTERNAL_URL="http://127.0.0.1:${API_PORT}" \
-  CUPPEDO_PUBLIC_ORIGIN="http://127.0.0.1:${STORE_PORT}" \
+  GELYAN_API_INTERNAL_URL="http://127.0.0.1:${API_PORT}" \
+  GELYAN_PUBLIC_ORIGIN="http://127.0.0.1:${STORE_PORT}" \
   PORT="$STORE_PORT" \
   node dist/storefront-angular/server/server.mjs
 
@@ -218,7 +218,7 @@ for _ in $(seq 60); do
 done
 
 echo
-bold "Cuppedo is running — Ctrl+C to stop everything"
+bold "Gelyan is running — Ctrl+C to stop everything"
 cat <<EOF
   Storefront   http://127.0.0.1:${STORE_PORT}/
   Product      http://127.0.0.1:${STORE_PORT}/p/chaussure-toile-ete-ecru

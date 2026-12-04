@@ -1,4 +1,4 @@
-# Cuppedo cargo-deny Policy (Rust Licenses, Advisories & Banned Crates)
+# Gelyan cargo-deny Policy (Rust Licenses, Advisories & Banned Crates)
 # Run via: cargo deny check licenses advisories bans
 
 [graph]

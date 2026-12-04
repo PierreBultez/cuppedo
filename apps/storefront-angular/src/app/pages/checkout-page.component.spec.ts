@@ -32,9 +32,9 @@ function makeCart(
         {
           id: 'i1',
           product_id: 'p1',
-          sku: 'CUP-HOODIE-001',
-          product_name: 'Hoodie Essentiel Cuppedo — Noir',
-          slug: 'hoodie-essentiel-cuppedo-noir',
+          sku: 'GLY-HOODIE-001',
+          product_name: 'Hoodie Essentiel Gelyan — Noir',
+          slug: 'hoodie-essentiel-gelyan-noir',
           qty: '1',
           is_available: true,
           custom_options: {},
@@ -86,7 +86,7 @@ const BOOTSTRAP_RESPONSE = {
   currency_minor_units: 2,
   default_country: 'FR',
   default_tax_included: true,
-  legal_entity_name: 'Cuppedo',
+  legal_entity_name: 'Gelyan',
   is_vat_exempt: false,
   demo_mode: true,
   featured_products: [],
@@ -253,7 +253,7 @@ describe('CheckoutPageComponent (Art. L221-14 & DOM/export destination)', () => 
     const placeReq = httpMock.expectOne('/api/store/v1/checkout/place-order');
     placeReq.flush(
       {
-        type: 'urn:cuppedo:error:payment_initiation_failed',
+        type: 'urn:gelyan:error:payment_initiation_failed',
         title: 'Service Unavailable',
         status: 503,
         order_id: '0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8b9c',

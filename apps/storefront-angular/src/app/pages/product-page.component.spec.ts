@@ -23,22 +23,22 @@ describe('ProductPageComponent', () => {
 
   it('shows boolean stock availability without exposing exact inventory quantity', async () => {
     const fixture = TestBed.createComponent(ProductPageComponent);
-    fixture.componentRef.setInput('path', 'hoodie-essentiel-cuppedo-noir');
+    fixture.componentRef.setInput('path', 'hoodie-essentiel-gelyan-noir');
     fixture.detectChanges();
 
     httpMock
-      .expectOne('/api/store/v1/resolve?path=hoodie-essentiel-cuppedo-noir')
+      .expectOne('/api/store/v1/resolve?path=hoodie-essentiel-gelyan-noir')
       .flush({
         kind: 'product',
         http_status: 200,
-        canonical_path: 'hoodie-essentiel-cuppedo-noir',
+        canonical_path: 'hoodie-essentiel-gelyan-noir',
         product: {
           id: '0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8b99',
-          sku: 'CUP-HOODIE-001',
+          sku: 'GLY-HOODIE-001',
           product_type: 'simple',
-          name: 'Hoodie Essentiel Cuppedo — Noir',
-          slug: 'hoodie-essentiel-cuppedo-noir',
-          path: 'hoodie-essentiel-cuppedo-noir',
+          name: 'Hoodie Essentiel Gelyan — Noir',
+          slug: 'hoodie-essentiel-gelyan-noir',
+          path: 'hoodie-essentiel-gelyan-noir',
           price: { amount: '89.90', currency: 'EUR' },
           price_display: '89.90',
           tax_included: true,
@@ -54,7 +54,7 @@ describe('ProductPageComponent', () => {
     fixture.detectChanges();
 
     const text = fixture.nativeElement.textContent as string;
-    expect(text).toContain('Hoodie Essentiel Cuppedo — Noir');
+    expect(text).toContain('Hoodie Essentiel Gelyan — Noir');
     expect(text).toContain('En stock');
     expect(text).not.toContain('disponibles');
   });
@@ -72,7 +72,7 @@ describe('ProductPageComponent', () => {
         canonical_path: 'chaussure-toile-ete-ecru',
         product: {
           id: '0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8b02',
-          sku: 'CUP-SHOE-002',
+          sku: 'GLY-SHOE-002',
           product_type: 'simple',
           name: 'Chaussure Toile Été — Écru',
           slug: 'chaussure-toile-ete-ecru',
@@ -116,7 +116,7 @@ describe('ProductPageComponent', () => {
   function baseProduct(overrides: Record<string, unknown> = {}): Record<string, unknown> {
     return {
       id: '0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8b03',
-      sku: 'CUP-TEST-001',
+      sku: 'GLY-TEST-001',
       product_type: 'simple',
       name: 'Produit test',
       slug: 'produit-test',
@@ -307,7 +307,7 @@ describe('ProductPageComponent (SSR statuses)', () => {
   it('answers a real 404 for an unknown product path', async () => {
     await render(
       'inconnu',
-      { type: 'urn:cuppedo:error:not_found', title: 'Not Found', status: 404 },
+      { type: 'urn:gelyan:error:not_found', title: 'Not Found', status: 404 },
       404,
     );
     expect(responseInit.status).toBe(404);

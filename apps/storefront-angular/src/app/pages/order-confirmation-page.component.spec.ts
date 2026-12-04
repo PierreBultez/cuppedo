@@ -5,7 +5,7 @@ import { provideRouter } from '@angular/router';
 
 import { OrderConfirmationPageComponent } from './order-confirmation-page.component';
 
-const LAST_ORDER_KEY = 'cuppedo_last_order_confirmation';
+const LAST_ORDER_KEY = 'gelyan_last_order_confirmation';
 
 describe('OrderConfirmationPageComponent', () => {
   beforeEach(() => {
@@ -22,7 +22,7 @@ describe('OrderConfirmationPageComponent', () => {
           grand_total_display: '89.90',
           tracking_token: 'tok-xyz',
           bank_transfer_instructions: {
-            account_holder: 'Cuppedo Demo',
+            account_holder: 'Gelyan Demo',
             bank_name: 'Banque Demo',
             iban: 'FR7630006000011234567890189',
             bic: 'CUPPFR00XXX',

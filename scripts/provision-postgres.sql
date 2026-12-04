@@ -1,5 +1,5 @@
 -- ============================================================================
--- Cuppedo — Native PostgreSQL 18+ Cluster Role & Database Provisioning
+-- Gelyan — Native PostgreSQL 18+ Cluster Role & Database Provisioning
 -- ============================================================================
 -- Execute ONCE per PostgreSQL 18+ cluster as a superuser (`postgres`):
 --   sudo -u postgres psql -v migrator_password="'CHANGE_ME_MIGRATOR'" \
@@ -15,30 +15,30 @@
 
 \if :{?migrator_password}
 \else
-\set migrator_password '''cuppedo_migrator_dev'''
+\set migrator_password '''gelyan_migrator_dev'''
 \endif
 
 \if :{?app_password}
 \else
-\set app_password '''cuppedo_app_dev'''
+\set app_password '''gelyan_app_dev'''
 \endif
 
 SELECT format(
-    'CREATE ROLE cuppedo_migrator LOGIN PASSWORD %s',
+    'CREATE ROLE gelyan_migrator LOGIN PASSWORD %s',
     :'migrator_password'
 )
-WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cuppedo_migrator')
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'gelyan_migrator')
 \gexec
 
 SELECT format(
-    'CREATE ROLE cuppedo_app LOGIN PASSWORD %s',
+    'CREATE ROLE gelyan_app LOGIN PASSWORD %s',
     :'app_password'
 )
-WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cuppedo_app')
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'gelyan_app')
 \gexec
 
--- Owning the database lets cuppedo_migrator install trusted extensions (ltree, pg_trgm, btree_gist)
+-- Owning the database lets gelyan_migrator install trusted extensions (ltree, pg_trgm, btree_gist)
 -- without ever needing SUPERUSER privileges.
-SELECT 'CREATE DATABASE cuppedo OWNER cuppedo_migrator'
-WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'cuppedo')
+SELECT 'CREATE DATABASE gelyan OWNER gelyan_migrator'
+WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'gelyan')
 \gexec

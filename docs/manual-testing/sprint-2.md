@@ -13,35 +13,35 @@ git checkout sprint/2-ext-auth-worker && git pull --ff-only
 ```
 
 ```bash
-DATABASE_URL="postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo" ./scripts/check-all.sh
+DATABASE_URL="postgres://gelyan_migrator:gelyan_migrator_dev@127.0.0.1:5432/gelyan" ./scripts/check-all.sh
 ```
 
 Expected: ends with `ALL DEFINITION-OF-DONE CHECKS PASSED.` (also builds `dist/` used below).
 
 ## 1. Disposable environment
 
-Define connection URLs for a throwaway database (`cuppedo_manual`). The defaults are the dev
+Define connection URLs for a throwaway database (`gelyan_manual`). The defaults are the dev
 passwords created by `scripts/provision-postgres-dev.sql`; adapt them if you provisioned other
 passwords. Do NOT derive them from `.env` — a copied `.env.example` still holds `CHANGE_ME_…`
 placeholders.
 
 ```bash
-export PG_MIGRATOR="postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432"
-export PG_APP="postgres://cuppedo_app:cuppedo_app_dev@127.0.0.1:5432"
-export MIG_URL="$PG_MIGRATOR/cuppedo_manual" APP_URL="$PG_APP/cuppedo_manual"
-psql "$PG_MIGRATOR/cuppedo" -Atc 'SELECT current_user'
+export PG_MIGRATOR="postgres://gelyan_migrator:gelyan_migrator_dev@127.0.0.1:5432"
+export PG_APP="postgres://gelyan_app:gelyan_app_dev@127.0.0.1:5432"
+export MIG_URL="$PG_MIGRATOR/gelyan_manual" APP_URL="$PG_APP/gelyan_manual"
+psql "$PG_MIGRATOR/gelyan" -Atc 'SELECT current_user'
 ```
 
-Expected: `cuppedo_migrator`.
+Expected: `gelyan_migrator`.
 
 Create the database, migrate, install the demo fixture and two Admin accounts:
 
 ```bash
-psql "$PG_MIGRATOR/cuppedo" -c 'DROP DATABASE IF EXISTS cuppedo_manual' -c 'CREATE DATABASE cuppedo_manual'
-cargo run -q -p cuppedo-cli -- --database-url "$MIG_URL" migrate
-cargo run -q -p cuppedo-cli -- --database-url "$MIG_URL" demo install
-CUPPEDO_ADMIN_PASSWORD='OwnerPassword!2026' cargo run -q -p cuppedo-cli -- --database-url "$MIG_URL" admin create --email owner@cuppedo.local --role super_admin
-CUPPEDO_ADMIN_PASSWORD='OperatorPassword!2026' cargo run -q -p cuppedo-cli -- --database-url "$MIG_URL" admin create --email ops@cuppedo.local --first-name Ops --last-name Desk --role operator
+psql "$PG_MIGRATOR/gelyan" -c 'DROP DATABASE IF EXISTS gelyan_manual' -c 'CREATE DATABASE gelyan_manual'
+cargo run -q -p gelyan-cli -- --database-url "$MIG_URL" migrate
+cargo run -q -p gelyan-cli -- --database-url "$MIG_URL" demo install
+GELYAN_ADMIN_PASSWORD='OwnerPassword!2026' cargo run -q -p gelyan-cli -- --database-url "$MIG_URL" admin create --email owner@gelyan.local --role super_admin
+GELYAN_ADMIN_PASSWORD='OperatorPassword!2026' cargo run -q -p gelyan-cli -- --database-url "$MIG_URL" admin create --email ops@gelyan.local --first-name Ops --last-name Desk --role operator
 ```
 
 Expected: `Migrations applied cleanly`, a JSON demo report, then two JSON admin records.
@@ -51,27 +51,27 @@ Expected: `Migrations applied cleanly`, a JSON demo report, then two JSON admin 
 Terminal A — API + worker (demo mode, 5-second expiration sweep, readable logs):
 
 ```bash
-DATABASE_URL="postgres://cuppedo_app:cuppedo_app_dev@127.0.0.1:5432/cuppedo_manual" CUPPEDO_MASTER_KEY=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff CUPPEDO_DEMO_MODE=true CUPPEDO_BIND_ADDR=127.0.0.1:8090 CUPPEDO_EXPIRY_SWEEP_SECS=5 CUPPEDO_LOG_FORMAT=pretty cargo run -p cuppedo-server
+DATABASE_URL="postgres://gelyan_app:gelyan_app_dev@127.0.0.1:5432/gelyan_manual" GELYAN_MASTER_KEY=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff GELYAN_DEMO_MODE=true GELYAN_BIND_ADDR=127.0.0.1:8090 GELYAN_EXPIRY_SWEEP_SECS=5 GELYAN_LOG_FORMAT=pretty cargo run -p gelyan-server
 ```
 
 Terminal B — production SSR storefront:
 
 ```bash
-CUPPEDO_API_INTERNAL_URL=http://127.0.0.1:8090 CUPPEDO_PUBLIC_ORIGIN=http://127.0.0.1:4200 PORT=4200 node dist/storefront-angular/server/server.mjs
+GELYAN_API_INTERNAL_URL=http://127.0.0.1:8090 GELYAN_PUBLIC_ORIGIN=http://127.0.0.1:4200 PORT=4200 node dist/storefront-angular/server/server.mjs
 ```
 
 Back in the first terminal:
 
 ```bash
-export B=http://127.0.0.1:8090/api/admin/v1 JAR=/tmp/cuppedo-owner.cookies OPS_JAR=/tmp/cuppedo-ops.cookies
+export B=http://127.0.0.1:8090/api/admin/v1 JAR=/tmp/gelyan-owner.cookies OPS_JAR=/tmp/gelyan-ops.cookies
 ```
 
 > The master key above is a fixed **test-only** value so encrypted secrets saved in S4 remain
 > readable after a restart; any value from `.env` (including the `CHANGE_ME_…` placeholder, which
 > is rejected even in demo mode) is overridden.
 >
-> Note: `cuppedo-server` also loads `.env` for variables not set on the command line, so `.env`
-> values such as `CUPPEDO_BANK_TRANSFER_IBAN` override demo defaults. The demo safety texts checked
+> Note: `gelyan-server` also loads `.env` for variables not set on the command line, so `.env`
+> values such as `GELYAN_BANK_TRANSFER_IBAN` override demo defaults. The demo safety texts checked
 > in scenario 4 are not set in `.env`, so they still apply.
 
 ## 3. Scenarios
@@ -79,25 +79,25 @@ export B=http://127.0.0.1:8090/api/admin/v1 JAR=/tmp/cuppedo-owner.cookies OPS_J
 ### S1 — Admin login, CSRF and session cookie (API)
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' -H 'Content-Type: application/json' -d '{"email":"owner@cuppedo.local","password":"OwnerPassword!2026"}' $B/auth/login
-curl -s -i -c $JAR -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' -d '{"email":"OWNER@cuppedo.local","password":"OwnerPassword!2026"}' $B/auth/login | grep -i -E '^HTTP|set-cookie'
+curl -s -o /dev/null -w '%{http_code}\n' -H 'Content-Type: application/json' -d '{"email":"owner@gelyan.local","password":"OwnerPassword!2026"}' $B/auth/login
+curl -s -i -c $JAR -H 'Content-Type: application/json' -H 'X-Gelyan-Client: manual-test' -d '{"email":"OWNER@gelyan.local","password":"OwnerPassword!2026"}' $B/auth/login | grep -i -E '^HTTP|set-cookie'
 curl -s -b $JAR $B/auth/me
 ```
 
-Expected: `403` without `X-Cuppedo-Client`; then `200` with an upper-case email and a
-`cuppedo_admin_session=…; Path=/api/admin; HttpOnly; SameSite=Lax` cookie; `/auth/me` returns
-`owner@cuppedo.local`. Terminal A logs `admin login succeeded` on target `cuppedo::audit`.
+Expected: `403` without `X-Gelyan-Client`; then `200` with an upper-case email and a
+`gelyan_admin_session=…; Path=/api/admin; HttpOnly; SameSite=Lax` cookie; `/auth/me` returns
+`owner@gelyan.local`. Terminal A logs `admin login succeeded` on target `gelyan::audit`.
 
 ### S2 — Admin UI login & brute-force lockout (browser)
 
 1. Open `http://127.0.0.1:8090/admin/` → redirected to the login screen.
-2. Enter `owner@cuppedo.local` with a wrong password **5 times** → always the same generic message
+2. Enter `owner@gelyan.local` with a wrong password **5 times** → always the same generic message
    ("Identifiants invalides ou compte temporairement verrouillé…").
 3. Enter the **correct** password → still refused (account locked for 15 min, same message).
 4. Unlock, then log in with the correct password → orders list:
 
 ```bash
-psql "$MIG_URL" -c "UPDATE admin_users SET locked_until = NULL, failed_login_attempts = 0 WHERE lower(email) = 'owner@cuppedo.local'"
+psql "$MIG_URL" -c "UPDATE admin_users SET locked_until = NULL, failed_login_attempts = 0 WHERE lower(email) = 'owner@gelyan.local'"
 ```
 
 ### S3 — Anti-clickjacking headers on `/admin`
@@ -141,18 +141,18 @@ enregistrer ».
 ### S5 — Operator is read-only on configuration
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' -c $OPS_JAR -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' -d '{"email":"ops@cuppedo.local","password":"OperatorPassword!2026"}' $B/auth/login
-curl -s -b $OPS_JAR -X PUT -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' -d '{"scope_type":"global","updates":[{"module_id":"bank_transfer","path":"iban","value":"FR7630001007941234567890185"}]}' $B/config/values
+curl -s -o /dev/null -w '%{http_code}\n' -c $OPS_JAR -H 'Content-Type: application/json' -H 'X-Gelyan-Client: manual-test' -d '{"email":"ops@gelyan.local","password":"OperatorPassword!2026"}' $B/auth/login
+curl -s -b $OPS_JAR -X PUT -H 'Content-Type: application/json' -H 'X-Gelyan-Client: manual-test' -d '{"scope_type":"global","updates":[{"module_id":"bank_transfer","path":"iban","value":"FR7630001007941234567890185"}]}' $B/config/values
 ```
 
-Expected: `200`, then `403` with `urn:cuppedo:error:insufficient_role`. In the browser (private
-window), log in as `ops@cuppedo.local` → **Paramètres** shows the "Lecture seule : votre rôle (operator)…" note and the
+Expected: `200`, then `403` with `urn:gelyan:error:insufficient_role`. In the browser (private
+window), log in as `ops@gelyan.local` → **Paramètres** shows the "Lecture seule : votre rôle (operator)…" note and the
 save button is disabled; every input and « Hériter du parent » checkbox is greyed out (PR #9);
 orders remain fully usable.
 
 ### S6 — Checkout uses the live channel config, admin confirmation is audited (browser)
 
-1. Open `http://127.0.0.1:4200/p/hoodie-essentiel-cuppedo-noir`, add to cart, checkout (France),
+1. Open `http://127.0.0.1:4200/p/hoodie-essentiel-gelyan-noir`, add to cart, checkout (France),
    accept the terms, submit **« Commande avec obligation de paiement »**.
 2. Confirmation page shows the wire instructions `TEST canal FR — …` (channel override from S4),
    the IBAN/BIC and the reference `ORD-<year>-000001`.
@@ -183,7 +183,7 @@ outbox jobs reach `completed`; Terminal A logs `expired unpaid order and release
 ### S8 — Logout revokes the session
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' -b $JAR -X POST -H 'X-Cuppedo-Client: manual-test' $B/auth/logout
+curl -s -o /dev/null -w '%{http_code}\n' -b $JAR -X POST -H 'X-Gelyan-Client: manual-test' $B/auth/logout
 curl -s -o /dev/null -w '%{http_code}\n' -b $JAR $B/auth/me
 ```
 
@@ -227,6 +227,6 @@ Stop terminals A and B (`Ctrl+C`; the worker drains cleanly), then (explicit URL
 `$PG_MIGRATOR` is gone in a new shell and `.env` URLs may still hold placeholders):
 
 ```bash
-psql "postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo" -c 'DROP DATABASE IF EXISTS cuppedo_manual'
-rm -f /tmp/cuppedo-owner.cookies /tmp/cuppedo-ops.cookies
+psql "postgres://gelyan_migrator:gelyan_migrator_dev@127.0.0.1:5432/gelyan" -c 'DROP DATABASE IF EXISTS gelyan_manual'
+rm -f /tmp/gelyan-owner.cookies /tmp/gelyan-ops.cookies
 ```

@@ -4,7 +4,7 @@ import { RouterLink } from '@angular/router';
 import { CartStateService } from '../core/cart-state.service';
 
 @Component({
-  selector: 'cup-order-confirmation-page',
+  selector: 'gelyan-order-confirmation-page',
   imports: [RouterLink],
   template: `
     <section aria-labelledby="confirmation-title" class="mx-auto max-w-2xl">

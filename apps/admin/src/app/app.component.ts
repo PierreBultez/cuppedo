@@ -6,19 +6,19 @@ import {
   ADMIN_NAV_ROUTES,
   type AdminNavRouteExtension,
   flattenAdminExtensions,
-} from '@cuppedo/admin-sdk';
+} from '@gelyan/admin-sdk';
 
 import { AdminAuthService } from './core/admin-auth.service';
 import { AdminScopeService } from './core/admin-scope.service';
 
 @Component({
-  selector: 'cup-admin-root',
+  selector: 'gelyan-admin-root',
   imports: [MatToolbarModule, MatButtonModule, RouterLink, RouterLinkActive, RouterOutlet],
   template: `
-    <mat-toolbar class="cup-admin-toolbar flex flex-wrap items-center justify-between gap-4 px-6">
+    <mat-toolbar class="gelyan-admin-toolbar flex flex-wrap items-center justify-between gap-4 px-6">
       <div class="flex items-center gap-6">
         <a routerLink="/orders" class="text-lg font-bold tracking-tight text-inherit no-underline">
-          Cuppedo Admin
+          Gelyan Admin
         </a>
         @if (auth.isAuthenticated()) {
           <nav aria-label="Navigation administration" class="flex flex-wrap items-center gap-1">

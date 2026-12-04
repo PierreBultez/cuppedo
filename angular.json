@@ -10,7 +10,7 @@
       "projectType": "application",
       "root": "apps/storefront-angular",
       "sourceRoot": "apps/storefront-angular/src",
-      "prefix": "cup",
+      "prefix": "gelyan",
       "architect": {
         "build": {
           "builder": "@angular/build:application",
@@ -67,7 +67,7 @@
       "projectType": "application",
       "root": "apps/admin",
       "sourceRoot": "apps/admin/src",
-      "prefix": "cup-admin",
+      "prefix": "gelyan-admin",
       "architect": {
         "build": {
           "builder": "@angular/build:application",

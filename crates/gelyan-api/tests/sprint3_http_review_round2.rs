@@ -1,0 +1,369 @@
+//! HTTP regression tests for the second Sprint 3 review of PR #11:
+//! - Real-world photos (> 2 MB, Axum's default `Multipart` limit) upload fine; > 10 MiB is a
+//!   clean `422 media_too_large`.
+//! - `POST /products/{id}/promotions|prices` reject a start in the past on a published product
+//!   (`422 period_starts_in_past`), and a promotion without `valid_from` starts now.
+//! - `/resolve` redirects carry `redirect_target_type` so storefronts pick `/p/` vs `/c/`.
+
+use std::sync::Arc;
+
+use axum::body::{Body, to_bytes};
+use axum::http::{Method, Request, StatusCode, header};
+use gelyan_api::{AppState, AppStateConfig, CSRF_CLIENT_HEADER, build_app_router};
+use gelyan_core::{
+    ConfigService, CreateAdminInput, CreateAdminProductInput, CreateProductPriceInput,
+    LocalMediaStorage, MasterKey, ProductChannelInput, ProductTranslationInput, SeedSummary,
+    create_admin_product, create_admin_user, seed_baseline,
+};
+use gelyan_ext::{GelyanBuilder, NoopSearchEngine};
+use gelyan_types::{CurrencyCode, ProblemDetails};
+use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
+use rust_decimal::Decimal;
+use serde_json::json;
+use sqlx::PgPool;
+use time::format_description::well_known::Rfc3339;
+use time::{Duration, OffsetDateTime};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+struct TestApp {
+    app: axum::Router,
+    cookie: String,
+    seed: SeedSummary,
+}
+
+async fn setup(pool: &PgPool) -> TestApp {
+    let seed = seed_baseline(pool).await.expect("seed");
+    create_admin_user(
+        pool,
+        &CreateAdminInput {
+            email: "ops-r2@gelyan.local".to_owned(),
+            password: "OperatorPassword!2026".to_owned(),
+            first_name: "Ops".to_owned(),
+            last_name: "R2".to_owned(),
+            role_code: "operator".to_owned(),
+        },
+    )
+    .await
+    .expect("operator");
+
+    let media_dir = std::env::temp_dir().join(format!("gelyan-http-r2-{}", Uuid::now_v7()));
+    let registry = Arc::new(
+        GelyanBuilder::new()
+            .with_search_engine(Arc::new(NoopSearchEngine))
+            .with_media_storage(Arc::new(LocalMediaStorage::new(&media_dir)))
+            .build()
+            .expect("registry"),
+    );
+    let config_service = Arc::new(ConfigService::from_registry(
+        pool.clone(),
+        MasterKey::generate(),
+        &registry,
+    ));
+    let app = build_app_router(
+        AppState::new(
+            pool.clone(),
+            registry,
+            config_service,
+            AppStateConfig::default(),
+        ),
+        &[],
+        None,
+    );
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/admin/v1/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(CSRF_CLIENT_HEADER, "gelyan-admin-test")
+                .body(Body::from(
+                    json!({ "email": "ops-r2@gelyan.local", "password": "OperatorPassword!2026" })
+                        .to_string(),
+                ))
+                .expect("req"),
+        )
+        .await
+        .expect("login");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let cookie = resp
+        .headers()
+        .get(header::SET_COOKIE)
+        .expect("cookie")
+        .to_str()
+        .expect("str")
+        .split(';')
+        .next()
+        .expect("kv")
+        .to_owned();
+
+    TestApp { app, cookie, seed }
+}
+
+async fn active_product(pool: &PgPool, seed: &SeedSummary, sku: &str, slug: &str) -> Uuid {
+    let tax_class_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM tax_classes WHERE code = 'product_standard'")
+            .fetch_one(pool)
+            .await
+            .expect("tax class");
+    create_admin_product(
+        pool,
+        &CreateAdminProductInput {
+            sku: sku.to_owned(),
+            attribute_set_id: seed.default_attribute_set_id,
+            tax_class_id,
+            status: "active".to_owned(),
+            visibility: "catalog_search".to_owned(),
+            weight_grams: None,
+            unit_measure: None,
+            unit_quantity: None,
+            is_withdrawal_excluded: false,
+            withdrawal_exclusion_reason: None,
+            gpsr_manufacturer: None,
+            gpsr_eu_responsible: None,
+            gpsr_safety_warnings_i18n: None,
+            attributes: json!({}),
+            channels: vec![ProductChannelInput {
+                channel_id: seed.channel_id,
+                is_enabled: true,
+            }],
+            translations: vec![ProductTranslationInput {
+                store_id: seed.store_id,
+                name: format!("Produit {sku}"),
+                slug: slug.to_owned(),
+                short_description: None,
+                description: None,
+                meta_title: None,
+                meta_description: None,
+                attributes_i18n: json!({}),
+            }],
+            category_ids: vec![],
+            inventory: None,
+            initial_price: Some(CreateProductPriceInput {
+                channel_id: seed.channel_id,
+                customer_group_id: None,
+                min_qty: Decimal::ONE,
+                currency_code: CurrencyCode::parse("EUR").expect("EUR"),
+                tax_included: true,
+                price: Decimal::from(100),
+                valid_from: OffsetDateTime::now_utc(),
+                valid_to: None,
+                close_overlapping_open: true,
+            }),
+        },
+    )
+    .await
+    .expect("product")
+    .id
+}
+
+/// Incompressible pseudo-random RGB PNG (a "real photo" for the upload size limits).
+fn noisy_png(width: u32, height: u32) -> Vec<u8> {
+    let mut state: u32 = 0x1234_5678;
+    let mut img = RgbImage::new(width, height);
+    for px in img.pixels_mut() {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        let [a, b, c, _] = state.to_le_bytes();
+        *px = Rgb([a, b, c]);
+    }
+    let mut buf = std::io::Cursor::new(Vec::new());
+    DynamicImage::ImageRgb8(img)
+        .write_to(&mut buf, ImageFormat::Png)
+        .expect("png");
+    buf.into_inner()
+}
+
+fn multipart_body(boundary: &str, file: &[u8]) -> Vec<u8> {
+    let mut body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"role\"\r\n\r\ngallery\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"photo.png\"\r\nContent-Type: image/png\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend_from_slice(file);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    body
+}
+
+async fn upload(t: &TestApp, product_id: Uuid, file: &[u8]) -> axum::response::Response {
+    let boundary = "----GelyanR2Boundary";
+    t.app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/admin/v1/products/{product_id}/media"))
+                .header(header::COOKIE, &t.cookie)
+                .header(CSRF_CLIENT_HEADER, "gelyan-admin")
+                .header(
+                    header::CONTENT_TYPE,
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(Body::from(multipart_body(boundary, file)))
+                .expect("req"),
+        )
+        .await
+        .expect("upload")
+}
+
+async fn problem(resp: axum::response::Response) -> ProblemDetails {
+    let bytes = to_bytes(resp.into_body(), 64 * 1024).await.expect("body");
+    serde_json::from_slice(&bytes).expect("problem json")
+}
+
+async fn json_body(resp: axum::response::Response) -> serde_json::Value {
+    let bytes = to_bytes(resp.into_body(), 1024 * 1024).await.expect("body");
+    serde_json::from_slice(&bytes).expect("json")
+}
+
+#[sqlx::test(migrator = "gelyan_core::MIGRATOR")]
+async fn photos_above_axum_default_2mb_limit_upload_and_oversized_files_get_422(pool: PgPool) {
+    let t = setup(&pool).await;
+    let product_id = active_product(&pool, &t.seed, "SKU-BIG-PHOTO", "grosse-photo").await;
+
+    // ~3.6 MB incompressible PNG: rejected by Axum's 2 MB default before the fix.
+    let photo = noisy_png(1100, 1100);
+    assert!(
+        photo.len() > 3 * 1024 * 1024,
+        "fixture must exceed 2 MB, got {}",
+        photo.len()
+    );
+    let resp = upload(&t, product_id, &photo).await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let media = json_body(resp).await;
+    assert_eq!(media["mime_type"], "image/webp");
+
+    // > 10 MiB: clean RFC 9457 `media_too_large` instead of an opaque multipart error.
+    let oversized = vec![0_u8; 12 * 1024 * 1024];
+    let resp = upload(&t, product_id, &oversized).await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        problem(resp).await.problem_type,
+        "urn:gelyan:error:media_too_large"
+    );
+}
+
+async fn post_json(t: &TestApp, uri: &str, body: serde_json::Value) -> axum::response::Response {
+    t.app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(uri)
+                .header(header::COOKIE, &t.cookie)
+                .header(CSRF_CLIENT_HEADER, "gelyan-admin")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .expect("req"),
+        )
+        .await
+        .expect("request")
+}
+
+#[sqlx::test(migrator = "gelyan_core::MIGRATOR")]
+async fn published_product_rejects_backdated_periods_over_http(pool: PgPool) {
+    let t = setup(&pool).await;
+    let product_id = active_product(&pool, &t.seed, "SKU-HTTP-BACKDATE", "antidate").await;
+    let two_days_ago = (OffsetDateTime::now_utc() - Duration::days(2))
+        .format(&Rfc3339)
+        .expect("rfc3339");
+
+    let resp = post_json(
+        &t,
+        &format!("/api/admin/v1/products/{product_id}/promotions"),
+        json!({
+            "channel_id": t.seed.channel_id,
+            "currency_code": "EUR",
+            "promotional_price": "70.00",
+            "valid_from": two_days_ago,
+        }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        problem(resp).await.problem_type,
+        "urn:gelyan:error:period_starts_in_past"
+    );
+
+    let resp = post_json(
+        &t,
+        &format!("/api/admin/v1/products/{product_id}/prices"),
+        json!({
+            "channel_id": t.seed.channel_id,
+            "currency_code": "EUR",
+            "price": "120.00",
+            "valid_from": two_days_ago,
+        }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        problem(resp).await.problem_type,
+        "urn:gelyan:error:period_starts_in_past"
+    );
+
+    // `valid_from` is optional for promotions: omitted = starts now.
+    let resp = post_json(
+        &t,
+        &format!("/api/admin/v1/products/{product_id}/promotions"),
+        json!({
+            "channel_id": t.seed.channel_id,
+            "currency_code": "EUR",
+            "promotional_price": "80.00",
+        }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+}
+
+#[sqlx::test(migrator = "gelyan_core::MIGRATOR")]
+async fn resolve_redirect_exposes_target_type(pool: PgPool) {
+    let t = setup(&pool).await;
+    let product_id = active_product(&pool, &t.seed, "SKU-HTTP-RENAME", "ancien-nom").await;
+
+    let resp = t
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/admin/v1/products/{product_id}"))
+                .header(header::COOKIE, &t.cookie)
+                .header(CSRF_CLIENT_HEADER, "gelyan-admin")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "translations": [{
+                            "store_id": t.seed.store_id,
+                            "name": "Nouveau nom",
+                            "slug": "nouveau-nom",
+                        }]
+                    })
+                    .to_string(),
+                ))
+                .expect("req"),
+        )
+        .await
+        .expect("rename");
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let resp = t
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/store/v1/resolve?path=ancien-nom")
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("resolve");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = json_body(resp).await;
+    assert_eq!(body["kind"], "redirect");
+    assert_eq!(body["http_status"], 301);
+    assert_eq!(body["redirect_to"], "nouveau-nom");
+    assert_eq!(body["redirect_target_type"], "product");
+}

@@ -5,7 +5,7 @@ import type { Route } from '@angular/router';
  * Custom navigation entry + Angular route contributed by a compiled Admin extension module.
  */
 export interface AdminNavRouteExtension {
-  /** Stable identifier matching the backend `CuppedoModule::id()` or extension namespace. */
+  /** Stable identifier matching the backend `GelyanModule::id()` or extension namespace. */
   readonly id: string;
   /** Label displayed in the Admin navigation bar. */
   readonly label: string;
@@ -68,33 +68,33 @@ export interface AdminWidgetExtension {
  * Standalone multi-provider token registering custom Admin navigation entries and routes.
  */
 export const ADMIN_NAV_ROUTES = new InjectionToken<readonly AdminNavRouteExtension[]>(
-  'CUPPEDO_ADMIN_NAV_ROUTES',
+  'GELYAN_ADMIN_NAV_ROUTES',
 );
 
 /**
  * Standalone multi-provider token registering custom tabs on the Admin Order Detail page.
  */
 export const ORDER_DETAIL_TABS = new InjectionToken<readonly AdminDetailTabExtension[]>(
-  'CUPPEDO_ORDER_DETAIL_TABS',
+  'GELYAN_ORDER_DETAIL_TABS',
 );
 
 /**
  * Standalone multi-provider token registering custom tabs on the Admin Product Detail page.
  */
 export const PRODUCT_DETAIL_TABS = new InjectionToken<readonly AdminDetailTabExtension[]>(
-  'CUPPEDO_PRODUCT_DETAIL_TABS',
+  'GELYAN_PRODUCT_DETAIL_TABS',
 );
 
 /**
  * Standalone multi-provider token registering extra columns on Admin data tables.
  */
 export const TABLE_EXTRA_COLUMNS = new InjectionToken<readonly AdminTableColumnExtension[]>(
-  'CUPPEDO_TABLE_EXTRA_COLUMNS',
+  'GELYAN_TABLE_EXTRA_COLUMNS',
 );
 
 /**
  * Standalone multi-provider token registering custom standalone widget cards.
  */
 export const ADMIN_WIDGETS = new InjectionToken<readonly AdminWidgetExtension[]>(
-  'CUPPEDO_ADMIN_WIDGETS',
+  'GELYAN_ADMIN_WIDGETS',
 );

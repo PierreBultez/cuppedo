@@ -8,15 +8,15 @@ import {
   type AdminTableColumnExtension,
   flattenAdminExtensions,
   TABLE_EXTRA_COLUMNS,
-} from '@cuppedo/admin-sdk';
+} from '@gelyan/admin-sdk';
 import {
   type AdminOrderSummaryDto,
   type ListAdminOrdersParams,
   listAdminOrdersResource,
-} from '@cuppedo/sdk-angular';
+} from '@gelyan/sdk-angular';
 
 @Component({
-  selector: 'cup-admin-orders-list',
+  selector: 'gelyan-admin-orders-list',
   imports: [MatCardModule, MatTableModule, MatChipsModule, MatButtonModule, RouterLink],
   template: `
     <section aria-labelledby="orders-heading" class="space-y-6">
@@ -39,7 +39,7 @@ import {
           } @else if (ordersResource.error()) {
             <p role="alert" class="p-6 text-sm text-red-700">
               Impossible de charger les commandes (vérifiez votre session Admin et la disponibilité
-              de l'API Cuppedo).
+              de l'API Gelyan).
             </p>
           } @else {
             @let data = ordersResource.value();

@@ -12,9 +12,9 @@ import { MatDividerModule } from '@angular/material/divider';
 import { MatTreeModule } from '@angular/material/tree';
 import {
   type AdminCategoryTreeNodeDto,
-  CuppedoAPIService,
+  GelyanAPIService,
   type UpdateAdminCategoryRequestDto,
-} from '@cuppedo/sdk-angular';
+} from '@gelyan/sdk-angular';
 import { firstValueFrom } from 'rxjs';
 
 import { AdminAuthService } from '../core/admin-auth.service';
@@ -72,7 +72,7 @@ function isDescendant(
 }
 
 @Component({
-  selector: 'cup-admin-categories-page',
+  selector: 'gelyan-admin-categories-page',
   imports: [
     CdkDrag,
     CdkDragPreview,
@@ -545,7 +545,7 @@ function isDescendant(
 export class CategoriesPageComponent {
   protected readonly auth = inject(AdminAuthService);
   protected readonly scopeService = inject(AdminScopeService);
-  private readonly api = inject(CuppedoAPIService);
+  private readonly api = inject(GelyanAPIService);
   private readonly confirmAction = inject(ConfirmActionService);
   private readonly document = inject(DOCUMENT);
 

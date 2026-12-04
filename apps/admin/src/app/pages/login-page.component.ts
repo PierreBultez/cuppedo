@@ -14,14 +14,14 @@ interface AdminLoginModel {
 }
 
 @Component({
-  selector: 'cup-admin-login-page',
+  selector: 'gelyan-admin-login-page',
   imports: [FormRoot, FormField, MatButtonModule, MatCardModule],
   template: `
     <section aria-labelledby="login-heading" class="mx-auto mt-12 max-w-md">
       <mat-card appearance="outlined">
         <mat-card-header>
           <mat-card-title id="login-heading" class="text-xl font-bold text-slate-950">
-            Connexion Cuppedo Admin
+            Connexion Gelyan Admin
           </mat-card-title>
           <mat-card-subtitle>
             Authentification sécurisée par session PostgreSQL HttpOnly et protection anti-CSRF.
@@ -139,10 +139,10 @@ export class LoginPageComponent {
         } else if (err.error?.detail) {
           this.errorMessage.set(String(err.error.detail));
         } else {
-          this.errorMessage.set('Échec de la connexion au serveur Cuppedo.');
+          this.errorMessage.set('Échec de la connexion au serveur Gelyan.');
         }
       } else {
-        this.errorMessage.set('Échec de la connexion au serveur Cuppedo.');
+        this.errorMessage.set('Échec de la connexion au serveur Gelyan.');
       }
     } finally {
       this.busy.set(false);

@@ -1,14 +1,14 @@
 import { Component } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { getStorefrontBootstrapResource } from '@cuppedo/sdk-angular';
+import { getStorefrontBootstrapResource } from '@gelyan/sdk-angular';
 
 @Component({
-  selector: 'cup-home',
+  selector: 'gelyan-home',
   imports: [RouterLink],
   template: `
     <section aria-labelledby="home-title">
       <h1 id="home-title" class="text-3xl font-bold tracking-tight text-stone-950">
-        {{ (bootstrap.hasValue() ? bootstrap.value() : undefined)?.store_name ?? 'Boutique Cuppedo' }}
+        {{ (bootstrap.hasValue() ? bootstrap.value() : undefined)?.store_name ?? 'Boutique Gelyan' }}
       </h1>
       <p class="mt-2 text-stone-600">
         Catalogue hybride, promotions Omnibus 30 jours, recherche instantanée Meilisearch CE et
@@ -22,14 +22,14 @@ import { getStorefrontBootstrapResource } from '@cuppedo/sdk-angular';
           role="alert"
           class="mt-6 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-900"
         >
-          Impossible de charger les produits. Vérifiez que le serveur API Cuppedo est démarré.
+          Impossible de charger les produits. Vérifiez que le serveur API Gelyan est démarré.
         </div>
       } @else {
         @let products = (bootstrap.hasValue() ? bootstrap.value() : undefined)?.featured_products ?? [];
         @if (products.length === 0) {
           <p class="mt-8 rounded-lg border border-stone-200 bg-white p-6 text-sm text-stone-600">
             Aucun produit actif n'est encore publié. Exécutez
-            <code class="rounded bg-stone-100 px-1.5 py-0.5">cuppedo-cli demo install</code>.
+            <code class="rounded bg-stone-100 px-1.5 py-0.5">gelyan-cli demo install</code>.
           </p>
         } @else {
           <div class="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">

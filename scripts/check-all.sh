@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Cuppedo Local Definition-of-Done Verification Script (100% Native, Zero Docker)
+# Gelyan Local Definition-of-Done Verification Script (100% Native, Zero Docker)
 
-echo "==> 1. Verifying zero-Axum crate boundaries (cuppedo-ext, cuppedo-core, cuppedo-payment-bank-transfer)"
-for crate in cuppedo-ext cuppedo-core cuppedo-payment-bank-transfer; do
+echo "==> 1. Verifying zero-Axum crate boundaries (gelyan-ext, gelyan-core, gelyan-payment-bank-transfer)"
+for crate in gelyan-ext gelyan-core gelyan-payment-bank-transfer; do
   if cargo tree -p "${crate}" | grep -q "axum"; then
     echo "ERROR: ${crate} must NEVER depend on axum" >&2
     exit 1
@@ -31,11 +31,11 @@ if [[ -z "${DATABASE_URL:-}" && -n "${MIGRATOR_DATABASE_URL:-}" ]]; then
   export DATABASE_URL="${MIGRATOR_DATABASE_URL}"
 fi
 if [[ -z "${DATABASE_URL:-}" ]]; then
-  echo "ERROR: Set DATABASE_URL (as cuppedo_migrator) before running #[sqlx::test]." >&2
+  echo "ERROR: Set DATABASE_URL (as gelyan_migrator) before running #[sqlx::test]." >&2
   exit 1
 fi
 if command -v cargo-sqlx >/dev/null 2>&1; then
-  (cd crates/cuppedo-core && CUPPEDO_CORE_DATABASE_URL="${DATABASE_URL}" sqlx migrate run && CUPPEDO_CORE_DATABASE_URL="${DATABASE_URL}" cargo sqlx prepare --check -- --all-targets)
+  (cd crates/gelyan-core && GELYAN_CORE_DATABASE_URL="${DATABASE_URL}" sqlx migrate run && GELYAN_CORE_DATABASE_URL="${DATABASE_URL}" cargo sqlx prepare --check -- --all-targets)
 fi
 cargo test --workspace
 
@@ -43,7 +43,7 @@ echo "==> 6b. Verifying package-lock.json is installable by CI's npm 10 (Node 22
 npm run -s lock:check >/dev/null
 
 echo "==> 7. Exporting OpenAPI 3.1 & regenerating Orval 8 SDKs"
-SQLX_OFFLINE=true cargo run -p cuppedo-cli -- openapi export --output openapi.json
+SQLX_OFFLINE=true cargo run -p gelyan-cli -- openapi export --output openapi.json
 npm run sdk:generate
 
 echo "==> 8. Auditing npm licenses (runtime vs dev/build)"

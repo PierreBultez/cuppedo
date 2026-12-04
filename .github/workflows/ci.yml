@@ -54,11 +54,11 @@ jobs:
         with:
           tool: cargo-deny,sqlx-cli
 
-      - name: Verify crate boundaries (zero Axum in cuppedo-ext, cuppedo-core, cuppedo-payment-bank-transfer)
+      - name: Verify crate boundaries (zero Axum in gelyan-ext, gelyan-core, gelyan-payment-bank-transfer)
         run: |
-          ! cargo tree -p cuppedo-ext | grep -q "axum"
-          ! cargo tree -p cuppedo-core | grep -q "axum"
-          ! cargo tree -p cuppedo-payment-bank-transfer | grep -q "axum"
+          ! cargo tree -p gelyan-ext | grep -q "axum"
+          ! cargo tree -p gelyan-core | grep -q "axum"
+          ! cargo tree -p gelyan-payment-bank-transfer | grep -q "axum"
 
       - name: Guard against raw decimal precision formatting (`{:.N}` / `{name:.N}` / `{0:.N}` truncation trap)
         run: |
@@ -80,13 +80,13 @@ jobs:
 
       - name: Verify sqlx offline metadata (.sqlx/) is up to date
         env:
-          CUPPEDO_CORE_DATABASE_URL: postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo
+          GELYAN_CORE_DATABASE_URL: postgres://gelyan_migrator:gelyan_migrator_dev@127.0.0.1:5432/gelyan
         run: |
-          (cd crates/cuppedo-core && sqlx migrate run && cargo sqlx prepare --check -- --all-targets)
+          (cd crates/gelyan-core && sqlx migrate run && cargo sqlx prepare --check -- --all-targets)
 
       - name: Rust unit, proptest & PostgreSQL 18 #[sqlx::test] suite
         env:
-          DATABASE_URL: postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo
+          DATABASE_URL: postgres://gelyan_migrator:gelyan_migrator_dev@127.0.0.1:5432/gelyan
         run: cargo test --workspace
 
       - name: Install npm dependencies
@@ -99,7 +99,7 @@ jobs:
         env:
           SQLX_OFFLINE: "true"
         run: |
-          cargo run -p cuppedo-cli -- openapi export --output openapi.json
+          cargo run -p gelyan-cli -- openapi export --output openapi.json
           npm run sdk:generate
           git diff --exit-code openapi.json packages/sdk-core/src/generated packages/sdk-angular/src/generated
 

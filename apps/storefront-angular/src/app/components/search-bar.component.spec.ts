@@ -40,7 +40,7 @@ describe('SearchBarComponent', () => {
       hits: [
         {
           product_id: '0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8b02',
-          sku: 'CUP-SHOE-002',
+          sku: 'GLY-SHOE-002',
           name: 'Chaussure Toile Été — Écru',
           path: 'chaussure-toile-ete-ecru',
           price_minor: 5990,
@@ -61,7 +61,7 @@ describe('SearchBarComponent', () => {
     const text = fixture.nativeElement.textContent as string;
     expect(text).toContain('Chaussure Toile Été — Écru');
     expect(text).toContain('59.90 EUR');
-    expect(text).toContain('CUP-SHOE-002');
+    expect(text).toContain('GLY-SHOE-002');
   });
 
   it('clears query and closes results listbox when clicking clear', () => {

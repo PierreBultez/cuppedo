@@ -1,13 +1,13 @@
 import { Component, computed, inject } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { resolveStorefrontPathResource } from '@cuppedo/sdk-angular';
+import { resolveStorefrontPathResource } from '@gelyan/sdk-angular';
 import { map } from 'rxjs';
 
 import { bindStorefrontRouteStatus } from '../core/storefront-route';
 
 @Component({
-  selector: 'cup-category-page',
+  selector: 'gelyan-category-page',
   imports: [RouterLink],
   template: `
     <nav aria-label="Fil d'Ariane" class="mb-6 text-sm text-stone-600">

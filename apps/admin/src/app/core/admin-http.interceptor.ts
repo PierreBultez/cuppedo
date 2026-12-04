@@ -6,11 +6,11 @@ import { catchError, throwError } from 'rxjs';
 import { AdminAuthService } from './admin-auth.service';
 
 /** Anti-CSRF header required on all mutating `/api/admin/v1/*` requests. */
-export const CUPPEDO_CSRF_HEADER = 'X-Cuppedo-Client';
-export const CUPPEDO_ADMIN_CLIENT_ID = 'cuppedo-admin';
+export const GELYAN_CSRF_HEADER = 'X-Gelyan-Client';
+export const GELYAN_ADMIN_CLIENT_ID = 'gelyan-admin';
 
 /**
- * Attaches `withCredentials: true` and the mandatory `X-Cuppedo-Client` anti-CSRF header
+ * Attaches `withCredentials: true` and the mandatory `X-Gelyan-Client` anti-CSRF header
  * to every `/api/admin/` request, redirecting to `/login` if an active session expires (`401`).
  */
 export const adminHttpInterceptor: HttpInterceptorFn = (req, next) => {
@@ -23,9 +23,9 @@ export const adminHttpInterceptor: HttpInterceptorFn = (req, next) => {
 
   const cloned = req.clone({
     withCredentials: true,
-    setHeaders: req.headers.has(CUPPEDO_CSRF_HEADER)
+    setHeaders: req.headers.has(GELYAN_CSRF_HEADER)
       ? {}
-      : { [CUPPEDO_CSRF_HEADER]: CUPPEDO_ADMIN_CLIENT_ID },
+      : { [GELYAN_CSRF_HEADER]: GELYAN_ADMIN_CLIENT_ID },
   });
 
   return next(cloned).pipe(

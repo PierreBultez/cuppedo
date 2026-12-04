@@ -1,10 +1,10 @@
 import { computed, inject, Service, signal } from '@angular/core';
 import {
   type AdminScopeChannelDto,
-  CuppedoAPIService,
+  GelyanAPIService,
   type GetAdminConfigValuesParams,
   type ScopeLevel,
-} from '@cuppedo/sdk-angular';
+} from '@gelyan/sdk-angular';
 import { firstValueFrom } from 'rxjs';
 
 export interface SelectedAdminScope {
@@ -23,7 +23,7 @@ const GLOBAL_SCOPE: SelectedAdminScope = {
 
 @Service()
 export class AdminScopeService {
-  private readonly api = inject(CuppedoAPIService);
+  private readonly api = inject(GelyanAPIService);
 
   private readonly _channels = signal<readonly AdminScopeChannelDto[]>([]);
   private readonly _loaded = signal(false);

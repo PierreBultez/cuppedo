@@ -7,7 +7,7 @@ function normalizePeerAddress(raw: string | undefined): string | undefined {
 }
 
 /**
- * Compute the `X-Forwarded-For` value sent by the SSR server to `cuppedo-api` so its
+ * Compute the `X-Forwarded-For` value sent by the SSR server to `gelyan-api` so its
  * trusted-proxy rate limiter (right-to-left resolution) sees the real shopper IP instead of
  * the SSR loopback address.
  *

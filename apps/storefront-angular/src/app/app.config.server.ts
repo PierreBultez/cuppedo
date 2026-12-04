@@ -7,11 +7,11 @@ import { serverRoutes } from './app.routes.server';
 import { API_ORIGIN } from './core/api-origin';
 
 const internalApiOrigin = (
-  process.env['CUPPEDO_API_INTERNAL_URL'] ?? 'http://127.0.0.1:8080'
+  process.env['GELYAN_API_INTERNAL_URL'] ?? 'http://127.0.0.1:8080'
 ).replace(/\/+$/, '');
 
 const fallbackPublicOrigin = (
-  process.env['CUPPEDO_PUBLIC_ORIGIN'] ?? 'http://127.0.0.1:4200'
+  process.env['GELYAN_PUBLIC_ORIGIN'] ?? 'http://127.0.0.1:4200'
 ).replace(/\/+$/, '');
 
 const serverConfig: ApplicationConfig = {

@@ -18,12 +18,12 @@ import {
   type ConfigSectionSchema,
   type ConfigValueSourceDto,
   type ConfigValueUpdateDto,
-  CuppedoAPIService,
+  GelyanAPIService,
   getAdminConfigSchemaResource,
   getAdminConfigValuesResource,
   type ResolvedConfigEntryDto,
   type ScopeLevel,
-} from '@cuppedo/sdk-angular';
+} from '@gelyan/sdk-angular';
 import { firstValueFrom } from 'rxjs';
 
 import { AdminAuthService } from '../core/admin-auth.service';
@@ -93,7 +93,7 @@ function serializeNonSecretToText(fieldType: ConfigFieldType, value: unknown): s
 }
 
 @Component({
-  selector: 'cup-admin-settings-page',
+  selector: 'gelyan-admin-settings-page',
   imports: [FormRoot, FormField, MatButtonModule, MatCardModule, MatChipsModule, MatDividerModule],
   template: `
     <section aria-labelledby="settings-heading" class="space-y-6">
@@ -386,11 +386,11 @@ function serializeNonSecretToText(fieldType: ConfigFieldType, value: unknown): s
   `,
 })
 export class SettingsPageComponent {
-  private readonly api = inject(CuppedoAPIService);
+  private readonly api = inject(GelyanAPIService);
   protected readonly auth = inject(AdminAuthService);
   protected readonly scopeService = inject(AdminScopeService);
 
-  /** Mirrors `cuppedo_core::CONFIG_WRITE_ROLES`: `operator` is read-only on configuration. */
+  /** Mirrors `gelyan_core::CONFIG_WRITE_ROLES`: `operator` is read-only on configuration. */
   protected readonly canWriteConfig = computed(() =>
     ['super_admin', 'admin'].includes(this.auth.admin()?.role_code ?? ''),
   );

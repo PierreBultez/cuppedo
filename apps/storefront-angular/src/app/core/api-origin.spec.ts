@@ -33,9 +33,9 @@ describe('storefront HTTP interceptors', () => {
   });
 
   it('keeps /bootstrap and /resolve strictly cookieless and without X-Cart-Token', () => {
-    http.get('/api/store/v1/resolve?path=hoodie-essentiel-cuppedo-noir').subscribe();
+    http.get('/api/store/v1/resolve?path=hoodie-essentiel-gelyan-noir').subscribe();
     const req = httpMock.expectOne(
-      'http://127.0.0.1:4200/api/store/v1/resolve?path=hoodie-essentiel-cuppedo-noir',
+      'http://127.0.0.1:4200/api/store/v1/resolve?path=hoodie-essentiel-gelyan-noir',
     );
     expect(req.request.headers.has('X-Cart-Token')).toBe(false);
     req.flush({ kind: 'product', http_status: 200 });

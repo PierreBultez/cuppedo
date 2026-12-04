@@ -1,8 +1,8 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Cuppedo API",
-    "description": "Cuppedo open-source e-commerce engine REST API (Storefront, Search, Admin Auth, Multi-Scope Config, Hybrid Catalog, Categories, Omnibus Pricing, Media, and Orders).",
+    "title": "Gelyan API",
+    "description": "Gelyan open-source e-commerce engine REST API (Storefront, Search, Admin Auth, Multi-Scope Config, Hybrid Catalog, Categories, Omnibus Pricing, Media, and Orders).",
     "license": {
       "name": "MIT OR Apache-2.0"
     },
@@ -884,7 +884,7 @@
             }
           },
           "403": {
-            "description": "Missing X-Cuppedo-Client anti-CSRF header",
+            "description": "Missing X-Gelyan-Client anti-CSRF header",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -928,7 +928,7 @@
             }
           },
           "403": {
-            "description": "Missing X-Cuppedo-Client anti-CSRF header",
+            "description": "Missing X-Gelyan-Client anti-CSRF header",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1446,7 +1446,7 @@
             }
           },
           "403": {
-            "description": "Missing X-Cuppedo-Client anti-CSRF header, or role not allowed to change configuration",
+            "description": "Missing X-Gelyan-Client anti-CSRF header, or role not allowed to change configuration",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1684,7 +1684,7 @@
             }
           },
           "403": {
-            "description": "Missing X-Cuppedo-Client anti-CSRF header",
+            "description": "Missing X-Gelyan-Client anti-CSRF header",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1767,7 +1767,7 @@
             }
           },
           "403": {
-            "description": "Missing X-Cuppedo-Client anti-CSRF header",
+            "description": "Missing X-Gelyan-Client anti-CSRF header",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2205,7 +2205,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Upload an image for a product (`multipart/form-data`: `file`, optional `role`, optional `alt_i18n` JSON).\nAutomatically resizes and encodes to **lossy WebP** via [`cuppedo_ext::MediaStorage`].",
+        "summary": "Upload an image for a product (`multipart/form-data`: `file`, optional `role`, optional `alt_i18n` JSON).\nAutomatically resizes and encodes to **lossy WebP** via [`gelyan_ext::MediaStorage`].",
         "operationId": "uploadAdminProductMedia",
         "parameters": [
           {
@@ -2341,7 +2341,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Delete a product media record and remove its binary from [`cuppedo_ext::MediaStorage`].",
+        "summary": "Delete a product media record and remove its binary from [`gelyan_ext::MediaStorage`].",
         "operationId": "deleteAdminProductMedia",
         "parameters": [
           {
@@ -3272,7 +3272,7 @@
           {
             "name": "path",
             "in": "query",
-            "description": "Storefront path to resolve (e.g. `hoodie-essentiel-cuppedo-noir`).",
+            "description": "Storefront path to resolve (e.g. `hoodie-essentiel-gelyan-noir`).",
             "required": true,
             "schema": {
               "type": "string"
@@ -3320,7 +3320,7 @@
         "tags": [
           "storefront"
         ],
-        "summary": "Cookieless storefront product search powered by Meilisearch Community Edition (`cuppedo-search-meilisearch`).",
+        "summary": "Cookieless storefront product search powered by Meilisearch Community Edition (`gelyan-search-meilisearch`).",
         "operationId": "searchStorefrontProducts",
         "parameters": [
           {
@@ -3992,7 +3992,7 @@
         "properties": {
           "email": {
             "type": "string",
-            "example": "admin@cuppedo.local"
+            "example": "admin@gelyan.local"
           },
           "password": {
             "type": "string"
@@ -5608,7 +5608,7 @@
       },
       "ConfigSectionSchema": {
         "type": "object",
-        "description": "Declarative configuration section exposed by a Rust module via `cuppedo-ext`.",
+        "description": "Declarative configuration section exposed by a Rust module via `gelyan-ext`.",
         "required": [
           "module_id",
           "section_id",
@@ -6135,7 +6135,7 @@
           },
           "version": {
             "type": "string",
-            "description": "Running Cuppedo server version.",
+            "description": "Running Gelyan server version.",
             "example": "0.1.0"
           }
         }
@@ -6331,7 +6331,7 @@
           },
           "expected_grand_total": {
             "$ref": "#/components/schemas/Money",
-            "description": "Client-verified grand total; rejected with `409 urn:cuppedo:error:price_changed` on drift."
+            "description": "Client-verified grand total; rejected with `409 urn:gelyan:error:price_changed` on drift."
           },
           "payment_provider_code": {
             "type": "string",
@@ -6459,13 +6459,13 @@
               },
               "type": {
                 "type": "string",
-                "description": "Neutral error type URI (`urn:cuppedo:error:<code>`).",
-                "example": "urn:cuppedo:error:not_found"
+                "description": "Neutral error type URI (`urn:gelyan:error:<code>`).",
+                "example": "urn:gelyan:error:not_found"
               }
             }
           }
         ],
-        "description": "RFC 9457 Problem Details payload (`application/problem+json`).\n\nAll Cuppedo error types use the neutral URN namespace `urn:cuppedo:error:<code>`."
+        "description": "RFC 9457 Problem Details payload (`application/problem+json`).\n\nAll Gelyan error types use the neutral URN namespace `urn:gelyan:error:<code>`."
       },
       "ProductMediaDto": {
         "type": "object",
@@ -6692,7 +6692,7 @@
       },
       "ScopeLevel": {
         "type": "string",
-        "description": "Configuration or domain scope level in Cuppedo's 2-level hierarchy (`Channel -> Store`).",
+        "description": "Configuration or domain scope level in Gelyan's 2-level hierarchy (`Channel -> Store`).",
         "enum": [
           "global",
           "channel",
@@ -7727,7 +7727,7 @@
       },
       "VatCategoryCode": {
         "type": "string",
-        "description": "EN 16931 / UNCL5305 VAT category codes used by Cuppedo.",
+        "description": "EN 16931 / UNCL5305 VAT category codes used by Gelyan.",
         "enum": [
           "E",
           "G",

@@ -19,7 +19,7 @@ const productId = '0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8c99';
 function productDetail(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id: productId,
-    sku: 'CUP-TEST-001',
+    sku: 'GLY-TEST-001',
     product_type: 'simple',
     attribute_set_id: 'set-1',
     tax_class_id: 'tc-1',
@@ -371,7 +371,7 @@ describe('ProductEditPageComponent', () => {
       });
       httpMock.expectOne(`/api/admin/v1/products/${productId}/media`).flush(
         {
-          type: 'urn:cuppedo:error:invalid_media',
+          type: 'urn:gelyan:error:invalid_media',
           title: 'Validation Failed',
           status: 422,
           detail: 'invalid or unsupported image header',

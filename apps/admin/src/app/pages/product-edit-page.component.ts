@@ -13,10 +13,10 @@ import {
   type AdminProductPriceDto,
   type AdminProductDetailDto,
   type AdminTaxClassDto,
-  CuppedoAPIService,
+  GelyanAPIService,
   type ProductMediaDto,
   type UpdateAdminProductRequestDto,
-} from '@cuppedo/sdk-angular';
+} from '@gelyan/sdk-angular';
 import { firstValueFrom } from 'rxjs';
 
 import { formatAdminApiError } from '../core/admin-error';
@@ -106,7 +106,7 @@ function stableJson(obj: unknown): string {
 }
 
 @Component({
-  selector: 'cup-admin-product-edit',
+  selector: 'gelyan-admin-product-edit',
   imports: [
     CdkDrag,
     CdkDropList,
@@ -206,7 +206,7 @@ function stableJson(obj: unknown): string {
                           [disabled]="!isCreateMode()"
                           [value]="sku()"
                           (input)="sku.set($any($event.target).value)"
-                          placeholder="ex: CUP-VESTE-005"
+                          placeholder="ex: GLY-VESTE-005"
                           class="mt-1 w-full rounded border border-slate-300 px-3 py-1.5 font-mono text-sm disabled:bg-slate-100"
                         />
                       </div>
@@ -1317,7 +1317,7 @@ function stableJson(obj: unknown): string {
 export class ProductEditPageComponent {
   readonly id = input<string | undefined>(undefined);
 
-  private readonly api = inject(CuppedoAPIService);
+  private readonly api = inject(GelyanAPIService);
   private readonly router = inject(Router);
   private readonly confirmAction = inject(ConfirmActionService);
   protected readonly scopeService = inject(AdminScopeService);

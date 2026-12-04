@@ -9,8 +9,8 @@ import { adminAuthGuard } from './admin-auth.guard';
 import { AdminAuthService } from './admin-auth.service';
 import {
   adminHttpInterceptor,
-  CUPPEDO_ADMIN_CLIENT_ID,
-  CUPPEDO_CSRF_HEADER,
+  GELYAN_ADMIN_CLIENT_ID,
+  GELYAN_CSRF_HEADER,
 } from './admin-http.interceptor';
 
 describe('Admin authentication, CSRF interceptor, and route guard', () => {
@@ -42,18 +42,18 @@ describe('Admin authentication, CSRF interceptor, and route guard', () => {
     httpMock.verify();
   });
 
-  it('adds X-Cuppedo-Client and withCredentials to /api/admin/* requests only', async () => {
+  it('adds X-Gelyan-Client and withCredentials to /api/admin/* requests only', async () => {
     const adminPromise = firstValueFrom(http.post('/api/admin/v1/orders/123/cancel', {}));
     const adminReq = httpMock.expectOne('/api/admin/v1/orders/123/cancel');
     expect(adminReq.request.withCredentials).toBe(true);
-    expect(adminReq.request.headers.get(CUPPEDO_CSRF_HEADER)).toBe(CUPPEDO_ADMIN_CLIENT_ID);
+    expect(adminReq.request.headers.get(GELYAN_CSRF_HEADER)).toBe(GELYAN_ADMIN_CLIENT_ID);
     adminReq.flush({});
     await adminPromise;
 
     const storePromise = firstValueFrom(http.get('/api/store/v1/bootstrap'));
     const storeReq = httpMock.expectOne('/api/store/v1/bootstrap');
     expect(storeReq.request.withCredentials).toBe(false);
-    expect(storeReq.request.headers.has(CUPPEDO_CSRF_HEADER)).toBe(false);
+    expect(storeReq.request.headers.has(GELYAN_CSRF_HEADER)).toBe(false);
     storeReq.flush({});
     await storePromise;
   });
@@ -75,7 +75,7 @@ describe('Admin authentication, CSRF interceptor, and route guard', () => {
 
     const emailInput = fixture.nativeElement.querySelector('#admin-email') as HTMLInputElement;
     const pwInput = fixture.nativeElement.querySelector('#admin-password') as HTMLInputElement;
-    emailInput.value = 'admin@cuppedo.test';
+    emailInput.value = 'admin@gelyan.test';
     emailInput.dispatchEvent(new Event('input'));
     pwInput.value = 'StrongPassword!2026';
     pwInput.dispatchEvent(new Event('input'));
@@ -86,12 +86,12 @@ describe('Admin authentication, CSRF interceptor, and route guard', () => {
     fixture.detectChanges();
 
     const loginReq = httpMock.expectOne('/api/admin/v1/auth/login');
-    expect(loginReq.request.headers.get(CUPPEDO_CSRF_HEADER)).toBe(CUPPEDO_ADMIN_CLIENT_ID);
+    expect(loginReq.request.headers.get(GELYAN_CSRF_HEADER)).toBe(GELYAN_ADMIN_CLIENT_ID);
     expect(loginReq.request.withCredentials).toBe(true);
     loginReq.flush({
       admin: {
         id: '0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8b01',
-        email: 'admin@cuppedo.test',
+        email: 'admin@gelyan.test',
         first_name: 'Ada',
         last_name: 'Lovelace',
         role_code: 'super_admin',
