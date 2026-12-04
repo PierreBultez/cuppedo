@@ -69,5 +69,7 @@
   1. Run all Definition of Done checks (`./scripts/check-all.sh` + frontend/E2E/axe checks when applicable).
   2. Write and update all required documentation (`docs/`, `README.md`, `README.fr.md`, `.env.example`, runbooks).
   3. Update `docs/roadmap-poster.html` (`checked` attributes for all completed tasks in the sprint).
-  4. Commit on the dedicated sprint branch and push to `origin/<branch>`.
-  5. Open a GitHub Pull Request targeting `master` (`gh pr create --base master`) summarizing deliverables and verification results. **Never merge the PR yourself** — the repository owner reviews and **squash-merges** into `master`.
+  4. Write the **local manual test walkthrough** `docs/manual-testing/sprint-<n>.md` (rules in `docs/manual-testing/README.md`): disposable DB setup, services to start, one scenario per deliverable with exact commands and expected results — every command executed by you first.
+  5. Commit on the dedicated sprint branch and push to `origin/<branch>`.
+  6. Open a GitHub Pull Request targeting `master` (`gh pr create --base master`) summarizing deliverables and verification results, and paste the walkthrough under `## How to test locally`. **Never merge the PR yourself** — the repository owner reviews and **squash-merges** into `master`.
+- **Sprint Fix Routine** *(any fix pushed to an open sprint PR, e.g. after a review)*: rerun `./scripts/check-all.sh`, update the walkthrough file with a `Retest after fix` subsection covering only the impacted scenarios, update the PR description accordingly, and give the owner the same walkthrough in the chat.
