@@ -22,6 +22,8 @@ export interface CartDto {
   expires_at: string;
   grand_total: Money;
   grand_total_display: string;
+  /** `true` when at least one cart line is no longer active/enabled and must be removed before checkout. */
+  has_unavailable_items: boolean;
   id: string;
   is_vat_exempt: boolean;
   items: CartItemDto[];

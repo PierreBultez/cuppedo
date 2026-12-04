@@ -11,6 +11,8 @@ import type { Money } from './money';
 export interface CartItemDto {
   custom_options: CartItemDtoCustomOptions;
   id: string;
+  /** `false` if the product was archived or disabled on this channel after being added to the cart. */
+  is_available: boolean;
   product_id: string;
   product_name: string;
   qty: string;

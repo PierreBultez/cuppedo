@@ -46,7 +46,27 @@ interface CheckoutFormModel {
         Validation de la commande
       </h1>
 
-      @if (errorMsg()) {
+      @if (committedOrderNumber(); as orderNumber) {
+        <div
+          role="status"
+          aria-live="polite"
+          class="mt-6 rounded-xl border border-amber-300 bg-amber-50 p-6 text-sm text-amber-950"
+        >
+          <p class="font-semibold">Commande {{ orderNumber }} enregistrée</p>
+          <p class="mt-2">
+            Votre commande a bien été créée mais l'initialisation du paiement n'a pas pu être
+            finalisée automatiquement. Conservez la référence
+            <span class="font-mono font-bold">{{ orderNumber }}</span> et contactez le support si
+            vous ne recevez pas vos instructions de paiement.
+          </p>
+          <a
+            routerLink="/"
+            class="mt-4 inline-block rounded-lg bg-stone-900 px-4 py-2 text-xs font-semibold text-white hover:bg-stone-800"
+          >
+            Retour à la boutique
+          </a>
+        </div>
+      } @else if (errorMsg()) {
         <div
           role="alert"
           aria-live="assertive"
@@ -56,12 +76,28 @@ interface CheckoutFormModel {
         </div>
       }
 
-      @if (cartState.cart(); as cart) {
+      @if (!committedOrderNumber() && cartState.cart(); as cart) {
         @if (cart.items.length === 0) {
           <div class="mt-6 rounded-xl border border-stone-200 bg-white p-6">
             <p class="text-sm text-stone-600">Votre panier est vide.</p>
             <a routerLink="/" class="mt-3 inline-block text-sm font-semibold text-stone-900 underline">
               Retourner au catalogue
+            </a>
+          </div>
+        } @else if (cart.has_unavailable_items) {
+          <div
+            role="alert"
+            class="mt-6 rounded-xl border border-amber-300 bg-amber-50 p-6 text-sm text-amber-950"
+          >
+            <p class="font-semibold">Votre panier contient un ou plusieurs articles indisponibles.</p>
+            <p class="mt-1">
+              Retournez au panier pour les retirer avant de finaliser votre commande.
+            </p>
+            <a
+              routerLink="/cart"
+              class="mt-4 inline-block rounded-lg bg-stone-900 px-4 py-2 text-xs font-semibold text-white hover:bg-stone-800"
+            >
+              Retourner au panier
             </a>
           </div>
         } @else {
@@ -293,7 +329,10 @@ export class CheckoutPageComponent implements OnInit {
   protected readonly submitting = signal(false);
   protected readonly updatingDestination = signal(false);
   protected readonly errorMsg = signal<string | null>(null);
-  private lastSyncedDestination = '';
+  protected readonly committedOrderNumber = signal<string | null>(null);
+  private lastSyncedCountry = '';
+  private lastSyncedPostcode = '';
+  private destinationSyncSeq = 0;
 
   protected readonly availableCountries = computed<readonly StorefrontCountryDto[]>(() => {
     const loaded = this.bootstrap.value()?.countries;
@@ -351,8 +390,10 @@ export class CheckoutPageComponent implements OnInit {
   );
 
   constructor() {
-    // Recalculate cart VAT / DOM / export totals whenever destination country or postcode changes.
-    effect(() => {
+    // Recalculate cart VAT / DOM / export totals whenever destination changes:
+    // - Country dropdown changes trigger immediately.
+    // - Postcode keystrokes are debounced by 300 ms and stale responses are ignored.
+    effect((onCleanup) => {
       const cart = this.cartState.cart();
       const { countryCode, postcode } = this.model();
       if (!cart || cart.items.length === 0) {
@@ -363,14 +404,38 @@ export class CheckoutPageComponent implements OnInit {
         return;
       }
       const normalizedPostcode = postcode.trim();
-      const currentKey = `${normalizedCountry}|${normalizedPostcode}`;
-      const cartKey = `${cart.destination_country.toUpperCase()}|${(cart.destination_postcode ?? '').trim()}`;
-      if (currentKey === cartKey || currentKey === this.lastSyncedDestination) {
-        this.lastSyncedDestination = currentKey;
+      const cartCountry = cart.destination_country.toUpperCase();
+      const cartPostcode = (cart.destination_postcode ?? '').trim();
+
+      if (normalizedCountry === cartCountry && normalizedPostcode === cartPostcode) {
+        this.lastSyncedCountry = normalizedCountry;
+        this.lastSyncedPostcode = normalizedPostcode;
         return;
       }
-      this.lastSyncedDestination = currentKey;
-      void this.syncDestination(normalizedCountry, normalizedPostcode);
+      if (
+        normalizedCountry === this.lastSyncedCountry &&
+        normalizedPostcode === this.lastSyncedPostcode
+      ) {
+        return;
+      }
+
+      const countryChanged = normalizedCountry !== this.lastSyncedCountry;
+      if (countryChanged) {
+        this.lastSyncedCountry = normalizedCountry;
+        this.lastSyncedPostcode = normalizedPostcode;
+        void this.syncDestination(normalizedCountry, normalizedPostcode);
+        return;
+      }
+
+      const timer = setTimeout(() => {
+        this.lastSyncedCountry = normalizedCountry;
+        this.lastSyncedPostcode = normalizedPostcode;
+        void this.syncDestination(normalizedCountry, normalizedPostcode);
+      }, 300);
+
+      onCleanup(() => {
+        clearTimeout(timer);
+      });
     });
   }
 
@@ -393,7 +458,8 @@ export class CheckoutPageComponent implements OnInit {
   private hydrateDestinationFromCart(country: string, postcode?: string | null): void {
     const normalizedCountry = country.trim().toUpperCase();
     const normalizedPostcode = (postcode ?? '').trim();
-    this.lastSyncedDestination = `${normalizedCountry}|${normalizedPostcode}`;
+    this.lastSyncedCountry = normalizedCountry;
+    this.lastSyncedPostcode = normalizedPostcode;
     this.model.update((prev) => ({
       ...prev,
       countryCode: normalizedCountry || prev.countryCode,
@@ -402,18 +468,26 @@ export class CheckoutPageComponent implements OnInit {
   }
 
   private async syncDestination(countryCode: string, postcode: string): Promise<void> {
+    const seq = ++this.destinationSyncSeq;
     this.updatingDestination.set(true);
     try {
-      await this.cartState.updateDestination(countryCode, postcode || undefined);
-      this.errorMsg.set(null);
+      const updated = await this.cartState.updateDestination(countryCode, postcode || undefined);
+      if (seq === this.destinationSyncSeq && updated) {
+        this.errorMsg.set(null);
+      }
     } catch (err) {
+      if (seq !== this.destinationSyncSeq) {
+        return;
+      }
       if (err instanceof HttpErrorResponse && err.error?.detail) {
         this.errorMsg.set(String(err.error.detail));
       } else {
         this.errorMsg.set('Impossible de recalculer les taxes pour cette destination.');
       }
     } finally {
-      this.updatingDestination.set(false);
+      if (seq === this.destinationSyncSeq) {
+        this.updatingDestination.set(false);
+      }
     }
   }
 
@@ -470,9 +544,8 @@ export class CheckoutPageComponent implements OnInit {
           this.errorMsg.set(err.error?.detail ?? 'Conflit lors de la validation de la commande.');
         }
       } else if (err instanceof HttpErrorResponse && err.status === 503 && err.error?.order_number) {
-        this.errorMsg.set(
-          `Votre commande ${String(err.error.order_number)} a bien été enregistrée mais l'initialisation du paiement a échoué temporairement. Conservez cette référence et contactez le support ou réessayez.`,
-        );
+        this.committedOrderNumber.set(String(err.error.order_number));
+        this.errorMsg.set(null);
       } else {
         this.errorMsg.set('Erreur lors de la validation de la commande. Veuillez réessayer.');
       }

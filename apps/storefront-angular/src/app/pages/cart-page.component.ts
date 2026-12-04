@@ -33,26 +33,45 @@ import { CartStateService } from '../core/cart-state.service';
             </a>
           </div>
         } @else {
+          @if (cart.has_unavailable_items) {
+            <div
+              role="alert"
+              class="mt-6 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"
+            >
+              Un ou plusieurs articles de votre panier ne sont plus disponibles. Veuillez les retirer
+              pour pouvoir passer commande.
+            </div>
+          }
+
           <div class="mt-6 grid gap-8 lg:grid-cols-3">
             <div class="space-y-4 lg:col-span-2">
               @for (item of cart.items; track item.id) {
                 <article
-                  class="flex flex-col justify-between gap-4 rounded-xl border border-stone-200 bg-white p-5 sm:flex-row sm:items-center"
+                  class="flex flex-col justify-between gap-4 rounded-xl border bg-white p-5 sm:flex-row sm:items-center"
+                  [class.border-stone-200]="item.is_available"
+                  [class.border-amber-300]="!item.is_available"
+                  [class.bg-amber-50/40]="!item.is_available"
                 >
                   <div>
                     <p class="text-xs uppercase tracking-wider text-stone-500">{{ item.sku }}</p>
                     <h2 class="text-base font-semibold text-stone-950">{{ item.product_name }}</h2>
-                    <p class="mt-1 text-xs text-stone-600">
-                      PU TTC : {{ item.unit_price_incl_tax.amount }} {{ item.unit_price_incl_tax.currency }}
-                      (TVA {{ item.tax_rate_percent }} %)
-                    </p>
+                    @if (item.is_available) {
+                      <p class="mt-1 text-xs text-stone-600">
+                        PU TTC : {{ item.unit_price_incl_tax.amount }} {{ item.unit_price_incl_tax.currency }}
+                        (TVA {{ item.tax_rate_percent }} %)
+                      </p>
+                    } @else {
+                      <p class="mt-1 text-xs font-semibold text-amber-900">
+                        Produit indisponible — exclu du total
+                      </p>
+                    }
                   </div>
 
                   <div class="flex items-center gap-3">
                     <button
                       type="button"
                       aria-label="Diminuer la quantité"
-                      [disabled]="cartState.loading() || parseQty(item.qty) <= 1"
+                      [disabled]="!item.is_available || cartState.loading() || parseQty(item.qty) <= 1"
                       (click)="changeQty(item.id, parseQty(item.qty) - 1)"
                       class="rounded border border-stone-300 px-2.5 py-1 text-sm font-semibold hover:bg-stone-100 disabled:opacity-40"
                     >
@@ -62,7 +81,7 @@ import { CartStateService } from '../core/cart-state.service';
                     <button
                       type="button"
                       aria-label="Augmenter la quantité"
-                      [disabled]="cartState.loading()"
+                      [disabled]="!item.is_available || cartState.loading()"
                       (click)="changeQty(item.id, parseQty(item.qty) + 1)"
                       class="rounded border border-stone-300 px-2.5 py-1 text-sm font-semibold hover:bg-stone-100 disabled:opacity-40"
                     >
@@ -107,12 +126,22 @@ import { CartStateService } from '../core/cart-state.service';
                 <p class="mt-3 text-xs text-stone-600">{{ cart.vat_exemption_mention }}</p>
               }
 
-              <a
-                routerLink="/checkout"
-                class="mt-6 block w-full rounded-lg bg-stone-900 px-4 py-3 text-center text-sm font-semibold text-white hover:bg-stone-800"
-              >
-                Passer à la commande
-              </a>
+              @if (cart.has_unavailable_items) {
+                <button
+                  type="button"
+                  disabled
+                  class="mt-6 block w-full cursor-not-allowed rounded-lg bg-stone-400 px-4 py-3 text-center text-sm font-semibold text-white"
+                >
+                  Retirez les articles indisponibles pour commander
+                </button>
+              } @else {
+                <a
+                  routerLink="/checkout"
+                  class="mt-6 block w-full rounded-lg bg-stone-900 px-4 py-3 text-center text-sm font-semibold text-white hover:bg-stone-800"
+                >
+                  Passer à la commande
+                </a>
+              }
             </aside>
           </div>
         }

@@ -285,6 +285,8 @@ pub struct CartItemDto {
     pub slug: String,
     #[schema(example = "1")]
     pub qty: String,
+    /// `false` if the product was archived or disabled on this channel after being added to the cart.
+    pub is_available: bool,
     #[schema(value_type = Object)]
     pub custom_options: serde_json::Value,
     pub unit_price_excl_tax: Money,
@@ -306,6 +308,7 @@ impl From<CartItemView> for CartItemDto {
             product_name: v.product_name,
             slug: v.slug,
             qty: v.qty,
+            is_available: v.is_available,
             custom_options: v.custom_options,
             unit_price_excl_tax: v.unit_price_excl_tax,
             unit_price_incl_tax: v.unit_price_incl_tax,
@@ -332,6 +335,8 @@ pub struct CartDto {
     pub is_vat_exempt: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vat_exemption_mention: Option<String>,
+    /// `true` when at least one cart line is no longer active/enabled and must be removed before checkout.
+    pub has_unavailable_items: bool,
     pub items: Vec<CartItemDto>,
     pub subtotal_excl_tax: Money,
     pub subtotal_incl_tax: Money,
@@ -359,6 +364,7 @@ impl From<CartView> for CartDto {
             destination_postcode: v.destination_postcode,
             is_vat_exempt: v.is_vat_exempt,
             vat_exemption_mention: v.vat_exemption_mention,
+            has_unavailable_items: v.has_unavailable_items,
             items: v.items.into_iter().map(Into::into).collect(),
             subtotal_excl_tax: v.subtotal_excl_tax,
             subtotal_incl_tax: v.subtotal_incl_tax,

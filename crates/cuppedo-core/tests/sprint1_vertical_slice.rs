@@ -11,7 +11,7 @@ use cuppedo_core::{
     ConfirmBankTransferInput, DEMO_PRODUCT_SLUG, ExpireOrderOutcome, OrderAxes, PlaceOrderInput,
     add_cart_item, cancel_order, confirm_bank_transfer, expire_unpaid_order,
     get_admin_order_detail, get_guest_cart, get_storefront_bootstrap, install_demo_data,
-    place_order, resolve_storefront_path, seed_baseline, update_cart_destination,
+    place_order, remove_cart_item, resolve_storefront_path, seed_baseline, update_cart_destination,
 };
 use cuppedo_ext::{PaymentInitiationContext, PaymentInitiationResult, PaymentProvider};
 use cuppedo_payment_bank_transfer::BankTransferProvider;
@@ -848,49 +848,93 @@ async fn review_active_promotion_matches_between_bootstrap_resolve_and_cart(pool
     assert_eq!(cart.cart.grand_total_display, "69.90");
 }
 
-/// Review regression: archiving or disabling a product already in a cart blocks recalculation and checkout.
+/// Review regression: archiving or disabling a product already in a cart keeps the cart readable
+/// (`is_available = false`, excluded from totals) so the shopper can remove it, while `place_order`
+/// strictly blocks checkout with `409 product_unavailable` until the line is removed.
 #[sqlx::test(migrator = "cuppedo_core::MIGRATOR")]
-async fn review_disabled_or_archived_product_in_cart_fails_recalculation_and_checkout(
-    pool: PgPool,
-) {
-    let report = install_demo_data(&pool).await.expect("demo install");
+async fn review_disabled_product_remains_removable_from_cart_and_blocks_checkout(pool: PgPool) {
+    let seeded = seed_baseline(&pool).await.expect("seed");
+    let prod_a = insert_test_product(&pool, &seeded, "AVAIL-A", "avail-a", "89.90", 10).await;
+    let prod_b = insert_test_product(&pool, &seeded, "AVAIL-B", "avail-b", "25.00", 10).await;
+
     let app_pool = connect_as_cuppedo_app(&pool).await;
     let provider = BankTransferProvider::demo();
 
-    let cart = add_cart_item(
+    let cart1 = add_cart_item(&app_pool, None, None, prod_a, Decimal::ONE, json!({}))
+        .await
+        .expect("add product A");
+    let token = cart1.cart_token.expect("token");
+    let cart2 = add_cart_item(
         &app_pool,
+        Some(&token),
         None,
-        None,
-        report.demo_product_id,
+        prod_b,
         Decimal::ONE,
         json!({}),
     )
     .await
-    .expect("add product");
-    let token = cart.cart_token.expect("token");
+    .expect("add product B");
+    assert_eq!(cart2.cart.grand_total_display, "114.90");
+    assert!(!cart2.cart.has_unavailable_items);
 
-    // Archive the product after it was added to the cart.
+    // Archive product A after it was added to the cart.
     sqlx::query("UPDATE products SET status = 'archived' WHERE id = $1")
-        .bind(report.demo_product_id)
+        .bind(prod_a)
         .execute(&pool)
         .await
-        .expect("archive product");
+        .expect("archive product A");
 
-    let get_err = get_guest_cart(&app_pool, Some(&token), None)
+    // 1. GET /cart MUST stay readable (200), exposing item.id + is_available=false excluded from totals!
+    let readable = get_guest_cart(&app_pool, Some(&token), None)
         .await
-        .expect_err("cart recalculation must reject archived product");
-    assert!(matches!(
-        get_err,
-        CuppedoError::ConflictDetail { ref code, .. } if code == "product_unavailable"
-    ));
+        .expect("cart with archived product must stay readable so shopper can remove it");
+    assert!(readable.cart.has_unavailable_items);
+    assert_eq!(readable.cart.items.len(), 2);
+    let item_a = readable
+        .cart
+        .items
+        .iter()
+        .find(|i| i.product_id == prod_a)
+        .expect("item A present");
+    let item_b = readable
+        .cart
+        .items
+        .iter()
+        .find(|i| i.product_id == prod_b)
+        .expect("item B present");
+    assert!(!item_a.is_available);
+    assert_eq!(item_a.row_total_incl_tax.display(), "0.00");
+    assert!(item_b.is_available);
+    assert_eq!(
+        readable.cart.grand_total_display, "25.00",
+        "unavailable item must be excluded from totals"
+    );
 
-    let order_err = place_order(&app_pool, &make_checkout_input(token, "89.90"), &provider)
-        .await
-        .expect_err("place_order must reject archived product");
+    // 2. PlaceOrder MUST still strictly fail with 409 product_unavailable while item A is in cart.
+    let order_err = place_order(
+        &app_pool,
+        &make_checkout_input(token.clone(), "25.00"),
+        &provider,
+    )
+    .await
+    .expect_err("place_order must reject archived product");
     assert!(matches!(
         order_err,
         CuppedoError::ConflictDetail { ref code, .. } if code == "product_unavailable"
     ));
+
+    // 3. Removing item A via DELETE /cart/items/{id} unblocks the cart and checkout succeeds for B!
+    let cleaned = remove_cart_item(&app_pool, &token, item_a.id)
+        .await
+        .expect("remove unavailable item");
+    assert!(!cleaned.cart.has_unavailable_items);
+    assert_eq!(cleaned.cart.items.len(), 1);
+    assert_eq!(cleaned.cart.grand_total_display, "25.00");
+
+    let placed = place_order(&app_pool, &make_checkout_input(token, "25.00"), &provider)
+        .await
+        .expect("checkout must succeed once unavailable item is removed");
+    assert_eq!(placed.grand_total_display, "25.00");
 }
 
 struct FailingPhase2Provider;

@@ -151,7 +151,6 @@ pub async fn resolve_path(
     params(StoreQuery),
     responses(
         (status = 200, description = "Active recalculated guest cart or ephemeral empty cart", body = CartResponseDto),
-        (status = 409, description = "Cart contains an unavailable product", body = ProblemDetails, content_type = "application/problem+json"),
     )
 )]
 pub async fn get_cart(

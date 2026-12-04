@@ -2,7 +2,10 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { vi } from 'vitest';
 
+import { clearStoredCartToken, readStoredCartToken, writeStoredCartToken } from '../core/api-origin';
+import { CartStateService } from '../core/cart-state.service';
 import { CheckoutPageComponent } from './checkout-page.component';
 
 function makeCart(
@@ -10,6 +13,7 @@ function makeCart(
   grandTotal: string,
   taxAmount: string,
   exemptionMention?: string,
+  destinationPostcode?: string,
 ) {
   return {
     cart_token: 'tok-1',
@@ -21,7 +25,9 @@ function makeCart(
       currency_code: 'EUR',
       currency_minor_units: 2,
       destination_country: destinationCountry,
+      destination_postcode: destinationPostcode,
       is_vat_exempt: false,
+      has_unavailable_items: false,
       items: [
         {
           id: 'i1',
@@ -30,6 +36,7 @@ function makeCart(
           product_name: 'Hoodie Essentiel Cuppedo — Noir',
           slug: 'hoodie-essentiel-cuppedo-noir',
           qty: '1',
+          is_available: true,
           custom_options: {},
           unit_price_excl_tax: { amount: '74.92', currency: 'EUR' },
           unit_price_incl_tax: { amount: grandTotal, currency: 'EUR' },
@@ -161,5 +168,105 @@ describe('CheckoutPageComponent (Art. L221-14 & DOM/export destination)', () => 
     const text = fixture.nativeElement.textContent as string;
     expect(text).toContain('74.92 EUR');
     expect(text).toContain('Exonération de TVA, art. 262 I du CGI');
+  });
+
+  it('debounces postcode keystrokes by 300 ms before calling PATCH /cart/destination', async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = TestBed.createComponent(CheckoutPageComponent);
+      fixture.detectChanges();
+
+      httpMock.expectOne('/api/store/v1/bootstrap').flush(BOOTSTRAP_RESPONSE);
+      httpMock.expectOne('/api/store/v1/cart').flush(makeCart('FR', '89.90', '14.98'));
+
+      await Promise.resolve();
+      fixture.detectChanges();
+
+      const postcodeInput = fixture.nativeElement.querySelector(
+        'input#postcode',
+      ) as HTMLInputElement;
+
+      for (const partial of ['9', '97', '971', '9711', '97110']) {
+        postcodeInput.value = partial;
+        postcodeInput.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+        await vi.advanceTimersByTimeAsync(50);
+      }
+
+      // Still inside 300 ms debounce window -> 0 requests fired so far.
+      httpMock.expectNone('/api/store/v1/cart/destination');
+
+      await vi.advanceTimersByTimeAsync(300);
+
+      const req = httpMock.expectOne('/api/store/v1/cart/destination');
+      expect(req.request.body).toEqual({ country_code: 'FR', postcode: '97110' });
+      req.flush(makeCart('FR', '89.90', '14.98', undefined, '97110'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores out-of-order destination responses and clears cart token on 503 after order commit', async () => {
+    writeStoredCartToken('spent-tok');
+    const cartState = TestBed.inject(CartStateService);
+
+    // 1. Out-of-order guard: fire GP first, then FR; flush FR first and stale GP second.
+    const gpPromise = cartState.updateDestination('GP', '97110');
+    const frPromise = cartState.updateDestination('FR', '75001');
+
+    const reqs = httpMock.match('/api/store/v1/cart/destination');
+    expect(reqs.length).toBe(2);
+
+    // Flush newer FR response first
+    reqs[1].flush(makeCart('FR', '89.90', '14.98', undefined, '75001'));
+    await frPromise;
+    expect(cartState.cart()?.grand_total_display).toBe('89.90');
+
+    // Now flush older GP response -> MUST be discarded!
+    reqs[0].flush(makeCart('GP', '74.92', '0.00', undefined, '97110'));
+    const discarded = await gpPromise;
+    expect(discarded).toBeNull();
+    expect(cartState.cart()?.grand_total_display).toBe('89.90');
+    expect(cartState.cart()?.destination_country).toBe('FR');
+
+    // 2. HTTP 503 with committed order_number MUST clear cart & stored token.
+    const addr = {
+      first_name: 'Alice',
+      last_name: 'Martin',
+      street_line1: '10 rue de Rivoli',
+      city: 'Paris',
+      postcode: '75001',
+      country_code: 'FR',
+    };
+    const placePromise = cartState.placeOrder({
+      customer_email: 'alice@example.invalid',
+      customer_first_name: 'Alice',
+      customer_last_name: 'Martin',
+      billing_address: addr,
+      shipping_address: addr,
+      payment_provider_code: 'bank_transfer',
+      terms_accepted: true,
+      terms_version: 'v1.0-fr',
+      expected_grand_total: { amount: '89.90', currency: 'EUR' },
+    });
+
+    const placeReq = httpMock.expectOne('/api/store/v1/checkout/place-order');
+    placeReq.flush(
+      {
+        type: 'urn:cuppedo:error:payment_initiation_failed',
+        title: 'Service Unavailable',
+        status: 503,
+        order_id: '0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8b9c',
+        order_number: 'ORD-2026-000099',
+        tracking_token: 'tok-track',
+        retryable: true,
+      },
+      { status: 503, statusText: 'Service Unavailable' },
+    );
+
+    await expect(placePromise).rejects.toBeDefined();
+    expect(cartState.cart()).toBeNull();
+    expect(readStoredCartToken()).toBeNull();
+    clearStoredCartToken();
   });
 });

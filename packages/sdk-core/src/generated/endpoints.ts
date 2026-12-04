@@ -348,19 +348,12 @@ export type getCartResponse200 = {
   status: 200
 }
 
-export type getCartResponse409 = {
-  data: ProblemDetails
-  status: 409
-}
-
 export type getCartResponseSuccess = (getCartResponse200) & {
   headers: Headers;
 };
-export type getCartResponseError = (getCartResponse409) & {
-  headers: Headers;
-};
+;
 
-export type getCartResponse = (getCartResponseSuccess | getCartResponseError)
+export type getCartResponse = (getCartResponseSuccess)
 
 export const getGetCartUrl = (params?: GetCartParams,) => {
   const normalizedParams = new URLSearchParams();

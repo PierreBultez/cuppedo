@@ -1,4 +1,5 @@
 import { isPlatformBrowser } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
 import { PLATFORM_ID, Service, computed, inject, signal } from '@angular/core';
 import {
   type CartDto,
@@ -70,6 +71,7 @@ export class CartStateService {
   private readonly lastOrderSignal = signal<PlaceOrderResponseDto | null>(
     isPlatformBrowser(this.platformId) ? readStoredLastOrder() : null,
   );
+  private destinationSeq = 0;
 
   readonly cart = this.cartSignal.asReadonly();
   readonly loading = this.loadingSignal.asReadonly();
@@ -79,7 +81,9 @@ export class CartStateService {
     if (!current) {
       return 0;
     }
-    return current.items.reduce((acc, item) => acc + Number.parseInt(item.qty, 10), 0);
+    return current.items
+      .filter((item) => item.is_available)
+      .reduce((acc, item) => acc + Number.parseInt(item.qty, 10), 0);
   });
 
   async loadCart(): Promise<CartDto> {
@@ -129,7 +133,8 @@ export class CartStateService {
     }
   }
 
-  async updateDestination(countryCode: string, postcode?: string): Promise<CartDto> {
+  async updateDestination(countryCode: string, postcode?: string): Promise<CartDto | null> {
+    const seq = ++this.destinationSeq;
     this.loadingSignal.set(true);
     try {
       const trimmedPostcode = postcode?.trim();
@@ -139,9 +144,15 @@ export class CartStateService {
           postcode: trimmedPostcode ? trimmedPostcode : undefined,
         }),
       );
+      // Discard out-of-order responses from earlier destination changes.
+      if (seq !== this.destinationSeq) {
+        return null;
+      }
       return this.applyCartResponse(response);
     } finally {
-      this.loadingSignal.set(false);
+      if (seq === this.destinationSeq) {
+        this.loadingSignal.set(false);
+      }
     }
   }
 
@@ -156,6 +167,16 @@ export class CartStateService {
         clearStoredCartToken();
       }
       return response;
+    } catch (err) {
+      // If Phase 1 committed the order (cart is already converted) and Phase 2 returned 503,
+      // clear the spent cart token immediately so the shopper is not stuck on cart_already_converted.
+      if (err instanceof HttpErrorResponse && err.status === 503 && err.error?.order_number) {
+        this.cartSignal.set(null);
+        if (isPlatformBrowser(this.platformId)) {
+          clearStoredCartToken();
+        }
+      }
+      throw err;
     } finally {
       this.loadingSignal.set(false);
     }

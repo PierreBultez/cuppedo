@@ -1,7 +1,7 @@
 //! Guest Cart domain service with SHA-256 `custom_options_hash` deduplication
 //! and full EN 16931 recalculation on every mutation.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -35,6 +35,7 @@ pub struct CartItemView {
     pub product_name: String,
     pub slug: String,
     pub qty: String,
+    pub is_available: bool,
     pub custom_options: serde_json::Value,
     pub unit_price_excl_tax: Money,
     pub unit_price_incl_tax: Money,
@@ -58,6 +59,7 @@ pub struct CartView {
     pub destination_postcode: Option<String>,
     pub is_vat_exempt: bool,
     pub vat_exemption_mention: Option<String>,
+    pub has_unavailable_items: bool,
     pub items: Vec<CartItemView>,
     pub subtotal_excl_tax: Money,
     pub subtotal_incl_tax: Money,
@@ -125,7 +127,7 @@ pub async fn get_guest_cart(
         .map_err(db_err)?;
 
         if let Some(cart_id) = existing {
-            let (cart, _) = recalculate_cart_tx(&mut tx, cart_id, None, None, false).await?;
+            let (cart, _) = recalculate_cart_tx(&mut tx, cart_id, None, None, false, false).await?;
             tx.commit().await.map_err(db_err)?;
             return Ok(CartWithToken {
                 cart_token: Some(token.to_owned()),
@@ -181,6 +183,7 @@ async fn ephemeral_empty_cart(
             destination_postcode: None,
             is_vat_exempt: meta.is_vat_exempt,
             vat_exemption_mention: meta.vat_exemption_mention,
+            has_unavailable_items: false,
             items: Vec::new(),
             subtotal_excl_tax: zero,
             subtotal_incl_tax: zero,
@@ -235,7 +238,7 @@ async fn create_guest_cart_inner(
     .await
     .map_err(db_err)?;
 
-    let (cart, _) = recalculate_cart_tx(&mut tx, cart_id, None, None, false).await?;
+    let (cart, _) = recalculate_cart_tx(&mut tx, cart_id, None, None, false, false).await?;
     tx.commit().await.map_err(db_err)?;
 
     Ok((token, cart))
@@ -355,6 +358,7 @@ pub async fn update_cart_destination(
         cart_id,
         Some(normalized_country.as_str()),
         normalized_postcode.as_deref(),
+        false,
         false,
     )
     .await?;
@@ -502,7 +506,7 @@ pub async fn add_cart_item(
     .await
     .map_err(db_err)?;
 
-    let (cart, _) = recalculate_cart_tx(&mut tx, cart_id, None, None, false).await?;
+    let (cart, _) = recalculate_cart_tx(&mut tx, cart_id, None, None, false, false).await?;
     tx.commit().await.map_err(db_err)?;
 
     Ok(CartWithToken {
@@ -545,7 +549,7 @@ pub async fn update_cart_item(
         });
     }
 
-    let (cart, _) = recalculate_cart_tx(&mut tx, cart_id, None, None, false).await?;
+    let (cart, _) = recalculate_cart_tx(&mut tx, cart_id, None, None, false, false).await?;
     tx.commit().await.map_err(db_err)?;
 
     Ok(CartWithToken {
@@ -584,7 +588,7 @@ pub async fn remove_cart_item(
         });
     }
 
-    let (cart, _) = recalculate_cart_tx(&mut tx, cart_id, None, None, false).await?;
+    let (cart, _) = recalculate_cart_tx(&mut tx, cart_id, None, None, false, false).await?;
     tx.commit().await.map_err(db_err)?;
 
     Ok(CartWithToken {
@@ -656,6 +660,7 @@ pub(crate) struct CartItemMeta {
     pub product_name: String,
     pub slug: String,
     pub qty: Decimal,
+    pub is_available: bool,
     pub custom_options: serde_json::Value,
     pub is_withdrawal_excluded: bool,
     pub withdrawal_exclusion_reason: Option<String>,
@@ -663,12 +668,18 @@ pub(crate) struct CartItemMeta {
 
 /// Recalculate a locked cart inside an open transaction using the EN 16931 VAT engine,
 /// persisting refreshed line and header totals on `cart_items` and `carts`.
+///
+/// When `strict_availability` is `true` (used by `place_order`), any disabled or archived product
+/// aborts with `409 urn:cuppedo:error:product_unavailable`. When `false` (used by cart reads and
+/// mutations), unavailable lines are returned with `is_available = false` and excluded from totals
+/// so shoppers can inspect and delete them cleanly.
 pub(crate) async fn recalculate_cart_tx(
     tx: &mut Transaction<'_, Postgres>,
     cart_id: Uuid,
     dest_country_override: Option<&str>,
     dest_postcode_override: Option<&str>,
     buyer_vat_validated: bool,
+    strict_availability: bool,
 ) -> Result<(CartView, RecalculatedCartContext), CuppedoError> {
     let header = sqlx::query!(
         r#"
@@ -789,24 +800,10 @@ pub(crate) async fn recalculate_cart_tx(
     .await
     .map_err(db_err)?;
 
-    for row in &item_rows {
-        if row.product_status != "active" || row.channel_is_enabled != Some(true) {
-            let mut extensions = BTreeMap::new();
-            extensions.insert("product_id".to_owned(), json!(row.product_id.to_string()));
-            extensions.insert("sku".to_owned(), json!(row.sku));
-            return Err(CuppedoError::ConflictDetail {
-                code: "product_unavailable".to_owned(),
-                message: format!(
-                    "product {} is no longer active or enabled on this channel",
-                    row.sku
-                ),
-                extensions,
-            });
-        }
-    }
-
     let mut calc_lines = Vec::with_capacity(item_rows.len());
     let mut items_meta = Vec::with_capacity(item_rows.len());
+    let mut unavailable_item_ids = Vec::new();
+    let mut has_unavailable_items = false;
 
     // Effective tax country in Sprint 1 (EU OSS > 10k threshold tracking lands in Sprint 4):
     // domestic / Monaco -> origin_country; other EU B2C -> origin_country unless destination has rules.
@@ -819,6 +816,39 @@ pub(crate) async fn recalculate_cart_tx(
     };
 
     for row in item_rows {
+        let is_available = row.product_status == "active" && row.channel_is_enabled == Some(true);
+        if !is_available {
+            if strict_availability {
+                let mut extensions = BTreeMap::new();
+                extensions.insert("product_id".to_owned(), json!(row.product_id.to_string()));
+                extensions.insert("sku".to_owned(), json!(row.sku));
+                return Err(CuppedoError::ConflictDetail {
+                    code: "product_unavailable".to_owned(),
+                    message: format!(
+                        "product {} is no longer active or enabled on this channel",
+                        row.sku
+                    ),
+                    extensions,
+                });
+            }
+            has_unavailable_items = true;
+            unavailable_item_ids.push(row.id);
+            items_meta.push(CartItemMeta {
+                cart_item_id: row.id,
+                product_id: row.product_id,
+                product_type: row.product_type,
+                sku: row.sku,
+                product_name: row.product_name,
+                slug: row.slug,
+                qty: row.qty,
+                is_available: false,
+                custom_options: row.custom_options,
+                is_withdrawal_excluded: row.is_withdrawal_excluded,
+                withdrawal_exclusion_reason: row.withdrawal_exclusion_reason,
+            });
+            continue;
+        }
+
         // Resolve active base price & optional active dated promotion.
         let base_price = sqlx::query!(
             r#"
@@ -957,6 +987,7 @@ pub(crate) async fn recalculate_cart_tx(
             product_name: row.product_name,
             slug: row.slug,
             qty: row.qty,
+            is_available: true,
             custom_options: row.custom_options,
             is_withdrawal_excluded: row.is_withdrawal_excluded,
             withdrawal_exclusion_reason: row.withdrawal_exclusion_reason,
@@ -1002,6 +1033,28 @@ pub(crate) async fn recalculate_cart_tx(
         .map_err(db_err)?;
     }
 
+    // Zero persisted amounts on unavailable lines excluded from totals.
+    for unavailable_id in &unavailable_item_ids {
+        sqlx::query!(
+            r#"
+            UPDATE cart_items
+            SET unit_price_excl_tax = 0,
+                unit_price_incl_tax = 0,
+                tax_rate = 0,
+                row_tax_amount = 0,
+                row_discount_amount = 0,
+                row_total_excl_tax = 0,
+                row_total_incl_tax = 0,
+                updated_at = now()
+            WHERE id = $1
+            "#,
+            *unavailable_id,
+        )
+        .execute(&mut **tx)
+        .await
+        .map_err(db_err)?;
+    }
+
     // Persist recalculated totals onto `carts`.
     sqlx::query!(
         r#"
@@ -1029,24 +1082,62 @@ pub(crate) async fn recalculate_cart_tx(
     .await
     .map_err(db_err)?;
 
+    let calc_by_item_id: HashMap<Uuid, &crate::tax::CalculatedLine> = calc_output
+        .lines
+        .iter()
+        .map(|line| (line.item_id, line))
+        .collect();
+    let zero_money = Money::rounded(Decimal::ZERO, currency, minor_units);
+
     let items_view: Vec<CartItemView> = items_meta
         .iter()
-        .zip(calc_output.lines.iter())
-        .map(|(meta, line)| CartItemView {
-            id: meta.cart_item_id,
-            product_id: meta.product_id,
-            sku: meta.sku.clone(),
-            product_name: meta.product_name.clone(),
-            slug: meta.slug.clone(),
-            qty: meta.qty.normalize().to_string(),
-            custom_options: meta.custom_options.clone(),
-            unit_price_excl_tax: Money::rounded(line.unit_price_excl_tax, currency, minor_units),
-            unit_price_incl_tax: Money::rounded(line.unit_price_incl_tax, currency, minor_units),
-            tax_rate_percent: format_rate(line.tax_rate, 2),
-            row_discount_amount: Money::rounded(line.row_discount_amount, currency, minor_units),
-            row_tax_amount: Money::rounded(line.row_tax_amount, currency, minor_units),
-            row_total_excl_tax: Money::rounded(line.row_total_excl_tax, currency, minor_units),
-            row_total_incl_tax: Money::rounded(line.row_total_incl_tax, currency, minor_units),
+        .map(|meta| match calc_by_item_id.get(&meta.cart_item_id) {
+            Some(line) => CartItemView {
+                id: meta.cart_item_id,
+                product_id: meta.product_id,
+                sku: meta.sku.clone(),
+                product_name: meta.product_name.clone(),
+                slug: meta.slug.clone(),
+                qty: meta.qty.normalize().to_string(),
+                is_available: meta.is_available,
+                custom_options: meta.custom_options.clone(),
+                unit_price_excl_tax: Money::rounded(
+                    line.unit_price_excl_tax,
+                    currency,
+                    minor_units,
+                ),
+                unit_price_incl_tax: Money::rounded(
+                    line.unit_price_incl_tax,
+                    currency,
+                    minor_units,
+                ),
+                tax_rate_percent: format_rate(line.tax_rate, 2),
+                row_discount_amount: Money::rounded(
+                    line.row_discount_amount,
+                    currency,
+                    minor_units,
+                ),
+                row_tax_amount: Money::rounded(line.row_tax_amount, currency, minor_units),
+                row_total_excl_tax: Money::rounded(line.row_total_excl_tax, currency, minor_units),
+                row_total_incl_tax: Money::rounded(line.row_total_incl_tax, currency, minor_units),
+            },
+            None => CartItemView {
+                id: meta.cart_item_id,
+                product_id: meta.product_id,
+                sku: meta.sku.clone(),
+                product_name: meta.product_name.clone(),
+                slug: meta.slug.clone(),
+                qty: meta.qty.normalize().to_string(),
+                is_available: false,
+                custom_options: meta.custom_options.clone(),
+                unit_price_excl_tax: zero_money,
+                unit_price_incl_tax: zero_money,
+                tax_rate_percent: format_rate(Decimal::ZERO, 2),
+                row_discount_amount: zero_money,
+                row_tax_amount: zero_money,
+                row_total_excl_tax: zero_money,
+                row_total_incl_tax: zero_money,
+            },
         })
         .collect();
 
@@ -1062,6 +1153,7 @@ pub(crate) async fn recalculate_cart_tx(
         destination_postcode: dest_postcode_opt,
         is_vat_exempt: header.is_vat_exempt,
         vat_exemption_mention: header.vat_exemption_mention.clone(),
+        has_unavailable_items,
         items: items_view,
         subtotal_excl_tax: Money::rounded(calc_output.subtotal_excl_tax, currency, minor_units),
         subtotal_incl_tax: Money::rounded(calc_output.subtotal_incl_tax, currency, minor_units),

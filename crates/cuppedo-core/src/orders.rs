@@ -516,6 +516,7 @@ async fn place_order_inner(
         Some(dest_country),
         Some(dest_postcode),
         false,
+        true,
     )
     .await?;
 
@@ -984,7 +985,7 @@ async fn place_order_inner(
             extensions.insert("retryable".to_owned(), json!(true));
             return Err(CuppedoError::PaymentInitiationRetryable {
                 code: "payment_initiation_failed".to_owned(),
-                message: "order was created but payment initiation failed; retry payment initiation using order_id".to_owned(),
+                message: "order was created but payment initiation could not be completed; retain order_number and tracking_token and contact support if payment instructions are missing".to_owned(),
                 extensions,
             });
         }
@@ -1014,16 +1015,20 @@ async fn place_order_inner(
             error = %err,
             "Phase 2 post-commit payment metadata persistence failed"
         );
-        let mut extensions = BTreeMap::new();
-        extensions.insert("order_id".to_owned(), json!(order_id.to_string()));
-        extensions.insert("order_number".to_owned(), json!(order_number));
-        extensions.insert("tracking_token".to_owned(), json!(tracking_token));
-        extensions.insert("retryable".to_owned(), json!(true));
-        return Err(CuppedoError::PaymentInitiationRetryable {
-            code: "payment_initiation_failed".to_owned(),
-            message: "order was created but payment metadata persistence failed; retry payment initiation using order_id".to_owned(),
-            extensions,
-        });
+        // For offline Bank Transfer, wire instructions depend solely on the committed order
+        // and merchant config — still return them so the shopper is never blocked.
+        if init_result.bank_transfer_instructions.is_none() {
+            let mut extensions = BTreeMap::new();
+            extensions.insert("order_id".to_owned(), json!(order_id.to_string()));
+            extensions.insert("order_number".to_owned(), json!(order_number));
+            extensions.insert("tracking_token".to_owned(), json!(tracking_token));
+            extensions.insert("retryable".to_owned(), json!(true));
+            return Err(CuppedoError::PaymentInitiationRetryable {
+                code: "payment_initiation_failed".to_owned(),
+                message: "order was created but payment metadata persistence failed; retain order_number and tracking_token and contact support if needed".to_owned(),
+                extensions,
+            });
+        }
     }
 
     Ok(PlaceOrderOutput {

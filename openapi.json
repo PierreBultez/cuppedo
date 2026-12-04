@@ -397,16 +397,6 @@
                 }
               }
             }
-          },
-          "409": {
-            "description": "Cart contains an unavailable product",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
           }
         }
       }
@@ -1363,6 +1353,7 @@
           "currency_minor_units",
           "destination_country",
           "is_vat_exempt",
+          "has_unavailable_items",
           "items",
           "subtotal_excl_tax",
           "subtotal_incl_tax",
@@ -1409,6 +1400,10 @@
           },
           "grand_total_display": {
             "type": "string"
+          },
+          "has_unavailable_items": {
+            "type": "boolean",
+            "description": "`true` when at least one cart line is no longer active/enabled and must be removed before checkout."
           },
           "id": {
             "type": "string",
@@ -1468,6 +1463,7 @@
           "product_name",
           "slug",
           "qty",
+          "is_available",
           "custom_options",
           "unit_price_excl_tax",
           "unit_price_incl_tax",
@@ -1484,6 +1480,10 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "is_available": {
+            "type": "boolean",
+            "description": "`false` if the product was archived or disabled on this channel after being added to the cart."
           },
           "product_id": {
             "type": "string",
