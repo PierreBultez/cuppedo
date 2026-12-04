@@ -90,6 +90,12 @@ pub enum CuppedoError {
     NotFound { resource: String },
     #[error("conflict ({code}): {message}")]
     Conflict { code: String, message: String },
+    #[error("conflict ({code}): {message}")]
+    ConflictDetail {
+        code: String,
+        message: String,
+        extensions: BTreeMap<String, serde_json::Value>,
+    },
     #[error("unauthorized: {message}")]
     Unauthorized { message: String },
     #[error("forbidden: {message}")]
@@ -124,6 +130,17 @@ impl CuppedoError {
             }
             Self::Conflict { code, message } => {
                 ProblemDetails::new(code, "Conflict", 409).with_detail(message)
+            }
+            Self::ConflictDetail {
+                code,
+                message,
+                extensions,
+            } => {
+                let mut problem = ProblemDetails::new(code, "Conflict", 409).with_detail(message);
+                for (key, value) in extensions {
+                    problem = problem.with_extension(key, value.clone());
+                }
+                problem
             }
             Self::Unauthorized { message } => {
                 ProblemDetails::new("unauthorized", "Unauthorized", 401).with_detail(message)

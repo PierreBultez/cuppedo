@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO inventory_reservations (product_id, source_code, order_id, qty_delta, reason)\n            VALUES ($1, $2, $3, $4, 'order_placed')\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Numeric"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7e06c38e1581a5490ef9983d603cc309a36eb43a15f3a0f4823a28b88adc83a8"
+}

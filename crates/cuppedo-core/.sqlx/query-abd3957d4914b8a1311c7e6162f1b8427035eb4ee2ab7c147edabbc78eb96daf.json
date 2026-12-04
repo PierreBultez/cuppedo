@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE cart_items\n            SET unit_price_excl_tax = $1,\n                unit_price_incl_tax = $2,\n                tax_rate = $3,\n                row_tax_amount = $4,\n                row_discount_amount = $5,\n                row_total_excl_tax = $6,\n                row_total_incl_tax = $7,\n                updated_at = now()\n            WHERE id = $8\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Numeric",
+        "Numeric",
+        "Numeric",
+        "Numeric",
+        "Numeric",
+        "Numeric",
+        "Numeric",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "abd3957d4914b8a1311c7e6162f1b8427035eb4ee2ab7c147edabbc78eb96daf"
+}

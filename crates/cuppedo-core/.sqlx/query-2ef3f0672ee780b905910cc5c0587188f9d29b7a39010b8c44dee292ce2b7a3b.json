@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT is_eu_vat_territory FROM countries WHERE code = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "is_eu_vat_territory",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "countries",
+            "name": "is_eu_vat_territory"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bpchar"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2ef3f0672ee780b905910cc5c0587188f9d29b7a39010b8c44dee292ce2b7a3b"
+}

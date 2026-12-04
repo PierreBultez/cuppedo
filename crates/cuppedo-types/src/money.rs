@@ -23,6 +23,21 @@ pub fn round_currency(amount: Decimal, minor_units: u32) -> Decimal {
     }
 }
 
+/// Exact floor truncation to `minor_units` decimal places (`floor(amount * 10^d) / 10^d`).
+///
+/// Used exclusively by deterministic largest-remainder allocation (`docs/specs/vat-and-rounding.md §2.4`)
+/// so other crates never call banned `rust_decimal` rounding methods directly.
+#[allow(clippy::disallowed_methods)]
+#[must_use]
+pub fn floor_minor_units(amount: Decimal, minor_units: u32) -> Decimal {
+    let floored = amount.round_dp_with_strategy(minor_units, RoundingStrategy::ToNegativeInfinity);
+    if floored.is_zero() {
+        Decimal::new(0, minor_units)
+    } else {
+        floored
+    }
+}
+
 /// Error returned when parsing an ISO 4217 currency code.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum CurrencyCodeError {

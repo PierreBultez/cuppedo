@@ -1,0 +1,366 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import { Component, OnInit, inject, signal } from '@angular/core';
+import { FormField, FormRoot, email, form, maxLength, pattern, required } from '@angular/forms/signals';
+import { Router, RouterLink } from '@angular/router';
+
+import { CartStateService } from '../core/cart-state.service';
+
+interface CheckoutFormModel {
+  customerEmail: string;
+  customerFirstName: string;
+  customerLastName: string;
+  streetLine1: string;
+  city: string;
+  postcode: string;
+  countryCode: string;
+  buyerCompanyName: string;
+  buyerSiren: string;
+  buyerVatNumber: string;
+  termsAccepted: boolean;
+}
+
+@Component({
+  selector: 'cup-checkout-page',
+  imports: [FormRoot, FormField, RouterLink],
+  template: `
+    <section aria-labelledby="checkout-title">
+      <h1 id="checkout-title" class="text-3xl font-bold tracking-tight text-stone-950">
+        Validation de la commande
+      </h1>
+
+      @if (errorMsg()) {
+        <div
+          role="alert"
+          aria-live="assertive"
+          class="mt-4 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-900"
+        >
+          {{ errorMsg() }}
+        </div>
+      }
+
+      @if (cartState.cart(); as cart) {
+        @if (cart.items.length === 0) {
+          <div class="mt-6 rounded-xl border border-stone-200 bg-white p-6">
+            <p class="text-sm text-stone-600">Votre panier est vide.</p>
+            <a routerLink="/" class="mt-3 inline-block text-sm font-semibold text-stone-900 underline">
+              Retourner au catalogue
+            </a>
+          </div>
+        } @else {
+          <form
+            [formRoot]="checkoutForm"
+            class="mt-6 grid gap-8 lg:grid-cols-3"
+          >
+            <div class="space-y-6 rounded-xl border border-stone-200 bg-white p-6 lg:col-span-2">
+              <fieldset class="space-y-4">
+                <legend class="text-lg font-semibold text-stone-950">Coordonnées & livraison</legend>
+
+                <div class="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label for="firstName" class="block text-sm font-medium text-stone-700">
+                      Prénom *
+                    </label>
+                    <input
+                      id="firstName"
+                      type="text"
+                      [formField]="checkoutForm.customerFirstName"
+                      class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label for="lastName" class="block text-sm font-medium text-stone-700">
+                      Nom *
+                    </label>
+                    <input
+                      id="lastName"
+                      type="text"
+                      [formField]="checkoutForm.customerLastName"
+                      class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label for="email" class="block text-sm font-medium text-stone-700">
+                    Adresse e-mail *
+                  </label>
+                  <input
+                    id="email"
+                    type="email"
+                    [formField]="checkoutForm.customerEmail"
+                    class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label for="street" class="block text-sm font-medium text-stone-700">
+                    Adresse postale *
+                  </label>
+                  <input
+                    id="street"
+                    type="text"
+                    [formField]="checkoutForm.streetLine1"
+                    class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div class="grid gap-4 sm:grid-cols-3">
+                  <div>
+                    <label for="postcode" class="block text-sm font-medium text-stone-700">
+                      Code postal *
+                    </label>
+                    <input
+                      id="postcode"
+                      type="text"
+                      [formField]="checkoutForm.postcode"
+                      class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label for="city" class="block text-sm font-medium text-stone-700">
+                      Ville *
+                    </label>
+                    <input
+                      id="city"
+                      type="text"
+                      [formField]="checkoutForm.city"
+                      class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label for="country" class="block text-sm font-medium text-stone-700">
+                      Pays (ISO-2) *
+                    </label>
+                    <input
+                      id="country"
+                      type="text"
+                      [formField]="checkoutForm.countryCode"
+                      class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm uppercase"
+                    />
+                  </div>
+                </div>
+              </fieldset>
+
+              <fieldset class="space-y-4 border-t border-stone-200 pt-6">
+                <legend class="text-base font-semibold text-stone-950">
+                  Informations B2B (facultatif)
+                </legend>
+                <div class="grid gap-4 sm:grid-cols-3">
+                  <div>
+                    <label for="company" class="block text-sm font-medium text-stone-700">
+                      Raison sociale
+                    </label>
+                    <input
+                      id="company"
+                      type="text"
+                      [formField]="checkoutForm.buyerCompanyName"
+                      class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label for="siren" class="block text-sm font-medium text-stone-700">
+                      SIREN (9 chiffres)
+                    </label>
+                    <input
+                      id="siren"
+                      type="text"
+                      [formField]="checkoutForm.buyerSiren"
+                      class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label for="vatNumber" class="block text-sm font-medium text-stone-700">
+                      N° TVA intracommunautaire
+                    </label>
+                    <input
+                      id="vatNumber"
+                      type="text"
+                      [formField]="checkoutForm.buyerVatNumber"
+                      class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm uppercase"
+                    />
+                  </div>
+                </div>
+              </fieldset>
+
+              <fieldset class="space-y-3 border-t border-stone-200 pt-6">
+                <legend class="text-base font-semibold text-stone-950">Paiement</legend>
+                <div class="rounded-lg border border-stone-300 bg-stone-50 p-4 text-sm">
+                  <p class="font-semibold text-stone-900">Virement bancaire SEPA</p>
+                  <p class="mt-1 text-stone-600">
+                    Les coordonnées IBAN / BIC et la référence de virement s'afficheront dès la
+                    validation. La commande reste en attente jusqu'à confirmation manuelle des fonds.
+                  </p>
+                </div>
+
+                <label class="flex items-start gap-3 pt-2 text-sm text-stone-800">
+                  <input
+                    id="termsAccepted"
+                    type="checkbox"
+                    [formField]="checkoutForm.termsAccepted"
+                    class="mt-1 h-4 w-4 rounded border-stone-400"
+                  />
+                  <span>
+                    J'accepte expressément les Conditions Générales de Vente (version v1.0-fr) et
+                    je reconnais que la passation de cette commande implique une obligation de paiement.
+                  </span>
+                </label>
+              </fieldset>
+            </div>
+
+            <aside class="h-fit rounded-xl border border-stone-200 bg-white p-6">
+              <h2 class="text-lg font-semibold text-stone-950">Total à régler</h2>
+              <ul class="mt-4 space-y-2 text-sm text-stone-700">
+                @for (item of cart.items; track item.id) {
+                  <li class="flex justify-between gap-2">
+                    <span>{{ item.qty }} × {{ item.product_name }}</span>
+                    <span class="font-medium">
+                      {{ item.row_total_incl_tax.amount }} {{ cart.currency_code }}
+                    </span>
+                  </li>
+                }
+              </ul>
+
+              <dl class="mt-4 space-y-1.5 border-t border-stone-200 pt-4 text-sm">
+                <div class="flex justify-between text-stone-600">
+                  <dt>Total HT</dt>
+                  <dd>{{ cart.subtotal_excl_tax.amount }} {{ cart.currency_code }}</dd>
+                </div>
+                @if (!cart.is_vat_exempt) {
+                  <div class="flex justify-between text-stone-600">
+                    <dt>TVA</dt>
+                    <dd>{{ cart.tax_amount.amount }} {{ cart.currency_code }}</dd>
+                  </div>
+                }
+                <div class="flex justify-between pt-2 text-base font-bold text-stone-950">
+                  <dt>Total TTC</dt>
+                  <dd>{{ cart.grand_total_display }} {{ cart.currency_code }}</dd>
+                </div>
+              </dl>
+
+              <button
+                type="submit"
+                [disabled]="submitting() || checkoutForm().invalid() || !model().termsAccepted"
+                class="mt-6 w-full rounded-lg bg-stone-950 px-4 py-3 text-sm font-semibold text-white hover:bg-stone-800 disabled:cursor-not-allowed disabled:bg-stone-400"
+              >
+                Commande avec obligation de paiement
+              </button>
+            </aside>
+          </form>
+        }
+      }
+    </section>
+  `,
+})
+export class CheckoutPageComponent implements OnInit {
+  protected readonly cartState = inject(CartStateService);
+  private readonly router = inject(Router);
+
+  protected readonly submitting = signal(false);
+  protected readonly errorMsg = signal<string | null>(null);
+
+  protected readonly model = signal<CheckoutFormModel>({
+    customerEmail: '',
+    customerFirstName: '',
+    customerLastName: '',
+    streetLine1: '',
+    city: '',
+    postcode: '',
+    countryCode: 'FR',
+    buyerCompanyName: '',
+    buyerSiren: '',
+    buyerVatNumber: '',
+    termsAccepted: false,
+  });
+
+  protected readonly checkoutForm = form(
+    this.model,
+    (schemaPath) => {
+      required(schemaPath.customerFirstName);
+      required(schemaPath.customerLastName);
+      required(schemaPath.customerEmail);
+      email(schemaPath.customerEmail);
+      required(schemaPath.streetLine1);
+      required(schemaPath.postcode);
+      required(schemaPath.city);
+      required(schemaPath.countryCode);
+      maxLength(schemaPath.countryCode, 2);
+      pattern(schemaPath.countryCode, /^[A-Za-z]{2}$/);
+      maxLength(schemaPath.buyerSiren, 9);
+    },
+    {
+      submission: {
+        action: async () => {
+          await this.submitOrder();
+        },
+      },
+    },
+  );
+
+  ngOnInit(): void {
+    if (!this.cartState.cart()) {
+      void this.cartState.loadCart().catch(() => {
+        this.errorMsg.set('Impossible de charger votre panier.');
+      });
+    }
+  }
+
+  private async submitOrder(): Promise<void> {
+    const cart = this.cartState.cart();
+    const values = this.model();
+    if (!cart || !values.termsAccepted) {
+      return;
+    }
+
+    this.submitting.set(true);
+    this.errorMsg.set(null);
+
+    const address = {
+      first_name: values.customerFirstName.trim(),
+      last_name: values.customerLastName.trim(),
+      company: values.buyerCompanyName.trim() || undefined,
+      street_line1: values.streetLine1.trim(),
+      city: values.city.trim(),
+      postcode: values.postcode.trim(),
+      country_code: values.countryCode.trim().toUpperCase(),
+    };
+
+    try {
+      await this.cartState.placeOrder({
+        customer_email: values.customerEmail.trim(),
+        customer_first_name: values.customerFirstName.trim(),
+        customer_last_name: values.customerLastName.trim(),
+        billing_address: address,
+        shipping_address: address,
+        buyer_company_name: values.buyerCompanyName.trim() || undefined,
+        buyer_siren: values.buyerSiren.trim() || undefined,
+        buyer_vat_number: values.buyerVatNumber.trim() || undefined,
+        payment_provider_code: 'bank_transfer',
+        terms_accepted: true,
+        terms_version: 'v1.0-fr',
+        expected_grand_total: {
+          amount: cart.grand_total_display,
+          currency: cart.currency_code,
+        },
+      });
+      await this.router.navigate(['/order-confirmation']);
+    } catch (err) {
+      if (err instanceof HttpErrorResponse && err.status === 409) {
+        const problemType: string | undefined = err.error?.type;
+        if (problemType === 'urn:cuppedo:error:price_changed') {
+          await this.cartState.loadCart();
+          this.errorMsg.set(
+            'Le montant du panier a évolué. Le récapitulatif a été actualisé ; veuillez vérifier puis confirmer à nouveau.',
+          );
+        } else if (problemType === 'urn:cuppedo:error:out_of_stock') {
+          this.errorMsg.set('Stock insuffisant pour un ou plusieurs articles de votre panier.');
+        } else {
+          this.errorMsg.set(err.error?.detail ?? 'Conflit lors de la validation de la commande.');
+        }
+      } else {
+        this.errorMsg.set('Erreur lors de la validation de la commande. Veuillez réessayer.');
+      }
+    } finally {
+      this.submitting.set(false);
+    }
+  }
+}

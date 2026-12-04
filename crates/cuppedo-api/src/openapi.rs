@@ -1,27 +1,55 @@
 use cuppedo_types::{
-    ConfigFieldSchema, ConfigFieldType, ConfigSectionSchema, ConfigSelectOption, CuppedoError,
-    CurrencyCode, Money, ProblemDetails, Scope, ScopeLevel,
+    Address, ConfigFieldSchema, ConfigFieldType, ConfigSectionSchema, ConfigSelectOption,
+    CuppedoError, CurrencyCode, FulfillmentStatus, Money, OrderPaymentStatus, OrderStatus,
+    PaymentStatus, ProblemDetails, Scope, ScopeLevel, VatCategoryCode,
 };
 use utoipa::OpenApi;
 
+use crate::admin;
+use crate::dto::{
+    AddCartItemRequestDto, AdminOrderDetailDto, AdminOrderItemDto, AdminOrderListResponseDto,
+    AdminOrderPaymentDto, AdminOrderStatusHistoryDto, AdminOrderSummaryDto,
+    BankTransferInstructionsDto, CancelOrderRequestDto, CartDto, CartItemDto, CartResponseDto,
+    ConfirmBankTransferRequestDto, PlaceOrderRequestDto, PlaceOrderResponseDto,
+    ResolveRouteResponseDto, StorefrontBootstrapDto, StorefrontProductDetailDto,
+    StorefrontProductSummaryDto, TaxBreakdownEntryDto, UpdateCartItemRequestDto,
+};
 use crate::health::{self, HealthResponse};
+use crate::storefront;
 
 /// Cuppedo OpenAPI 3.1 specification generated at compile time via `utoipa` 6.
 #[derive(OpenApi)]
 #[openapi(
     info(
         title = "Cuppedo API",
-        description = "Cuppedo open-source e-commerce engine REST API (Sprint 0 foundation).",
+        description = "Cuppedo open-source e-commerce engine REST API (Sprint 1 end-to-end vertical slice).",
         license(name = "MIT OR Apache-2.0")
     ),
     paths(
         health::get_health,
+        storefront::get_bootstrap,
+        storefront::resolve_path,
+        storefront::get_cart,
+        storefront::post_cart_item,
+        storefront::patch_cart_item,
+        storefront::delete_cart_item,
+        storefront::post_place_order,
+        admin::list_orders,
+        admin::get_order,
+        admin::post_confirm_bank_transfer,
+        admin::post_cancel_order,
     ),
     components(
         schemas(
             HealthResponse,
             Money,
             CurrencyCode,
+            Address,
+            OrderStatus,
+            PaymentStatus,
+            FulfillmentStatus,
+            OrderPaymentStatus,
+            VatCategoryCode,
             ProblemDetails,
             Scope,
             ScopeLevel,
@@ -29,10 +57,33 @@ use crate::health::{self, HealthResponse};
             ConfigFieldSchema,
             ConfigFieldType,
             ConfigSelectOption,
+            StorefrontBootstrapDto,
+            StorefrontProductSummaryDto,
+            StorefrontProductDetailDto,
+            ResolveRouteResponseDto,
+            TaxBreakdownEntryDto,
+            CartItemDto,
+            CartDto,
+            CartResponseDto,
+            AddCartItemRequestDto,
+            UpdateCartItemRequestDto,
+            PlaceOrderRequestDto,
+            BankTransferInstructionsDto,
+            PlaceOrderResponseDto,
+            AdminOrderSummaryDto,
+            AdminOrderListResponseDto,
+            AdminOrderItemDto,
+            AdminOrderPaymentDto,
+            AdminOrderStatusHistoryDto,
+            AdminOrderDetailDto,
+            ConfirmBankTransferRequestDto,
+            CancelOrderRequestDto,
         )
     ),
     tags(
-        (name = "system", description = "Liveness, readiness, and service diagnostics")
+        (name = "system", description = "Liveness, readiness, and service diagnostics"),
+        (name = "storefront", description = "Cookieless storefront discovery, guest cart, and Bank Transfer checkout"),
+        (name = "admin", description = "Back-office order management (loopback-only in Sprint 1)")
     )
 )]
 pub struct ApiDoc;
@@ -51,7 +102,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn openapi_declares_money_amount_strictly_as_string_and_exposes_health() {
+    fn openapi_declares_money_amount_strictly_as_string_and_exposes_sprint1_paths() {
         let json_str = openapi_json().expect("openapi_json must succeed");
         let doc: serde_json::Value = serde_json::from_str(&json_str).expect("valid JSON");
 
@@ -60,6 +111,17 @@ mod tests {
             serde_json::json!(env!("CARGO_PKG_VERSION"))
         );
         assert!(doc["paths"]["/health"]["get"].is_object());
+        assert!(doc["paths"]["/api/store/v1/bootstrap"]["get"].is_object());
+        assert!(doc["paths"]["/api/store/v1/resolve"]["get"].is_object());
+        assert!(doc["paths"]["/api/store/v1/cart"]["get"].is_object());
+        assert!(doc["paths"]["/api/store/v1/cart/items"]["post"].is_object());
+        assert!(doc["paths"]["/api/store/v1/checkout/place-order"]["post"].is_object());
+        assert!(doc["paths"]["/api/admin/v1/orders"]["get"].is_object());
+        assert!(doc["paths"]["/api/admin/v1/orders/{id}"]["get"].is_object());
+        assert!(
+            doc["paths"]["/api/admin/v1/orders/{id}/confirm-bank-transfer"]["post"].is_object()
+        );
+        assert!(doc["paths"]["/api/admin/v1/orders/{id}/cancel"]["post"].is_object());
         assert_eq!(
             doc["components"]["schemas"]["Money"]["properties"]["amount"]["type"],
             serde_json::json!("string")

@@ -1,0 +1,307 @@
+//! Storefront HTTP API handlers (`/api/store/v1/*`).
+//!
+//! CRITICAL SSR REQUIREMENT (`docs/03-technical-architecture.md §1`):
+//! `GET /api/store/v1/bootstrap` and `GET /api/store/v1/resolve` MUST remain strictly cookieless
+//! and MUST NEVER emit `Cache-Control: no-store`, `Cache-Control: private`, or `Set-Cookie`.
+
+use std::collections::BTreeMap;
+use std::str::FromStr;
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use cuppedo_core::{
+    PlaceOrderInput, add_cart_item, get_or_create_guest_cart, get_storefront_bootstrap,
+    place_order, remove_cart_item, resolve_storefront_path, update_cart_item,
+};
+use cuppedo_types::{CuppedoError, ProblemDetails};
+use rust_decimal::Decimal;
+use serde::Deserialize;
+use utoipa::IntoParams;
+use uuid::Uuid;
+
+use crate::dto::{
+    AddCartItemRequestDto, CartResponseDto, PlaceOrderRequestDto, PlaceOrderResponseDto,
+    ResolveRouteResponseDto, StorefrontBootstrapDto, UpdateCartItemRequestDto,
+};
+use crate::{ApiError, AppState};
+
+/// Header name carrying the opaque guest cart token on transactional cart & checkout endpoints.
+pub const CART_TOKEN_HEADER: &str = "x-cart-token";
+
+#[derive(Debug, Deserialize, IntoParams)]
+pub struct StoreQuery {
+    /// Optional store code override (defaults to the active default store).
+    pub store: Option<String>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+pub struct ResolveQuery {
+    /// Storefront path to resolve (e.g. `hoodie-essentiel-cuppedo-noir`).
+    pub path: String,
+    /// Optional store code override.
+    pub store: Option<String>,
+}
+
+fn extract_cart_token(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(CART_TOKEN_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn require_cart_token(headers: &HeaderMap) -> Result<&str, ApiError> {
+    extract_cart_token(headers).ok_or_else(|| {
+        let mut fields = BTreeMap::new();
+        fields.insert(
+            CART_TOKEN_HEADER.to_owned(),
+            vec!["missing X-Cart-Token header".to_owned()],
+        );
+        ApiError::from(CuppedoError::Validation {
+            code: "missing_cart_token".to_owned(),
+            message: "X-Cart-Token header is required".to_owned(),
+            fields,
+        })
+    })
+}
+
+fn parse_qty(raw: &str) -> Result<Decimal, ApiError> {
+    Decimal::from_str(raw.trim()).map_err(|_| {
+        let mut fields = BTreeMap::new();
+        fields.insert(
+            "qty".to_owned(),
+            vec!["must be a valid decimal number string".to_owned()],
+        );
+        ApiError::from(CuppedoError::Validation {
+            code: "validation_failed".to_owned(),
+            message: "invalid quantity format".to_owned(),
+            fields,
+        })
+    })
+}
+
+fn public_cacheable_json<T: serde::Serialize>(payload: T) -> Response {
+    let mut resp = (StatusCode::OK, Json(payload)).into_response();
+    // Explicitly public cacheable (NEVER no-store, private, or Set-Cookie) for Angular v22 SSR Transfer Cache.
+    resp.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=60"),
+    );
+    resp
+}
+
+/// Cookieless storefront bootstrap returning store metadata and featured active products.
+#[utoipa::path(
+    get,
+    path = "/api/store/v1/bootstrap",
+    operation_id = "getStorefrontBootstrap",
+    tag = "storefront",
+    params(StoreQuery),
+    responses(
+        (status = 200, description = "Storefront bootstrap metadata", body = StorefrontBootstrapDto),
+        (status = 404, description = "Store not found", body = ProblemDetails, content_type = "application/problem+json"),
+    )
+)]
+pub async fn get_bootstrap(
+    State(state): State<AppState>,
+    Query(query): Query<StoreQuery>,
+) -> Result<Response, ApiError> {
+    let bootstrap = get_storefront_bootstrap(&state.db, query.store.as_deref())
+        .await
+        .map_err(|err| ApiError::from(err).with_instance("/api/store/v1/bootstrap"))?;
+    let dto = StorefrontBootstrapDto::from_core(bootstrap, state.demo_mode);
+    Ok(public_cacheable_json(dto))
+}
+
+/// Cookieless storefront route resolver backed by `route_aliases`.
+#[utoipa::path(
+    get,
+    path = "/api/store/v1/resolve",
+    operation_id = "resolveStorefrontPath",
+    tag = "storefront",
+    params(ResolveQuery),
+    responses(
+        (status = 200, description = "Resolved product or redirect target", body = ResolveRouteResponseDto),
+        (status = 404, description = "Route not found", body = ProblemDetails, content_type = "application/problem+json"),
+    )
+)]
+pub async fn resolve_path(
+    State(state): State<AppState>,
+    Query(query): Query<ResolveQuery>,
+) -> Result<Response, ApiError> {
+    let resolved = resolve_storefront_path(&state.db, &query.path, query.store.as_deref())
+        .await
+        .map_err(|err| ApiError::from(err).with_instance("/api/store/v1/resolve"))?;
+    let dto = ResolveRouteResponseDto::from(resolved);
+    Ok(public_cacheable_json(dto))
+}
+
+/// Retrieve (or initialize) the current guest cart with full EN 16931 recalculated totals.
+#[utoipa::path(
+    get,
+    path = "/api/store/v1/cart",
+    operation_id = "getCart",
+    tag = "storefront",
+    params(StoreQuery),
+    responses(
+        (status = 200, description = "Active recalculated guest cart", body = CartResponseDto),
+    )
+)]
+pub async fn get_cart(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<StoreQuery>,
+) -> Result<Json<CartResponseDto>, ApiError> {
+    let token = extract_cart_token(&headers);
+    let cart = get_or_create_guest_cart(&state.db, token, query.store.as_deref())
+        .await
+        .map_err(|err| ApiError::from(err).with_instance("/api/store/v1/cart"))?;
+    Ok(Json(cart.into()))
+}
+
+/// Add a product to the guest cart (deduplicated via SHA-256 `custom_options_hash`) and return the full recalculated cart.
+#[utoipa::path(
+    post,
+    path = "/api/store/v1/cart/items",
+    operation_id = "addCartItem",
+    tag = "storefront",
+    request_body = AddCartItemRequestDto,
+    responses(
+        (status = 200, description = "Updated recalculated guest cart", body = CartResponseDto),
+        (status = 404, description = "Product not found", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation error", body = ProblemDetails, content_type = "application/problem+json"),
+    )
+)]
+pub async fn post_cart_item(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<AddCartItemRequestDto>,
+) -> Result<Json<CartResponseDto>, ApiError> {
+    let qty = parse_qty(&body.qty)?;
+    let custom_options = body
+        .custom_options
+        .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()));
+    let token = extract_cart_token(&headers);
+
+    let cart = add_cart_item(
+        &state.db,
+        token,
+        body.store_code.as_deref(),
+        body.product_id,
+        qty,
+        custom_options,
+    )
+    .await
+    .map_err(|err| ApiError::from(err).with_instance("/api/store/v1/cart/items"))?;
+
+    Ok(Json(cart.into()))
+}
+
+/// Update quantity of an existing cart line and return the full recalculated cart.
+#[utoipa::path(
+    patch,
+    path = "/api/store/v1/cart/items/{item_id}",
+    operation_id = "updateCartItem",
+    tag = "storefront",
+    params(
+        ("item_id" = Uuid, Path, description = "Cart item identifier")
+    ),
+    request_body = UpdateCartItemRequestDto,
+    responses(
+        (status = 200, description = "Updated recalculated guest cart", body = CartResponseDto),
+        (status = 404, description = "Cart or item not found", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation error", body = ProblemDetails, content_type = "application/problem+json"),
+    )
+)]
+pub async fn patch_cart_item(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(item_id): Path<Uuid>,
+    Json(body): Json<UpdateCartItemRequestDto>,
+) -> Result<Json<CartResponseDto>, ApiError> {
+    let token = require_cart_token(&headers)?;
+    let qty = parse_qty(&body.qty)?;
+
+    let cart = update_cart_item(&state.db, token, item_id, qty)
+        .await
+        .map_err(|err| {
+            ApiError::from(err).with_instance(format!("/api/store/v1/cart/items/{item_id}"))
+        })?;
+
+    Ok(Json(cart.into()))
+}
+
+/// Remove an item from the guest cart and return the full recalculated cart.
+#[utoipa::path(
+    delete,
+    path = "/api/store/v1/cart/items/{item_id}",
+    operation_id = "removeCartItem",
+    tag = "storefront",
+    params(
+        ("item_id" = Uuid, Path, description = "Cart item identifier")
+    ),
+    responses(
+        (status = 200, description = "Updated recalculated guest cart", body = CartResponseDto),
+        (status = 404, description = "Cart or item not found", body = ProblemDetails, content_type = "application/problem+json"),
+    )
+)]
+pub async fn delete_cart_item(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(item_id): Path<Uuid>,
+) -> Result<Json<CartResponseDto>, ApiError> {
+    let token = require_cart_token(&headers)?;
+
+    let cart = remove_cart_item(&state.db, token, item_id)
+        .await
+        .map_err(|err| {
+            ApiError::from(err).with_instance(format!("/api/store/v1/cart/items/{item_id}"))
+        })?;
+
+    Ok(Json(cart.into()))
+}
+
+/// Execute FK-safe 3-phase `PlaceOrder` for Bank Transfer checkout.
+#[utoipa::path(
+    post,
+    path = "/api/store/v1/checkout/place-order",
+    operation_id = "placeOrder",
+    tag = "storefront",
+    request_body = PlaceOrderRequestDto,
+    responses(
+        (status = 201, description = "Order placed (pending payment)", body = PlaceOrderResponseDto),
+        (status = 409, description = "Price changed, out of stock, or cart already converted", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation error", body = ProblemDetails, content_type = "application/problem+json"),
+    )
+)]
+pub async fn post_place_order(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<PlaceOrderRequestDto>,
+) -> Result<(StatusCode, Json<PlaceOrderResponseDto>), ApiError> {
+    let token = require_cart_token(&headers)?;
+
+    let input = PlaceOrderInput {
+        cart_token: token.to_owned(),
+        customer_email: body.customer_email,
+        customer_first_name: body.customer_first_name,
+        customer_last_name: body.customer_last_name,
+        billing_address: body.billing_address,
+        shipping_address: body.shipping_address,
+        buyer_company_name: body.buyer_company_name,
+        buyer_siren: body.buyer_siren,
+        buyer_vat_number: body.buyer_vat_number,
+        payment_provider_code: body.payment_provider_code,
+        terms_accepted: body.terms_accepted,
+        terms_version: body.terms_version,
+        expected_grand_total: body.expected_grand_total,
+    };
+
+    let output = place_order(&state.db, &input, state.payment_provider.as_ref())
+        .await
+        .map_err(|err| ApiError::from(err).with_instance("/api/store/v1/checkout/place-order"))?;
+
+    Ok((StatusCode::CREATED, Json(output.into())))
+}

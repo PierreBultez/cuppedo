@@ -857,23 +857,11 @@ async fn demo_install_succeeds_on_empty_db_and_refuses_non_empty_db(pool: PgPool
     let report = install_demo_data(&pool)
         .await
         .expect("demo install must succeed on an empty database");
-    assert_eq!(report.demo_stage, "sprint0_skeleton");
+    assert_eq!(report.demo_stage, "sprint1_vertical_slice");
+    assert_eq!(report.demo_product_sku, cuppedo_core::DEMO_PRODUCT_SKU);
+    assert_eq!(report.demo_product_path, cuppedo_core::DEMO_PRODUCT_SLUG);
 
-    let product_tax_class_id: Uuid =
-        sqlx::query_scalar("SELECT id FROM tax_classes WHERE code = 'product_standard'")
-            .fetch_one(&pool)
-            .await
-            .expect("tax class");
-
-    sqlx::query(
-        "INSERT INTO products (sku, attribute_set_id, tax_class_id, status) VALUES ('PROD-001', $1, $2, 'draft')",
-    )
-    .bind(report.baseline.default_attribute_set_id)
-    .bind(product_tax_class_id)
-    .execute(&pool)
-    .await
-    .expect("insert product");
-
+    // Calling demo install a second time MUST fail because the demo product now exists.
     let second = install_demo_data(&pool).await;
     assert!(
         second.is_err(),

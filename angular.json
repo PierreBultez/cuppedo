@@ -1,0 +1,119 @@
+{
+  "$schema": "./node_modules/@angular/cli/lib/config/schema.json",
+  "version": 1,
+  "cli": {
+    "analytics": false
+  },
+  "newProjectRoot": "apps",
+  "projects": {
+    "storefront-angular": {
+      "projectType": "application",
+      "root": "apps/storefront-angular",
+      "sourceRoot": "apps/storefront-angular/src",
+      "prefix": "cup",
+      "architect": {
+        "build": {
+          "builder": "@angular/build:application",
+          "options": {
+            "outputPath": "dist/storefront-angular",
+            "index": "apps/storefront-angular/src/index.html",
+            "browser": "apps/storefront-angular/src/main.ts",
+            "server": "apps/storefront-angular/src/main.server.ts",
+            "outputMode": "server",
+            "ssr": {
+              "entry": "apps/storefront-angular/src/server.ts"
+            },
+            "security": {
+              "allowedHosts": ["localhost", "127.0.0.1", "[::1]"]
+            },
+            "tsConfig": "apps/storefront-angular/tsconfig.app.json",
+            "styles": ["apps/storefront-angular/src/styles.css"]
+          },
+          "configurations": {
+            "production": {
+              "outputHashing": "all"
+            },
+            "development": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve": {
+          "builder": "@angular/build:dev-server",
+          "configurations": {
+            "production": {
+              "buildTarget": "storefront-angular:build:production"
+            },
+            "development": {
+              "buildTarget": "storefront-angular:build:development"
+            }
+          },
+          "defaultConfiguration": "development"
+        },
+        "test": {
+          "builder": "@angular/build:unit-test",
+          "options": {
+            "tsConfig": "apps/storefront-angular/tsconfig.spec.json",
+            "buildTarget": "storefront-angular:build:development",
+            "runner": "vitest"
+          }
+        }
+      }
+    },
+    "admin": {
+      "projectType": "application",
+      "root": "apps/admin",
+      "sourceRoot": "apps/admin/src",
+      "prefix": "cup-admin",
+      "architect": {
+        "build": {
+          "builder": "@angular/build:application",
+          "options": {
+            "outputPath": "dist/admin",
+            "index": "apps/admin/src/index.html",
+            "browser": "apps/admin/src/main.ts",
+            "tsConfig": "apps/admin/tsconfig.app.json",
+            "styles": [
+              "@angular/material/prebuilt-themes/azure-blue.css",
+              "apps/admin/src/styles.css"
+            ]
+          },
+          "configurations": {
+            "production": {
+              "outputHashing": "all"
+            },
+            "development": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve": {
+          "builder": "@angular/build:dev-server",
+          "configurations": {
+            "production": {
+              "buildTarget": "admin:build:production"
+            },
+            "development": {
+              "buildTarget": "admin:build:development"
+            }
+          },
+          "defaultConfiguration": "development"
+        },
+        "test": {
+          "builder": "@angular/build:unit-test",
+          "options": {
+            "tsConfig": "apps/admin/tsconfig.spec.json",
+            "buildTarget": "admin:build:development",
+            "runner": "vitest"
+          }
+        }
+      }
+    }
+  }
+}

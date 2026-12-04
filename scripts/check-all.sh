@@ -3,15 +3,13 @@ set -euo pipefail
 
 # Cuppedo Local Definition-of-Done Verification Script (100% Native, Zero Docker)
 
-echo "==> 1. Verifying zero-Axum crate boundaries (cuppedo-ext, cuppedo-core)"
-if cargo tree -p cuppedo-ext | grep -q "axum"; then
-  echo "ERROR: cuppedo-ext must NEVER depend on axum" >&2
-  exit 1
-fi
-if cargo tree -p cuppedo-core | grep -q "axum"; then
-  echo "ERROR: cuppedo-core must NEVER depend on axum" >&2
-  exit 1
-fi
+echo "==> 1. Verifying zero-Axum crate boundaries (cuppedo-ext, cuppedo-core, cuppedo-payment-bank-transfer)"
+for crate in cuppedo-ext cuppedo-core cuppedo-payment-bank-transfer; do
+  if cargo tree -p "${crate}" | grep -q "axum"; then
+    echo "ERROR: ${crate} must NEVER depend on axum" >&2
+    exit 1
+  fi
+done
 
 echo "==> 2. Guarding against raw precision format specifiers ({:.N}, {name:.N}, {0:.N} truncation trap)"
 if grep -rnE '\{[^}]*:[^}]*\.[0-9]+[^}]*\}' crates/*/src/ | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//'; then
@@ -48,7 +46,16 @@ npm run sdk:generate
 echo "==> 8. Auditing npm licenses (runtime vs dev/build)"
 npm run audit:licenses
 
-echo "==> 9. Compiling SDK packages strictly under TypeScript ~6.0"
+echo "==> 9. Compiling SDK packages strictly under TypeScript ~6.0 (incl. Angular Ivy partial AOT)"
 npm run sdk:build
+
+echo "==> 10. Running Angular v22 Vitest unit tests (storefront-angular & admin)"
+npm run test:apps
+
+echo "==> 11. Building Angular v22 production bundles (SSR storefront & Material admin)"
+npm run build:apps
+
+echo "==> 12. Running automated SSR hydration smoke test (allowedHosts + HTTP_TRANSFER_CACHE_ORIGIN_MAP)"
+npm run test:ssr-smoke
 
 echo "ALL DEFINITION-OF-DONE CHECKS PASSED."

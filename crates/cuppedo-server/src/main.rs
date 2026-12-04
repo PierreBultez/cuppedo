@@ -2,8 +2,10 @@
 
 use std::net::SocketAddr;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use cuppedo_api::AppState;
+use cuppedo_payment_bank_transfer::{BankTransferConfig, BankTransferProvider};
 use cuppedo_types::CuppedoError;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
@@ -39,6 +41,36 @@ fn init_tracing() {
     }
 }
 
+fn load_bank_transfer_provider() -> Result<Arc<BankTransferProvider>, CuppedoError> {
+    let mut cfg = BankTransferConfig::default();
+    if let Ok(v) = std::env::var("CUPPEDO_BANK_TRANSFER_ACCOUNT_HOLDER")
+        && !v.trim().is_empty()
+    {
+        cfg.account_holder = v;
+    }
+    if let Ok(v) = std::env::var("CUPPEDO_BANK_TRANSFER_BANK_NAME")
+        && !v.trim().is_empty()
+    {
+        cfg.bank_name = v;
+    }
+    if let Ok(v) = std::env::var("CUPPEDO_BANK_TRANSFER_IBAN")
+        && !v.trim().is_empty()
+    {
+        cfg.iban = v;
+    }
+    if let Ok(v) = std::env::var("CUPPEDO_BANK_TRANSFER_BIC")
+        && !v.trim().is_empty()
+    {
+        cfg.bic = v;
+    }
+    if let Ok(v) = std::env::var("CUPPEDO_BANK_TRANSFER_EXPIRATION_DAYS")
+        && let Ok(days) = v.trim().parse::<i64>()
+    {
+        cfg.expiration_days = days;
+    }
+    Ok(Arc::new(BankTransferProvider::new(cfg)?))
+}
+
 async fn serve() -> Result<(), CuppedoError> {
     let database_url = std::env::var("DATABASE_URL").map_err(|_| CuppedoError::Validation {
         code: "missing_database_url".to_owned(),
@@ -58,8 +90,9 @@ async fn serve() -> Result<(), CuppedoError> {
         .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
         .unwrap_or(false);
 
+    let bank_transfer = load_bank_transfer_provider()?;
     let pool = cuppedo_core::connect_pool(&database_url, 16).await?;
-    let state = AppState::new(pool, demo_mode);
+    let state = AppState::with_payment_provider(pool, demo_mode, bank_transfer);
     let app = cuppedo_api::build_router(state);
 
     let listener = TcpListener::bind(bind_addr)
@@ -68,14 +101,21 @@ async fn serve() -> Result<(), CuppedoError> {
             message: format!("failed to bind {bind_addr}: {err}"),
         })?;
 
-    tracing::info!(%bind_addr, demo_mode, "cuppedo-server listening");
+    tracing::info!(
+        %bind_addr,
+        demo_mode,
+        "cuppedo-server listening (Sprint 1: /api/admin/v1 restricted to loopback peers)"
+    );
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .map_err(|err| CuppedoError::Internal {
-            message: format!("server error: {err}"),
-        })?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .map_err(|err| CuppedoError::Internal {
+        message: format!("server error: {err}"),
+    })?;
 
     Ok(())
 }

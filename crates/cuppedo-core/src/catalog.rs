@@ -1,0 +1,505 @@
+//! Storefront catalog read services (`GET /api/store/v1/bootstrap` & `GET /api/store/v1/resolve`).
+//!
+//! All queries are strictly read-only and stateless (cookieless) so Angular v22 SSR
+//! `HTTP_TRANSFER_CACHE_ORIGIN_MAP` reuses responses without duplicate client calls.
+
+use cuppedo_types::{CuppedoError, CurrencyCode, Money, round_currency};
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+/// Public store & channel metadata returned by `GET /api/store/v1/bootstrap`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorefrontBootstrap {
+    pub store_id: Uuid,
+    pub store_code: String,
+    pub store_name: String,
+    pub locale: String,
+    pub channel_id: Uuid,
+    pub channel_code: String,
+    pub currency_code: CurrencyCode,
+    pub currency_symbol: String,
+    pub currency_minor_units: u32,
+    pub default_country: String,
+    pub default_tax_included: bool,
+    pub legal_entity_name: String,
+    pub is_vat_exempt: bool,
+    pub vat_exemption_mention: Option<String>,
+    pub featured_products: Vec<StorefrontProductSummary>,
+}
+
+/// Compact product card surfaced on the home/bootstrap payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorefrontProductSummary {
+    pub id: Uuid,
+    pub sku: String,
+    pub name: String,
+    pub slug: String,
+    pub path: String,
+    pub short_description: Option<String>,
+    pub price: Money,
+    pub price_display: String,
+    pub tax_included: bool,
+    pub in_stock: bool,
+}
+
+/// Full product details returned when `/resolve?path=...` hits an active product.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorefrontProductDetail {
+    pub id: Uuid,
+    pub sku: String,
+    pub product_type: String,
+    pub name: String,
+    pub slug: String,
+    pub path: String,
+    pub short_description: Option<String>,
+    pub description: Option<String>,
+    pub meta_title: Option<String>,
+    pub meta_description: Option<String>,
+    pub price: Money,
+    pub price_display: String,
+    pub tax_included: bool,
+    pub tax_rate_percent: String,
+    pub in_stock: bool,
+    pub available_qty: String,
+    pub manage_stock: bool,
+    pub allow_backorder: bool,
+    pub weight_grams: Option<i32>,
+    pub unit_measure: Option<String>,
+    pub unit_quantity: Option<String>,
+    pub is_withdrawal_excluded: bool,
+    pub withdrawal_exclusion_reason: Option<String>,
+    pub gpsr_manufacturer: Option<serde_json::Value>,
+    pub gpsr_eu_responsible: Option<serde_json::Value>,
+    pub gpsr_safety_warnings_i18n: Option<serde_json::Value>,
+}
+
+/// Outcome of resolving a normalized storefront path via `route_aliases`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ResolvedStorefrontRoute {
+    Product {
+        http_status: u16,
+        canonical_path: String,
+        product: Box<StorefrontProductDetail>,
+    },
+    Redirect {
+        http_status: u16,
+        redirect_to: String,
+    },
+}
+
+/// Normalize a storefront path by trimming whitespace and leading/trailing slashes.
+#[must_use]
+pub fn normalize_route_path(raw: &str) -> String {
+    raw.trim().trim_matches('/').to_owned()
+}
+
+/// Resolve an active store by optional code (falling back to the default active store).
+pub(crate) async fn resolve_active_store(
+    pool: &PgPool,
+    store_code: Option<&str>,
+) -> Result<ActiveStoreRow, CuppedoError> {
+    let row = if let Some(code) = store_code.map(str::trim).filter(|s| !s.is_empty()) {
+        sqlx::query_as!(
+            ActiveStoreRow,
+            r#"
+            SELECT
+                s.id AS store_id,
+                s.code AS store_code,
+                s.name AS store_name,
+                s.locale AS locale,
+                c.id AS channel_id,
+                c.code AS channel_code,
+                c.base_currency AS currency_code,
+                cur.symbol AS currency_symbol,
+                cur.minor_units AS currency_minor_units,
+                c.default_country AS default_country,
+                c.default_tax_included AS default_tax_included,
+                le.legal_name AS legal_entity_name,
+                le.is_vat_exempt AS is_vat_exempt,
+                le.vat_exemption_mention AS vat_exemption_mention
+            FROM stores s
+            JOIN channels c ON c.id = s.channel_id
+            JOIN currencies cur ON cur.code = c.base_currency
+            JOIN legal_entities le ON le.id = c.legal_entity_id
+            WHERE s.code = $1 AND s.is_active = TRUE AND c.is_active = TRUE
+            "#,
+            code,
+        )
+        .fetch_optional(pool)
+        .await
+        .map_err(db_err)?
+    } else {
+        sqlx::query_as!(
+            ActiveStoreRow,
+            r#"
+            SELECT
+                s.id AS store_id,
+                s.code AS store_code,
+                s.name AS store_name,
+                s.locale AS locale,
+                c.id AS channel_id,
+                c.code AS channel_code,
+                c.base_currency AS currency_code,
+                cur.symbol AS currency_symbol,
+                cur.minor_units AS currency_minor_units,
+                c.default_country AS default_country,
+                c.default_tax_included AS default_tax_included,
+                le.legal_name AS legal_entity_name,
+                le.is_vat_exempt AS is_vat_exempt,
+                le.vat_exemption_mention AS vat_exemption_mention
+            FROM stores s
+            JOIN channels c ON c.id = s.channel_id
+            JOIN currencies cur ON cur.code = c.base_currency
+            JOIN legal_entities le ON le.id = c.legal_entity_id
+            WHERE s.is_active = TRUE AND c.is_active = TRUE
+            ORDER BY s.is_default DESC, s.created_at ASC
+            LIMIT 1
+            "#,
+        )
+        .fetch_optional(pool)
+        .await
+        .map_err(db_err)?
+    };
+
+    row.ok_or_else(|| CuppedoError::NotFound {
+        resource: "store".to_owned(),
+    })
+}
+
+pub(crate) struct ActiveStoreRow {
+    pub store_id: Uuid,
+    pub store_code: String,
+    pub store_name: String,
+    pub locale: String,
+    pub channel_id: Uuid,
+    pub channel_code: String,
+    pub currency_code: String,
+    pub currency_symbol: String,
+    pub currency_minor_units: i16,
+    pub default_country: String,
+    pub default_tax_included: bool,
+    pub legal_entity_name: String,
+    pub is_vat_exempt: bool,
+    pub vat_exemption_mention: Option<String>,
+}
+
+/// Fetch storefront bootstrap metadata and active featured products (strictly cookieless).
+pub async fn get_storefront_bootstrap(
+    pool: &PgPool,
+    store_code: Option<&str>,
+) -> Result<StorefrontBootstrap, CuppedoError> {
+    let store = resolve_active_store(pool, store_code).await?;
+    let currency = parse_currency(&store.currency_code)?;
+    let minor_units = store.currency_minor_units as u32;
+
+    let product_rows = sqlx::query!(
+        r#"
+        SELECT
+            p.id,
+            p.sku,
+            pt.name,
+            pt.slug,
+            pt.short_description,
+            COALESCE(ra.path, pt.slug) AS "path!",
+            pp.price,
+            pp.tax_included,
+            inv.quantity AS "quantity?",
+            inv.reserved_qty AS "reserved_qty?",
+            inv.manage_stock AS "manage_stock?",
+            inv.allow_backorder AS "allow_backorder?"
+        FROM products p
+        JOIN product_channels pc
+          ON pc.product_id = p.id
+         AND pc.channel_id = $1
+         AND pc.is_enabled = TRUE
+        JOIN product_translations pt
+          ON pt.product_id = p.id
+         AND pt.store_id = $2
+        JOIN LATERAL (
+            SELECT price, tax_included
+            FROM product_prices
+            WHERE product_id = p.id
+              AND channel_id = $1
+              AND customer_group_id IS NULL
+              AND currency_code = $3
+              AND min_qty = 1
+              AND valid_period @> now()
+            ORDER BY updated_at DESC
+            LIMIT 1
+        ) pp ON TRUE
+        LEFT JOIN route_aliases ra
+          ON ra.store_id = $2
+         AND ra.target_type = 'product'
+         AND ra.target_id = p.id
+         AND ra.http_status = 200
+        LEFT JOIN inventory_items inv
+          ON inv.product_id = p.id
+         AND inv.source_code = 'default'
+        WHERE p.status = 'active'
+          AND p.visibility IN ('catalog_search', 'catalog')
+        ORDER BY p.created_at ASC
+        LIMIT 24
+        "#,
+        store.channel_id,
+        store.store_id,
+        store.currency_code.trim(),
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(db_err)?;
+
+    let featured_products = product_rows
+        .into_iter()
+        .map(|row| {
+            let rounded_price = round_currency(row.price, minor_units);
+            let money = Money::new(rounded_price, currency);
+            let price_display = money.display_with_minor_units(minor_units);
+            let in_stock = match (
+                row.manage_stock,
+                row.allow_backorder,
+                row.quantity,
+                row.reserved_qty,
+            ) {
+                (Some(false), _, _, _) | (_, Some(true), _, _) => true,
+                (Some(true), Some(false), Some(qty), Some(res)) => (qty - res) > Decimal::ZERO,
+                _ => false,
+            };
+
+            StorefrontProductSummary {
+                id: row.id,
+                sku: row.sku,
+                name: row.name,
+                slug: row.slug,
+                path: row.path,
+                short_description: row.short_description,
+                price: money,
+                price_display,
+                tax_included: row.tax_included,
+                in_stock,
+            }
+        })
+        .collect();
+
+    Ok(StorefrontBootstrap {
+        store_id: store.store_id,
+        store_code: store.store_code,
+        store_name: store.store_name,
+        locale: store.locale,
+        channel_id: store.channel_id,
+        channel_code: store.channel_code,
+        currency_code: currency,
+        currency_symbol: store.currency_symbol,
+        currency_minor_units: minor_units,
+        default_country: store.default_country.trim().to_owned(),
+        default_tax_included: store.default_tax_included,
+        legal_entity_name: store.legal_entity_name,
+        is_vat_exempt: store.is_vat_exempt,
+        vat_exemption_mention: store.vat_exemption_mention,
+        featured_products,
+    })
+}
+
+/// Resolve a storefront path via `route_aliases` (strictly cookieless for Angular SSR Transfer Cache).
+pub async fn resolve_storefront_path(
+    pool: &PgPool,
+    raw_path: &str,
+    store_code: Option<&str>,
+) -> Result<ResolvedStorefrontRoute, CuppedoError> {
+    let path = normalize_route_path(raw_path);
+    if path.is_empty() {
+        return Err(CuppedoError::NotFound {
+            resource: "route".to_owned(),
+        });
+    }
+
+    let store = resolve_active_store(pool, store_code).await?;
+    let currency = parse_currency(&store.currency_code)?;
+    let minor_units = store.currency_minor_units as u32;
+
+    let alias = sqlx::query!(
+        r#"
+        SELECT target_type, target_id, redirect_to, http_status
+        FROM route_aliases
+        WHERE store_id = $1 AND path = $2
+        "#,
+        store.store_id,
+        path,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(db_err)?
+    .ok_or_else(|| CuppedoError::NotFound {
+        resource: format!("route '{path}'"),
+    })?;
+
+    if alias.http_status == 301 || alias.http_status == 302 {
+        let redirect_to = alias.redirect_to.ok_or_else(|| CuppedoError::Internal {
+            message: format!("redirect route_alias '{path}' missing redirect_to"),
+        })?;
+        return Ok(ResolvedStorefrontRoute::Redirect {
+            http_status: alias.http_status as u16,
+            redirect_to,
+        });
+    }
+
+    if alias.target_type != "product" {
+        return Err(CuppedoError::NotFound {
+            resource: format!("route '{path}'"),
+        });
+    }
+
+    let product_id = alias.target_id.ok_or_else(|| CuppedoError::NotFound {
+        resource: format!("product for route '{path}'"),
+    })?;
+
+    let row = sqlx::query!(
+        r#"
+        SELECT
+            p.id,
+            p.sku,
+            p.product_type,
+            p.tax_class_id,
+            p.weight_grams,
+            p.unit_measure,
+            p.unit_quantity,
+            p.is_withdrawal_excluded,
+            p.withdrawal_exclusion_reason,
+            p.gpsr_manufacturer,
+            p.gpsr_eu_responsible,
+            p.gpsr_safety_warnings_i18n,
+            pt.name,
+            pt.slug,
+            pt.short_description,
+            pt.description,
+            pt.meta_title,
+            pt.meta_description,
+            pp.price,
+            pp.tax_included,
+            inv.quantity AS "quantity?",
+            inv.reserved_qty AS "reserved_qty?",
+            inv.manage_stock AS "manage_stock?",
+            inv.allow_backorder AS "allow_backorder?"
+        FROM products p
+        JOIN product_channels pc
+          ON pc.product_id = p.id
+         AND pc.channel_id = $1
+         AND pc.is_enabled = TRUE
+        JOIN product_translations pt
+          ON pt.product_id = p.id
+         AND pt.store_id = $2
+        JOIN LATERAL (
+            SELECT price, tax_included
+            FROM product_prices
+            WHERE product_id = p.id
+              AND channel_id = $1
+              AND customer_group_id IS NULL
+              AND currency_code = $3
+              AND min_qty = 1
+              AND valid_period @> now()
+            ORDER BY updated_at DESC
+            LIMIT 1
+        ) pp ON TRUE
+        LEFT JOIN inventory_items inv
+          ON inv.product_id = p.id
+         AND inv.source_code = 'default'
+        WHERE p.id = $4
+          AND p.status = 'active'
+        "#,
+        store.channel_id,
+        store.store_id,
+        store.currency_code.trim(),
+        product_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(db_err)?
+    .ok_or_else(|| CuppedoError::NotFound {
+        resource: format!("product '{path}'"),
+    })?;
+
+    let tax_rate = if store.is_vat_exempt {
+        Decimal::ZERO
+    } else {
+        sqlx::query_scalar!(
+            r#"
+            SELECT tr.rate
+            FROM tax_rules tr
+            JOIN tax_classes ctc ON ctc.id = tr.customer_tax_class_id
+            WHERE tr.product_tax_class_id = $1
+              AND ctc.code = 'customer_retail'
+              AND tr.country_code = $2
+              AND tr.region_code = ''
+              AND tr.postcode_pattern = ''
+              AND tr.valid_period @> now()
+            ORDER BY tr.priority DESC, tr.id ASC
+            LIMIT 1
+            "#,
+            row.tax_class_id,
+            store.default_country.trim(),
+        )
+        .fetch_optional(pool)
+        .await
+        .map_err(db_err)?
+        .unwrap_or(Decimal::ZERO)
+    };
+
+    let rounded_price = round_currency(row.price, minor_units);
+    let money = Money::new(rounded_price, currency);
+    let price_display = money.display_with_minor_units(minor_units);
+
+    let manage_stock = row.manage_stock.unwrap_or(true);
+    let allow_backorder = row.allow_backorder.unwrap_or(false);
+    let available = match (row.quantity, row.reserved_qty) {
+        (Some(qty), Some(res)) => (qty - res).max(Decimal::ZERO),
+        _ => Decimal::ZERO,
+    };
+    let in_stock = !manage_stock || allow_backorder || available > Decimal::ZERO;
+
+    Ok(ResolvedStorefrontRoute::Product {
+        http_status: 200,
+        canonical_path: path.clone(),
+        product: Box::new(StorefrontProductDetail {
+            id: row.id,
+            sku: row.sku,
+            product_type: row.product_type,
+            name: row.name,
+            slug: row.slug,
+            path,
+            short_description: row.short_description,
+            description: row.description,
+            meta_title: row.meta_title,
+            meta_description: row.meta_description,
+            price: money,
+            price_display,
+            tax_included: row.tax_included,
+            tax_rate_percent: Money::new(tax_rate, currency).display_with_minor_units(2),
+            in_stock,
+            available_qty: available.normalize().to_string(),
+            manage_stock,
+            allow_backorder,
+            weight_grams: row.weight_grams,
+            unit_measure: row.unit_measure,
+            unit_quantity: row.unit_quantity.map(|q| q.normalize().to_string()),
+            is_withdrawal_excluded: row.is_withdrawal_excluded,
+            withdrawal_exclusion_reason: row.withdrawal_exclusion_reason,
+            gpsr_manufacturer: row.gpsr_manufacturer,
+            gpsr_eu_responsible: row.gpsr_eu_responsible,
+            gpsr_safety_warnings_i18n: row.gpsr_safety_warnings_i18n,
+        }),
+    })
+}
+
+pub(crate) fn parse_currency(raw: &str) -> Result<CurrencyCode, CuppedoError> {
+    CurrencyCode::parse(raw.trim()).map_err(|err| CuppedoError::Internal {
+        message: format!("invalid currency code in database: {err}"),
+    })
+}
+
+fn db_err(err: sqlx::Error) -> CuppedoError {
+    CuppedoError::Internal {
+        message: format!("catalog database error: {err}"),
+    }
+}

@@ -16,5 +16,10 @@
     "skipLibCheck": true,
     "isolatedModules": true
   },
+  "angularCompilerOptions": {
+    "compilationMode": "partial",
+    "strictInjectionParameters": true,
+    "strictTemplates": true
+  },
   "include": ["src/**/*.ts"]
 }

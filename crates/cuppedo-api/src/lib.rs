@@ -2,16 +2,23 @@
 
 //! Axum HTTP layer, RFC 9457 error responses, `ApiModuleExtension`, and `utoipa` 6 OpenAPI contract.
 
+pub mod admin;
+pub mod dto;
 pub mod error;
 pub mod health;
 pub mod openapi;
+pub mod storefront;
+
+use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderName, Request};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{get, patch, post};
+use cuppedo_ext::PaymentProvider;
+use cuppedo_payment_bank_transfer::BankTransferProvider;
 use sqlx::PgPool;
 use tower_http::request_id::{
     MakeRequestId, PropagateRequestIdLayer, RequestId, SetRequestIdLayer,
@@ -24,20 +31,41 @@ pub use health::HealthResponse;
 pub use openapi::{ApiDoc, openapi_json};
 
 /// Shared runtime state injected into Axum route handlers.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AppState {
     pub db: PgPool,
     pub demo_mode: bool,
     pub version: &'static str,
+    pub payment_provider: Arc<dyn PaymentProvider>,
+}
+
+impl std::fmt::Debug for AppState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppState")
+            .field("demo_mode", &self.demo_mode)
+            .field("version", &self.version)
+            .field("payment_provider", &self.payment_provider.code())
+            .finish_non_exhaustive()
+    }
 }
 
 impl AppState {
     #[must_use]
     pub fn new(db: PgPool, demo_mode: bool) -> Self {
+        Self::with_payment_provider(db, demo_mode, Arc::new(BankTransferProvider::default()))
+    }
+
+    #[must_use]
+    pub fn with_payment_provider(
+        db: PgPool,
+        demo_mode: bool,
+        payment_provider: Arc<dyn PaymentProvider>,
+    ) -> Self {
         Self {
             db,
             demo_mode,
             version: env!("CARGO_PKG_VERSION"),
+            payment_provider,
         }
     }
 }
@@ -90,7 +118,7 @@ async fn sanitize_request_id(mut request: Request<Body>, next: Next) -> Response
 }
 
 /// Build the Cuppedo HTTP router with request-ID validation/propagation, structured tracing spans,
-/// and RFC 9457 fallback handling.
+/// Storefront routes, loopback-guarded Admin routes, and RFC 9457 fallback handling.
 pub fn build_router(state: AppState) -> Router {
     build_router_with_extensions(state, &[])
 }
@@ -102,8 +130,32 @@ pub fn build_router_with_extensions(
 ) -> Router {
     let x_request_id = HeaderName::from_static("x-request-id");
 
+    let storefront_routes = Router::new()
+        .route("/bootstrap", get(storefront::get_bootstrap))
+        .route("/resolve", get(storefront::resolve_path))
+        .route("/cart", get(storefront::get_cart))
+        .route("/cart/items", post(storefront::post_cart_item))
+        .route(
+            "/cart/items/{item_id}",
+            patch(storefront::patch_cart_item).delete(storefront::delete_cart_item),
+        )
+        .route("/checkout/place-order", post(storefront::post_place_order));
+
+    // Sprint 1 security boundary: `/api/admin/v1/*` strictly rejects every non-loopback peer.
+    let admin_routes = Router::new()
+        .route("/orders", get(admin::list_orders))
+        .route("/orders/{id}", get(admin::get_order))
+        .route(
+            "/orders/{id}/confirm-bank-transfer",
+            post(admin::post_confirm_bank_transfer),
+        )
+        .route("/orders/{id}/cancel", post(admin::post_cancel_order))
+        .route_layer(middleware::from_fn(admin::require_loopback_peer));
+
     let mut router = Router::new()
         .route("/health", get(health::get_health))
+        .nest("/api/store/v1", storefront_routes)
+        .nest("/api/admin/v1", admin_routes)
         .fallback(error::not_found_fallback);
 
     for ext in extensions {
@@ -134,6 +186,14 @@ pub fn build_router_with_extensions(
 
 #[cfg(test)]
 mod tests {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+
+    use axum::body::to_bytes;
+    use axum::extract::ConnectInfo;
+    use axum::http::StatusCode;
+    use cuppedo_types::ProblemDetails;
+    use tower::ServiceExt;
+
     use super::*;
 
     #[test]
@@ -144,5 +204,64 @@ mod tests {
         assert!(!is_valid_request_id("has space"));
         assert!(!is_valid_request_id("inject\"json"));
         assert!(!is_valid_request_id(&"a".repeat(129)));
+    }
+
+    #[tokio::test]
+    async fn admin_loopback_middleware_blocks_remote_ips_and_missing_peer_info() {
+        let app = Router::new()
+            .route("/api/admin/v1/orders", get(|| async { StatusCode::OK }))
+            .route_layer(middleware::from_fn(admin::require_loopback_peer));
+
+        // 1. Missing ConnectInfo -> 403
+        let req_missing = Request::builder()
+            .uri("/api/admin/v1/orders")
+            .body(Body::empty())
+            .unwrap();
+        let resp_missing = app.clone().oneshot(req_missing).await.unwrap();
+        assert_eq!(resp_missing.status(), StatusCode::FORBIDDEN);
+        let bytes = to_bytes(resp_missing.into_body(), 16 * 1024).await.unwrap();
+        let problem: ProblemDetails = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            problem.problem_type,
+            "urn:cuppedo:error:admin_loopback_only"
+        );
+
+        // 2. External public IPv4 -> 403
+        let mut req_remote = Request::builder()
+            .uri("/api/admin/v1/orders")
+            .body(Body::empty())
+            .unwrap();
+        req_remote
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::new(
+                IpAddr::V4(Ipv4Addr::new(203, 0, 113, 10)),
+                54321,
+            )));
+        let resp_remote = app.clone().oneshot(req_remote).await.unwrap();
+        assert_eq!(resp_remote.status(), StatusCode::FORBIDDEN);
+
+        // 3. IPv4 loopback 127.0.0.1 -> 200
+        let mut req_v4 = Request::builder()
+            .uri("/api/admin/v1/orders")
+            .body(Body::empty())
+            .unwrap();
+        req_v4.extensions_mut().insert(ConnectInfo(SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            54321,
+        )));
+        let resp_v4 = app.clone().oneshot(req_v4).await.unwrap();
+        assert_eq!(resp_v4.status(), StatusCode::OK);
+
+        // 4. IPv6 loopback ::1 -> 200
+        let mut req_v6 = Request::builder()
+            .uri("/api/admin/v1/orders")
+            .body(Body::empty())
+            .unwrap();
+        req_v6.extensions_mut().insert(ConnectInfo(SocketAddr::new(
+            IpAddr::V6(Ipv6Addr::LOCALHOST),
+            54321,
+        )));
+        let resp_v6 = app.oneshot(req_v6).await.unwrap();
+        assert_eq!(resp_v6.status(), StatusCode::OK);
     }
 }

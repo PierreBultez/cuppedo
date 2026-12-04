@@ -1,0 +1,80 @@
+import { Component } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import { getStorefrontBootstrapResource } from '@cuppedo/sdk-angular';
+
+@Component({
+  selector: 'cup-home',
+  imports: [RouterLink],
+  template: `
+    <section aria-labelledby="home-title">
+      <h1 id="home-title" class="text-3xl font-bold tracking-tight text-stone-950">
+        {{ bootstrap.value()?.store_name ?? 'Boutique Cuppedo' }}
+      </h1>
+      <p class="mt-2 text-stone-600">
+        Vertical slice Sprint 1 — Produit démo, panier invité et commande par virement bancaire.
+      </p>
+
+      @if (bootstrap.isLoading()) {
+        <p class="mt-8 text-sm text-stone-500" role="status">Chargement du catalogue…</p>
+      } @else if (bootstrap.error()) {
+        <div
+          role="alert"
+          class="mt-6 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-900"
+        >
+          Impossible de charger les produits. Vérifiez que le serveur API Cuppedo est démarré.
+        </div>
+      } @else {
+        @let products = bootstrap.value()?.featured_products ?? [];
+        @if (products.length === 0) {
+          <p class="mt-8 rounded-lg border border-stone-200 bg-white p-6 text-sm text-stone-600">
+            Aucun produit actif n'est encore publié. Exécutez
+            <code class="rounded bg-stone-100 px-1.5 py-0.5">cuppedo-cli demo install</code>.
+          </p>
+        } @else {
+          <div class="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            @for (product of products; track product.id) {
+              <article
+                class="flex flex-col justify-between rounded-xl border border-stone-200 bg-white p-6 shadow-xs"
+              >
+                <div>
+                  <p class="text-xs font-medium uppercase tracking-wider text-stone-500">
+                    {{ product.sku }}
+                  </p>
+                  <h2 class="mt-1 text-lg font-semibold text-stone-950">
+                    <a [routerLink]="['/p', product.path]" class="hover:underline">
+                      {{ product.name }}
+                    </a>
+                  </h2>
+                  @if (product.short_description) {
+                    <p class="mt-2 text-sm text-stone-600">{{ product.short_description }}</p>
+                  }
+                </div>
+
+                <div class="mt-6 flex items-center justify-between">
+                  <div>
+                    <p class="text-lg font-bold text-stone-950">
+                      {{ product.price_display }} {{ product.price.currency }}
+                    </p>
+                    <p class="text-xs text-stone-500">
+                      {{ product.tax_included ? 'TTC' : 'HT' }} ·
+                      {{ product.in_stock ? 'En stock' : 'Rupture' }}
+                    </p>
+                  </div>
+                  <a
+                    [routerLink]="['/p', product.path]"
+                    class="rounded-lg bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800"
+                  >
+                    Voir le produit
+                  </a>
+                </div>
+              </article>
+            }
+          </div>
+        }
+      }
+    </section>
+  `,
+})
+export class HomeComponent {
+  protected readonly bootstrap = getStorefrontBootstrapResource();
+}

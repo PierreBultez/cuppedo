@@ -28,6 +28,47 @@ pub trait CuppedoModule: Send + Sync {
     }
 }
 
+/// Context passed to a [`PaymentProvider`] during Phase 2 of `PlaceOrder`
+/// (always executed strictly outside any SQL transaction).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaymentInitiationContext {
+    pub order_id: Uuid,
+    pub order_number: String,
+    pub attempt_number: i32,
+    pub grand_total: Money,
+    pub currency_minor_units: u32,
+}
+
+/// Offline wire-transfer instructions displayed to the shopper after placing an order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BankTransferInstructions {
+    pub account_holder: String,
+    pub bank_name: String,
+    pub iban: String,
+    pub bic: String,
+    /// Mandatory wire reference (`order_number`, e.g. `ORD-2026-000001`).
+    pub reference: String,
+    /// Formatted amount string produced via `Money::display_with_minor_units()`.
+    pub amount_display: String,
+    /// ISO 4217 currency code.
+    pub currency: String,
+    /// Human-readable payment instructions shown on confirmation.
+    pub instructions: String,
+}
+
+/// Outcome returned by [`PaymentProvider::initiate_payment`] during Phase 2.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaymentInitiationResult {
+    /// Optional external transaction/session identifier (e.g. Stripe `cs_...`).
+    pub provider_transaction_id: Option<String>,
+    /// Optional hosted redirect URL (Stripe Checkout Sessions in Sprint 4).
+    pub redirect_url: Option<String>,
+    /// Optional bank transfer instructions (Bank Transfer in Sprint 1).
+    pub bank_transfer_instructions: Option<BankTransferInstructions>,
+    /// Structured provider metadata persisted on `order_payments.metadata`.
+    pub metadata: serde_json::Value,
+}
+
 /// Payment provider extension trait (implemented by `cuppedo-payment-*` crates).
 #[async_trait]
 pub trait PaymentProvider: Send + Sync {
@@ -35,7 +76,24 @@ pub trait PaymentProvider: Send + Sync {
     fn code(&self) -> &'static str;
 
     /// Human-readable payment method title.
-    fn title(&self) -> &'static str;
+    fn title(&self) -> &str;
+
+    /// Whether the payment provider is currently enabled.
+    fn is_enabled(&self) -> bool {
+        true
+    }
+
+    /// Default order expiration window in seconds applied during Phase 1 (`orders.expires_at`).
+    fn order_expiration_seconds(&self) -> i64;
+
+    /// Execute Phase 2 payment initiation outside any SQL transaction.
+    ///
+    /// Bank Transfer performs zero external HTTP calls and never marks an order paid;
+    /// Stripe creates a Checkout Session with per-attempt idempotency (Sprint 4).
+    async fn initiate_payment(
+        &self,
+        ctx: &PaymentInitiationContext,
+    ) -> Result<PaymentInitiationResult, CuppedoError>;
 }
 
 /// Out-of-home pick-up point / relay location descriptor (French/EU relay delivery, P1).
