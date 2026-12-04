@@ -64,6 +64,7 @@ Normative properties:
 1. **Round-Before-Format**: MUST call `round_currency(self.amount, minor_units)` BEFORE converting to string, then pad/trim fractional digits to **exact** `minor_units` places (`0` decimal point when `minor_units == 0`).
 2. **Prohibition of `format!("{:.2}", dec)`**: Direct Rust precision formatting on `rust_decimal::Decimal` is **STRICTLY FORBIDDEN** because `rust_decimal`'s `fmt::Display` precision specifier **truncates** instead of rounding (`format!("{:.2}", 0.999)` yields `"0.99"`, whereas `Money::display()` yields `"1.00"`).
 3. **Integer Minor Units (Search / PSP)**: `Money::to_minor_units(self, minor_units: u32) -> Option<i64>` MUST round via `round_currency` first, then multiply by $10^{\text{minor\_units}}$ (`19.995 EUR` → `2000`, `1234.5 JPY` → `1235`). Used for Meilisearch `price_minor` and Stripe `unit_amount`.
+4. **Locale-Aware Customer Display (owner decision 2026-12-04, implemented in Sprint 4)**: customer-facing display strings are produced by a locale-aware formatter in `cuppedo-types` built on top of the rounded value above (never a client-side reformatting of raw amounts): `fr-FR` → `79,90 €` / `1 299,00 €` (decimal comma, U+202F narrow no-break space for thousands and before the symbol), `en-*` → `€79.90`. See `docs/05-roadmap-and-sprints.md` Sprint 4.
 
 ### 1.4. Machine-Enforced `clippy.toml` Guardrails
 
