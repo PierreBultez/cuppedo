@@ -14,6 +14,7 @@ path = "src/main.rs"
 axum.workspace = true
 cuppedo-api.workspace = true
 cuppedo-core.workspace = true
+cuppedo-payment-bank-transfer.workspace = true
 cuppedo-search-meilisearch.workspace = true
 cuppedo-types.workspace = true
 dotenvy.workspace = true

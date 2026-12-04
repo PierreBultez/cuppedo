@@ -11,6 +11,7 @@
 # Node.js / TypeScript / Angular
 node_modules/
 dist/
+out-tsc/
 .angular/
 .cache/
 *.tsbuildinfo

@@ -38,6 +38,9 @@ impl From<CuppedoError> for ApiError {
             CuppedoError::ServiceUnavailable { message } => {
                 tracing::warn!(error = %message, "service unavailable");
             }
+            CuppedoError::PaymentInitiationRetryable { code, message, .. } => {
+                tracing::warn!(code = %code, error = %message, "retryable payment initiation error");
+            }
             _ => {}
         }
         Self {

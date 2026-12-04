@@ -9,13 +9,43 @@
   "scripts": {
     "sdk:generate": "orval --config orval.config.ts",
     "sdk:build": "npm run build --workspace=@cuppedo/sdk-core && npm run build --workspace=@cuppedo/sdk-angular",
-    "audit:licenses": "node scripts/audit-npm-licenses.mjs"
+    "audit:licenses": "node scripts/audit-npm-licenses.mjs",
+    "build:storefront": "ng build storefront-angular",
+    "build:admin": "ng build admin",
+    "build:apps": "npm run build:storefront && npm run build:admin",
+    "test:storefront": "ng test storefront-angular --watch=false",
+    "test:admin": "ng test admin --watch=false",
+    "test:apps": "npm run test:storefront && npm run test:admin",
+    "test:ssr-smoke": "node scripts/ssr-hydration-smoke.mjs",
+    "start:storefront": "ng serve storefront-angular --port 4200 --proxy-config apps/storefront-angular/proxy.conf.json",
+    "start:admin": "ng serve admin --port 4201 --proxy-config apps/admin/proxy.conf.json"
+  },
+  "dependencies": {
+    "@angular/cdk": "^22.0.0",
+    "@angular/common": "^22.0.0",
+    "@angular/compiler": "^22.0.0",
+    "@angular/core": "^22.0.0",
+    "@angular/forms": "^22.0.0",
+    "@angular/material": "^22.0.0",
+    "@angular/platform-browser": "^22.0.0",
+    "@angular/platform-server": "^22.0.0",
+    "@angular/router": "^22.0.0",
+    "@angular/ssr": "^22.0.0",
+    "rxjs": "^7.8.0",
+    "tslib": "^2.8.0"
   },
   "devDependencies": {
-    "@angular/common": "^22.0.0",
-    "@angular/core": "^22.0.0",
+    "@angular/build": "^22.0.0",
+    "@angular/cli": "^22.0.0",
+    "@angular/compiler-cli": "^22.0.0",
+    "@tailwindcss/postcss": "^4.1.0",
+    "@types/node": "^22.0.0",
+    "axe-core": "^4.14.1",
+    "happy-dom": "^20.0.0",
     "orval": "^8.51.0",
-    "rxjs": "^7.8.0",
-    "typescript": "~6.0.0"
+    "postcss": "^8.5.0",
+    "tailwindcss": "^4.1.0",
+    "typescript": "~6.0.0",
+    "vitest": "^4.0.0"
   }
 }

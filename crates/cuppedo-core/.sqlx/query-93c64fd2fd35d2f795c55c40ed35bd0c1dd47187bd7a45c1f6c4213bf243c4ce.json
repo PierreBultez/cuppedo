@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT target_type, target_id, redirect_to, http_status\n        FROM route_aliases\n        WHERE store_id = $1 AND path = $2\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "target_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "route_aliases",
+            "name": "target_type"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "target_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "route_aliases",
+            "name": "target_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "redirect_to",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "route_aliases",
+            "name": "redirect_to"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "http_status",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "route_aliases",
+            "name": "http_status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "93c64fd2fd35d2f795c55c40ed35bd0c1dd47187bd7a45c1f6c4213bf243c4ce"
+}

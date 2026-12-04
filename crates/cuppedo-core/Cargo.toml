@@ -7,12 +7,15 @@ rust-version.workspace = true
 description = "Core domain services, PostgreSQL 18+ migrations, and compile-time checked sqlx 0.9 queries for Cuppedo (zero Axum)"
 
 [dependencies]
+base64.workspace = true
 cuppedo-ext.workspace = true
 cuppedo-types.workspace = true
 jiff.workspace = true
+rand.workspace = true
 rust_decimal.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 time.workspace = true
@@ -20,4 +23,7 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+async-trait.workspace = true
+cuppedo-payment-bank-transfer.workspace = true
+proptest.workspace = true
 tokio.workspace = true

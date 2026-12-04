@@ -3,11 +3,17 @@
 pub mod config;
 pub mod error;
 pub mod money;
+pub mod order;
 pub mod scope;
 pub mod time_utils;
 
 pub use config::{ConfigFieldSchema, ConfigFieldType, ConfigSectionSchema, ConfigSelectOption};
 pub use error::{CuppedoError, ProblemDetails};
-pub use money::{CurrencyCode, CurrencyCodeError, Money, round_currency};
+pub use money::{
+    CurrencyCode, CurrencyCodeError, Money, floor_minor_units, format_rate, round_currency,
+};
+pub use order::{
+    Address, FulfillmentStatus, OrderPaymentStatus, OrderStatus, PaymentStatus, VatCategoryCode,
+};
 pub use scope::{Scope, ScopeLevel};
 pub use time_utils::{TimeError, calendar_year_in_timezone};

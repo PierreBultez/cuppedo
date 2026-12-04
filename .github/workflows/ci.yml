@@ -13,7 +13,7 @@ env:
 
 jobs:
   verify:
-    name: Native Rust, PostgreSQL 18, Orval 8 & License Audits
+    name: Native Rust, PostgreSQL 18, Orval 8, Angular v22 SSR & License Audits
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -54,10 +54,11 @@ jobs:
         with:
           tool: cargo-deny,sqlx-cli
 
-      - name: Verify crate boundaries (zero Axum in cuppedo-ext and cuppedo-core)
+      - name: Verify crate boundaries (zero Axum in cuppedo-ext, cuppedo-core, cuppedo-payment-bank-transfer)
         run: |
           ! cargo tree -p cuppedo-ext | grep -q "axum"
           ! cargo tree -p cuppedo-core | grep -q "axum"
+          ! cargo tree -p cuppedo-payment-bank-transfer | grep -q "axum"
 
       - name: Guard against raw decimal precision formatting (`{:.N}` / `{name:.N}` / `{0:.N}` truncation trap)
         run: |
@@ -104,3 +105,12 @@ jobs:
 
       - name: Strict TypeScript ~6.0 build of SDK packages
         run: npm run sdk:build
+
+      - name: Angular v22 Vitest unit tests (storefront-angular & admin)
+        run: npm run test:apps
+
+      - name: Strict Angular v22 production builds (SSR storefront & Material admin)
+        run: npm run build:apps
+
+      - name: Automated SSR hydration smoke test (allowedHosts + HTTP_TRANSFER_CACHE_ORIGIN_MAP)
+        run: npm run test:ssr-smoke

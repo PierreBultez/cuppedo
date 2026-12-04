@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO inventory_items (\n            product_id, source_code, quantity, reserved_qty, manage_stock, allow_backorder\n        )\n        VALUES ($1, 'default', $2, 0, TRUE, FALSE)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Numeric"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0e62b121fd5802dcd3f30be4562daa42dba4c6dcabaa792f3ebd2afdaff2d0e2"
+}

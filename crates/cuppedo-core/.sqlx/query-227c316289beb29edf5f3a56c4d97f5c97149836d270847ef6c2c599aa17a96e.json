@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE order_items\n        SET qty_canceled = qty_ordered - qty_invoiced - qty_shipped\n        WHERE order_id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "227c316289beb29edf5f3a56c4d97f5c97149836d270847ef6c2c599aa17a96e"
+}

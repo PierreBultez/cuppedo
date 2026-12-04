@@ -90,12 +90,24 @@ pub enum CuppedoError {
     NotFound { resource: String },
     #[error("conflict ({code}): {message}")]
     Conflict { code: String, message: String },
+    #[error("conflict ({code}): {message}")]
+    ConflictDetail {
+        code: String,
+        message: String,
+        extensions: BTreeMap<String, serde_json::Value>,
+    },
     #[error("unauthorized: {message}")]
     Unauthorized { message: String },
     #[error("forbidden: {message}")]
     Forbidden { message: String },
     #[error("service unavailable: {message}")]
     ServiceUnavailable { message: String },
+    #[error("retryable payment initiation failure ({code}): {message}")]
+    PaymentInitiationRetryable {
+        code: String,
+        message: String,
+        extensions: BTreeMap<String, serde_json::Value>,
+    },
     #[error("internal error: {message}")]
     Internal { message: String },
 }
@@ -125,6 +137,17 @@ impl CuppedoError {
             Self::Conflict { code, message } => {
                 ProblemDetails::new(code, "Conflict", 409).with_detail(message)
             }
+            Self::ConflictDetail {
+                code,
+                message,
+                extensions,
+            } => {
+                let mut problem = ProblemDetails::new(code, "Conflict", 409).with_detail(message);
+                for (key, value) in extensions {
+                    problem = problem.with_extension(key, value.clone());
+                }
+                problem
+            }
             Self::Unauthorized { message } => {
                 ProblemDetails::new("unauthorized", "Unauthorized", 401).with_detail(message)
             }
@@ -135,6 +158,18 @@ impl CuppedoError {
                 // Never expose internal infrastructure/driver messages (e.g. sqlx host, role, DB) to clients.
                 ProblemDetails::new("service_unavailable", "Service Unavailable", 503)
                     .with_detail("The service is temporarily unavailable.")
+            }
+            Self::PaymentInitiationRetryable {
+                code,
+                message,
+                extensions,
+            } => {
+                let mut problem =
+                    ProblemDetails::new(code, "Service Unavailable", 503).with_detail(message);
+                for (key, value) in extensions {
+                    problem = problem.with_extension(key, value.clone());
+                }
+                problem
             }
             Self::Internal { .. } => {
                 // Never expose internal error messages or stack details to clients.

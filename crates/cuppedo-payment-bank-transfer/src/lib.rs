@@ -1,0 +1,419 @@
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
+
+//! Official Cuppedo **Bank Transfer** payment module (`cuppedo-payment-bank-transfer`).
+//!
+//! Strictly zero Axum / HTTP framework dependencies.
+//!
+//! Per `docs/specs/checkout-and-payment-state-machine.md §5`:
+//! - Places orders in `order_status = 'pending'`, `payment_status = 'pending'`,
+//!   `fulfillment_status = 'unfulfilled'`.
+//! - Never marks an order paid or confirmed automatically at checkout; funds must be
+//!   reconciled and confirmed manually by an Admin via `POST /api/admin/v1/orders/{id}/confirm-bank-transfer`.
+//! - Exposes a declarative [`ConfigSectionSchema`] validated via [`ConfigSectionSchema::validate`].
+
+use std::collections::BTreeMap;
+
+use async_trait::async_trait;
+use cuppedo_ext::{
+    BankTransferInstructions, CuppedoModule, PaymentInitiationContext, PaymentInitiationResult,
+    PaymentProvider,
+};
+use cuppedo_types::{
+    ConfigFieldSchema, ConfigFieldType, ConfigSectionSchema, CuppedoError, ScopeLevel,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+/// Stable module & provider code stored in `order_payments.provider_code`.
+pub const BANK_TRANSFER_CODE: &str = "bank_transfer";
+
+/// Minimum allowed unpaid bank-transfer expiration window in days (`§5.1`).
+pub const MIN_EXPIRATION_DAYS: i64 = 1;
+/// Default unpaid bank-transfer expiration window in days (`§5.1`).
+pub const DEFAULT_EXPIRATION_DAYS: i64 = 7;
+/// Maximum allowed unpaid bank-transfer expiration window in days (`§5.1`).
+pub const MAX_EXPIRATION_DAYS: i64 = 30;
+
+const SECONDS_PER_DAY: i64 = 86_400;
+
+/// Runtime configuration for [`BankTransferProvider`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BankTransferConfig {
+    pub enabled: bool,
+    pub title: String,
+    pub account_holder: String,
+    pub bank_name: String,
+    pub iban: String,
+    pub bic: String,
+    pub instructions_i18n: String,
+    pub expiration_days: i64,
+}
+
+impl BankTransferConfig {
+    /// Blank configuration template used when loading production environment variables.
+    ///
+    /// Fails [`Self::validate`] until `account_holder`, `iban`, and `bic` are explicitly supplied
+    /// (or `enabled` is set to `false`). Production servers MUST never fall back to demo IBAN/BIC values.
+    #[must_use]
+    pub fn unconfigured() -> Self {
+        Self {
+            enabled: true,
+            title: "Virement bancaire".to_owned(),
+            account_holder: String::new(),
+            bank_name: String::new(),
+            iban: String::new(),
+            bic: String::new(),
+            instructions_i18n: "Merci d'indiquer votre numéro de commande en référence du virement. Votre commande sera confirmée dès réception des fonds.".to_owned(),
+            expiration_days: DEFAULT_EXPIRATION_DAYS,
+        }
+    }
+
+    /// Explicit demo-only fallback configuration (ONLY allowed when `CUPPEDO_DEMO_MODE=true` or in tests).
+    ///
+    /// Uses an explicitly synthetic non-routable BIC (`CUPPFR00XXX`) and placeholder demo details.
+    #[must_use]
+    pub fn demo_defaults() -> Self {
+        Self {
+            enabled: true,
+            title: "Virement bancaire (Démo)".to_owned(),
+            account_holder: "Cuppedo Demo SAS (NE PAS PAYER)".to_owned(),
+            bank_name: "Banque Fictive Démo".to_owned(),
+            iban: "FR0000000000000000000000000".to_owned(),
+            bic: "CUPPFR00XXX".to_owned(),
+            instructions_i18n: "MODE DÉMONSTRATION — Ne réalisez aucun virement réel. Indiquez la référence de commande pour simuler la confirmation en back-office.".to_owned(),
+            expiration_days: DEFAULT_EXPIRATION_DAYS,
+        }
+    }
+
+    /// Validate configuration invariants defined in `docs/specs/checkout-and-payment-state-machine.md §5.1`.
+    pub fn validate(&self) -> Result<(), CuppedoError> {
+        let mut fields = BTreeMap::new();
+
+        if !(MIN_EXPIRATION_DAYS..=MAX_EXPIRATION_DAYS).contains(&self.expiration_days) {
+            fields.insert(
+                "expiration_days".to_owned(),
+                vec![format!(
+                    "must be between {MIN_EXPIRATION_DAYS} and {MAX_EXPIRATION_DAYS} days"
+                )],
+            );
+        }
+        if self.title.trim().is_empty() {
+            fields.insert("title".to_owned(), vec!["must not be empty".to_owned()]);
+        }
+        if self.enabled {
+            if self.account_holder.trim().is_empty() {
+                fields.insert(
+                    "account_holder".to_owned(),
+                    vec!["required when bank_transfer is enabled".to_owned()],
+                );
+            }
+            if self.iban.trim().is_empty() {
+                fields.insert(
+                    "iban".to_owned(),
+                    vec!["required when bank_transfer is enabled".to_owned()],
+                );
+            }
+            if self.bic.trim().is_empty() {
+                fields.insert(
+                    "bic".to_owned(),
+                    vec!["required when bank_transfer is enabled".to_owned()],
+                );
+            }
+        }
+
+        if !fields.is_empty() {
+            return Err(CuppedoError::Validation {
+                code: "invalid_bank_transfer_config".to_owned(),
+                message: "invalid bank_transfer configuration".to_owned(),
+                fields,
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Official Cuppedo Bank Transfer payment module.
+#[derive(Debug, Clone)]
+pub struct BankTransferProvider {
+    config: BankTransferConfig,
+}
+
+impl BankTransferProvider {
+    /// Construct a validated [`BankTransferProvider`] from explicit configuration.
+    pub fn new(config: BankTransferConfig) -> Result<Self, CuppedoError> {
+        config.validate()?;
+        Ok(Self { config })
+    }
+
+    /// Construct a demo-mode [`BankTransferProvider`] with explicitly synthetic placeholder details.
+    ///
+    /// Production binaries MUST only call this when `CUPPEDO_DEMO_MODE=true`.
+    #[must_use]
+    pub fn demo() -> Self {
+        Self {
+            config: BankTransferConfig::demo_defaults(),
+        }
+    }
+
+    /// Access the active provider configuration.
+    #[must_use]
+    pub fn config(&self) -> &BankTransferConfig {
+        &self.config
+    }
+
+    /// Return the declarative [`ConfigSectionSchema`] rendered by the Admin UI.
+    #[must_use]
+    pub fn config_section_schema() -> ConfigSectionSchema {
+        ConfigSectionSchema {
+            module_id: BANK_TRANSFER_CODE.to_owned(),
+            section_id: "settings".to_owned(),
+            label: "Bank Transfer".to_owned(),
+            description: Some(
+                "Offline SEPA/wire bank transfer payment method. Orders remain pending until an Admin manually confirms receipt of funds."
+                    .to_owned(),
+            ),
+            scope_level: ScopeLevel::Channel,
+            fields: vec![
+                ConfigFieldSchema {
+                    path: "enabled".to_owned(),
+                    label: "Enabled".to_owned(),
+                    description: Some("Enable Bank Transfer at checkout for this channel.".to_owned()),
+                    field_type: ConfigFieldType::Boolean,
+                    required: false,
+                    default_value: Some(json!(true)),
+                    options: Vec::new(),
+                },
+                ConfigFieldSchema {
+                    path: "title".to_owned(),
+                    label: "Method Title".to_owned(),
+                    description: Some("Customer-facing payment method title.".to_owned()),
+                    field_type: ConfigFieldType::Text,
+                    required: true,
+                    default_value: Some(json!("Virement bancaire")),
+                    options: Vec::new(),
+                },
+                ConfigFieldSchema {
+                    path: "account_holder".to_owned(),
+                    label: "Account Holder".to_owned(),
+                    description: Some("Legal beneficiary name displayed on wire instructions.".to_owned()),
+                    field_type: ConfigFieldType::Text,
+                    required: true,
+                    default_value: None,
+                    options: Vec::new(),
+                },
+                ConfigFieldSchema {
+                    path: "bank_name".to_owned(),
+                    label: "Bank Name".to_owned(),
+                    description: Some("Name of the receiving credit institution.".to_owned()),
+                    field_type: ConfigFieldType::Text,
+                    required: false,
+                    default_value: None,
+                    options: Vec::new(),
+                },
+                ConfigFieldSchema {
+                    path: "iban".to_owned(),
+                    label: "IBAN".to_owned(),
+                    description: Some("International Bank Account Number for incoming transfers.".to_owned()),
+                    field_type: ConfigFieldType::Text,
+                    required: true,
+                    default_value: None,
+                    options: Vec::new(),
+                },
+                ConfigFieldSchema {
+                    path: "bic".to_owned(),
+                    label: "BIC / SWIFT".to_owned(),
+                    description: Some("Bank Identifier Code.".to_owned()),
+                    field_type: ConfigFieldType::Text,
+                    required: true,
+                    default_value: None,
+                    options: Vec::new(),
+                },
+                ConfigFieldSchema {
+                    path: "instructions_i18n".to_owned(),
+                    label: "Customer Instructions".to_owned(),
+                    description: Some(
+                        "Wire transfer instructions shown on the order confirmation screen."
+                            .to_owned(),
+                    ),
+                    field_type: ConfigFieldType::Textarea,
+                    required: false,
+                    default_value: Some(json!(
+                        "Merci d'indiquer votre numéro de commande en référence du virement. Votre commande sera confirmée dès réception des fonds."
+                    )),
+                    options: Vec::new(),
+                },
+                ConfigFieldSchema {
+                    path: "expiration_days".to_owned(),
+                    label: "Expiration Window (Days)".to_owned(),
+                    description: Some(
+                        "Number of days (1..=30) before an unpaid bank-transfer order expires automatically."
+                            .to_owned(),
+                    ),
+                    field_type: ConfigFieldType::Integer,
+                    required: true,
+                    default_value: Some(json!(DEFAULT_EXPIRATION_DAYS)),
+                    options: Vec::new(),
+                },
+            ],
+        }
+    }
+}
+
+impl CuppedoModule for BankTransferProvider {
+    fn id(&self) -> &'static str {
+        BANK_TRANSFER_CODE
+    }
+
+    fn name(&self) -> &'static str {
+        "Cuppedo Bank Transfer Payment"
+    }
+
+    fn version(&self) -> &'static str {
+        env!("CARGO_PKG_VERSION")
+    }
+
+    fn config_sections(&self) -> Vec<ConfigSectionSchema> {
+        vec![Self::config_section_schema()]
+    }
+}
+
+#[async_trait]
+impl PaymentProvider for BankTransferProvider {
+    fn code(&self) -> &'static str {
+        BANK_TRANSFER_CODE
+    }
+
+    fn title(&self) -> &str {
+        &self.config.title
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.config.enabled
+    }
+
+    fn order_expiration_seconds(&self) -> i64 {
+        self.config.expiration_days * SECONDS_PER_DAY
+    }
+
+    async fn initiate_payment(
+        &self,
+        ctx: &PaymentInitiationContext,
+    ) -> Result<PaymentInitiationResult, CuppedoError> {
+        if !self.config.enabled {
+            return Err(CuppedoError::Conflict {
+                code: "payment_provider_disabled".to_owned(),
+                message: "bank_transfer payment provider is disabled".to_owned(),
+            });
+        }
+
+        let amount_display = ctx
+            .grand_total
+            .display_with_minor_units(ctx.currency_minor_units);
+
+        let instructions = BankTransferInstructions {
+            account_holder: self.config.account_holder.clone(),
+            bank_name: self.config.bank_name.clone(),
+            iban: self.config.iban.clone(),
+            bic: self.config.bic.clone(),
+            reference: ctx.order_number.clone(),
+            amount_display,
+            currency: ctx.grand_total.currency.to_string(),
+            instructions: self.config.instructions_i18n.clone(),
+        };
+
+        Ok(PaymentInitiationResult {
+            provider_transaction_id: None,
+            redirect_url: None,
+            bank_transfer_instructions: Some(instructions),
+            metadata: json!({
+                "mode": "offline_bank_transfer",
+                "expiration_days": self.config.expiration_days,
+                "reference": ctx.order_number,
+            }),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::str::FromStr;
+
+    use cuppedo_types::{CurrencyCode, Money};
+    use rust_decimal::Decimal;
+    use uuid::Uuid;
+
+    use super::*;
+
+    #[test]
+    fn config_section_schema_passes_validation() {
+        let provider = BankTransferProvider::demo();
+        assert_eq!(provider.id(), "bank_transfer");
+        let sections = provider.config_sections();
+        assert_eq!(sections.len(), 1);
+        assert!(sections[0].validate().is_ok());
+        assert_eq!(sections[0].scope_level, ScopeLevel::Channel);
+        assert!(sections[0].fields.iter().any(|f| f.path == "iban"));
+        assert!(sections[0].fields.iter().any(|f| f.path == "bic"));
+        assert!(
+            sections[0]
+                .fields
+                .iter()
+                .any(|f| f.path == "expiration_days")
+        );
+    }
+
+    #[test]
+    fn unconfigured_enabled_bank_transfer_is_rejected() {
+        assert!(BankTransferProvider::new(BankTransferConfig::unconfigured()).is_err());
+
+        let disabled = BankTransferConfig {
+            enabled: false,
+            ..BankTransferConfig::unconfigured()
+        };
+        assert!(BankTransferProvider::new(disabled).is_ok());
+    }
+
+    #[test]
+    fn config_rejects_out_of_range_expiration_days() {
+        let too_low = BankTransferConfig {
+            expiration_days: 0,
+            ..BankTransferConfig::demo_defaults()
+        };
+        assert!(BankTransferProvider::new(too_low).is_err());
+
+        let too_high = BankTransferConfig {
+            expiration_days: 31,
+            ..BankTransferConfig::demo_defaults()
+        };
+        assert!(BankTransferProvider::new(too_high).is_err());
+    }
+
+    #[tokio::test]
+    async fn initiate_payment_returns_wire_instructions_without_external_calls() {
+        let provider = BankTransferProvider::demo();
+        assert_eq!(provider.order_expiration_seconds(), 7 * 86_400);
+
+        let ctx = PaymentInitiationContext {
+            order_id: Uuid::now_v7(),
+            order_number: "ORD-2026-000001".to_owned(),
+            attempt_number: 1,
+            grand_total: Money::new(Decimal::from_str("89.90").unwrap(), CurrencyCode::EUR),
+            currency_minor_units: 2,
+        };
+
+        let result = provider
+            .initiate_payment(&ctx)
+            .await
+            .expect("initiate_payment must succeed");
+        assert!(result.provider_transaction_id.is_none());
+        assert!(result.redirect_url.is_none());
+        let wire = result
+            .bank_transfer_instructions
+            .expect("wire instructions must be returned");
+        assert_eq!(wire.reference, "ORD-2026-000001");
+        assert_eq!(wire.amount_display, "89.90");
+        assert_eq!(wire.currency, "EUR");
+        assert!(!wire.iban.is_empty());
+        assert!(!wire.bic.is_empty());
+    }
+}

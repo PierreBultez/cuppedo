@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE carts\n        SET shipping_address = COALESCE(shipping_address, '{}'::jsonb) || $2,\n            updated_at = now()\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "05df74992aeb617b48019c3b8944524ed981e0857cec11f8a18f1f5d99f4a223"
+}
