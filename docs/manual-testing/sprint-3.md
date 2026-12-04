@@ -182,7 +182,7 @@ R7. **Deleting a draft product removes its uploaded media files** (Terminal B):
 
 R8. **Admin UI shows the evidence rule** (browser):
    - Open `http://127.0.0.1:8090/admin/`, log in as `owner@cuppedo.local` / `OwnerPassword!2026`, open **Produits** → `CUP-SHOE-002` → tab **Prix, Promos & Omnibus**.
-   ✅ The running `79.00` promotion shows a **Terminer maintenant** button, and the open-ended base price row shows **Terminer maintenant** too. Open `CUP-CARE-004`: both ended promotions show **Conservé (preuve Omnibus)** with no button.
+   ✅ The running `79.00` promotion shows a **Terminer maintenant** button, and the open-ended base price row shows **Prix en vigueur — saisissez un nouveau prix ci-dessous pour le remplacer** (since round 3, the charged base price is replaced, never ended). Open `CUP-CARE-004`: both ended promotions show **Conservé (preuve Omnibus)** with no button.
 
 R9. **Stop and clean up**: press `Ctrl+C` in Terminal A, then run:
    ```bash
@@ -284,3 +284,45 @@ R22. **Stop and clean up**: press `Ctrl+C` in Terminal A, then run:
    rm -f /tmp/cuppedo-s3-owner.cookies /tmp/cuppedo-s3-photo.png /tmp/cuppedo-s3-huge.bin
    ```
    ✅ All processes exit and the temporary files are removed.
+
+## Retest after fix — round 3 (owner feedback: base price, media upload UX, category drag & drop)
+
+Fixes covered: the base price currently charged on a published product can no longer be ended or deleted on its own (`409 running_base_price_required`) — a new price replaces it and closes it automatically (kept as Omnibus evidence); the Admin shows it as « Prix en vigueur » and the form reads « Nouveau prix … Appliquer ce prix ». Media tab: visible drop zone (click or drag), uploads start on selection, live progress bar then « Conversion en WebP… », inline errors, multiple files, and deleting a media no longer discards unsaved form edits. Categories: live drop-target highlighting while dragging (green « Déposer ici », red « Impossible ici » with the reason), a drag preview that follows the pointer and a hint banner. Covered by `running_base_price_of_a_live_product_cannot_be_ended_only_replaced` (core) and the Vitest specs `product-edit-page.component.spec.ts` / `categories-page.component.spec.ts`.
+
+R23. **Rerun the full gate, then restart a fresh stack** (Terminal B, then Terminal A — stop any running `npm run dev` first so the new server binary is used):
+   ```bash
+   DATABASE_URL="postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo" ./scripts/check-all.sh
+   ```
+   ```bash
+   npm run dev -- --fresh
+   ```
+   ✅ `ALL DEFINITION-OF-DONE CHECKS PASSED.`, then the usual « Cuppedo is running » summary.
+
+R24. **The charged base price cannot be ended; a new price replaces it** (Terminal B):
+   ```bash
+   curl -s -o /dev/null -w 'owner login: %{http_code}
+' -c /tmp/cuppedo-s3-owner.cookies -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' -d '{"email":"owner@cuppedo.local","password":"OwnerPassword!2026"}' http://127.0.0.1:8090/api/admin/v1/auth/login
+   ```
+   ```bash
+   curl -s -w '\nend charged base price: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-owner.cookies -X DELETE -H 'X-Cuppedo-Client: manual-test' "http://127.0.0.1:8090/api/admin/v1/products/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT id FROM products WHERE sku='CUP-HOODIE-001'")/prices/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT pp.id FROM product_prices pp JOIN products p ON p.id=pp.product_id WHERE p.sku='CUP-HOODIE-001' AND pp.valid_period @> now()")"
+   ```
+   ```bash
+   curl -s -o /dev/null -w 'replace base price: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-owner.cookies -X POST -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' -d "$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT json_build_object('channel_id',(SELECT id FROM channels WHERE code='default'),'currency_code','EUR','price','84.90')")" "http://127.0.0.1:8090/api/admin/v1/products/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT id FROM products WHERE sku='CUP-HOODIE-001'")/prices"
+   ```
+   ```bash
+   psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -c "SELECT pp.price, upper_inf(pp.valid_period) AS in_force FROM product_prices pp JOIN products p ON p.id=pp.product_id WHERE p.sku='CUP-HOODIE-001' ORDER BY lower(pp.valid_period)"
+   ```
+   ✅ `owner login: 200`; problem JSON `"type":"urn:cuppedo:error:running_base_price_required"` with `end charged base price: HTTP 409`; `replace base price: HTTP 201`; the table lists `89.9000 | f` then `84.9000 | t`.
+
+R25. **Admin back-office** (browser, `http://127.0.0.1:8090/admin/`, `owner@cuppedo.local` / `OwnerPassword!2026`):
+   - **Produits** → `CUP-HOODIE-001` → **Prix, Promos & Omnibus**: the price in force shows « Prix en vigueur — saisissez un nouveau prix ci-dessous pour le remplacer » (no button); the form says « Nouveau prix (EUR TTC) » / « Appliquer ce prix ».
+   - **Médias**: a dashed zone « Glissez vos images ici ou cliquez pour les choisir ». Drop (or pick) one or more photos: each appears immediately with its preview, « Envoi… N % » and a progress bar, then « Conversion en WebP… », then joins the gallery. A non-image or corrupted file shows its error in place with a « Retirer » button.
+   - **Catégories**: grab « Chaussures » by ⋮⋮. The banner turns dark and explains the gesture; a card follows the pointer; hovering another category turns it green with « Déposer ici », hovering the current parent or a sub-category turns it red with « Impossible ici » and the reason in the banner. Releasing on a green category opens the move confirmation.
+   ✅ The price can only be replaced, uploads are visible from start to finish, and drag & drop shows where the category will land before releasing.
+
+R26. **Stop and clean up**: press `Ctrl+C` in Terminal A, then run:
+   ```bash
+   rm -f /tmp/cuppedo-s3-owner.cookies
+   ```
+   ✅ All processes exit and the temporary file is removed.
+

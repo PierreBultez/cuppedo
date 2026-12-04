@@ -1,0 +1,45 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT\n            lower(valid_period) <= now() AS \"started!\",\n            (upper_inf(valid_period) OR upper(valid_period) > now()) AS \"running_or_future!\",\n            lower(valid_period) < now() AS \"can_truncate!\",\n            (customer_group_id IS NULL AND min_qty = 1 AND valid_period @> now())\n                AS \"is_running_public_base!\"\n        FROM product_prices\n        WHERE id = $1 AND product_id = $2\n        FOR UPDATE\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "started!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "running_or_future!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "can_truncate!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "is_running_public_base!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "2d4021c89ff0c1f00698cf7ba5cd9241e901525c9db7accd60b0b27ffaf64e64"
+}

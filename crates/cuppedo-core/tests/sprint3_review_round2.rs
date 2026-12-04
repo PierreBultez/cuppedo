@@ -866,3 +866,65 @@ async fn redirects_expose_their_target_entity_type(pool: PgPool) {
         }
     );
 }
+
+// ============================================================================
+// 9. The running public base price of a live product is replaced, never ended
+// ============================================================================
+
+#[sqlx::test(migrator = "cuppedo_core::MIGRATOR")]
+async fn running_base_price_of_a_live_product_cannot_be_ended_only_replaced(pool: PgPool) {
+    let seed = seed_baseline(&pool).await.expect("seed");
+    let product_id = create_simple(&pool, &seed, "SKU-BASE-RUNNING", "active").await;
+    let running = create_product_price(
+        &pool,
+        product_id,
+        &price(&seed, 100, OffsetDateTime::now_utc(), true),
+    )
+    .await
+    .expect("base price");
+
+    let err = cuppedo_core::delete_product_price(&pool, product_id, running.id)
+        .await
+        .expect_err("the charged base price cannot be ended");
+    assert_conflict(&err, "running_base_price_required");
+
+    // Replacing it is the supported path: the old row is closed and kept as Omnibus evidence.
+    create_product_price(
+        &pool,
+        product_id,
+        &price(&seed, 90, OffsetDateTime::now_utc(), true),
+    )
+    .await
+    .expect("replacement price");
+    let (open_rows, total_rows): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*) FILTER (WHERE upper_inf(valid_period)), COUNT(*) FROM product_prices WHERE product_id = $1",
+    )
+    .bind(product_id)
+    .fetch_one(&pool)
+    .await
+    .expect("rows");
+    assert_eq!((open_rows, total_rows), (1, 2));
+
+    // Tier prices and scheduled prices stay removable.
+    let mut tier = price(&seed, 80, OffsetDateTime::now_utc(), false);
+    tier.min_qty = Decimal::from(10);
+    let tier = create_product_price(&pool, product_id, &tier)
+        .await
+        .expect("tier");
+    cuppedo_core::delete_product_price(&pool, product_id, tier.id)
+        .await
+        .expect("tier price can be ended");
+
+    // Draft products keep full freedom.
+    let draft_id = create_simple(&pool, &seed, "SKU-BASE-DRAFT", "draft").await;
+    let draft_price = create_product_price(
+        &pool,
+        draft_id,
+        &price(&seed, 100, OffsetDateTime::now_utc(), true),
+    )
+    .await
+    .expect("draft price");
+    cuppedo_core::delete_product_price(&pool, draft_id, draft_price.id)
+        .await
+        .expect("draft price deletable");
+}

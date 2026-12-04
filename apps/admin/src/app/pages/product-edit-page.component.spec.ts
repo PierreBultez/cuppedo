@@ -1,4 +1,4 @@
-import { provideHttpClient } from '@angular/common/http';
+import { HttpEventType, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { type ComponentFixture, TestBed } from '@angular/core/testing';
@@ -258,5 +258,135 @@ describe('ProductEditPageComponent', () => {
     await fixture.whenStable();
     expect(confirmCalls).toBe(1);
     httpMock.expectNone(`/api/admin/v1/products/${productId}`);
+  });
+
+  it('shows the charged base price as "in force" (replace it, never end it) but lets tier prices end', async () => {
+    const now = Date.now();
+    const fixture = await openProduct(
+      productDetail({
+        prices: [
+          {
+            id: 'price-base',
+            product_id: productId,
+            channel_id: webChannelId,
+            customer_group_id: null,
+            min_qty: '1',
+            currency_code: 'EUR',
+            tax_included: true,
+            price: { amount: '89.90', currency: 'EUR' },
+            price_display: '89.90',
+            valid_from: new Date(now - 86_400_000).toISOString(),
+            valid_to: null,
+            updated_at: new Date(now).toISOString(),
+          },
+          {
+            id: 'price-tier',
+            product_id: productId,
+            channel_id: webChannelId,
+            customer_group_id: null,
+            min_qty: '10',
+            currency_code: 'EUR',
+            tax_included: true,
+            price: { amount: '79.90', currency: 'EUR' },
+            price_display: '79.90',
+            valid_from: new Date(now - 86_400_000).toISOString(),
+            valid_to: null,
+            updated_at: new Date(now).toISOString(),
+          },
+        ],
+      }),
+    );
+    await openTab(fixture, 'Prix, Promos');
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('[data-testid="price-in-force-price-base"]')?.textContent).toContain(
+      'Prix en vigueur',
+    );
+    const buttons = Array.from(root.querySelectorAll('button')).map((b) => b.textContent?.trim());
+    expect(buttons.filter((t) => t === 'Terminer maintenant')).toHaveLength(1);
+    expect(root.textContent).toContain('Appliquer ce prix');
+  });
+
+  it('uploads images as soon as they are chosen, with visible progress then conversion', async () => {
+    const fixture = await openProduct();
+    await openTab(fixture, 'Médias');
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('[data-testid="media-dropzone"]')?.textContent).toContain(
+      'Glissez vos images ici ou cliquez pour les choisir',
+    );
+
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = () => 'blob:preview';
+    URL.revokeObjectURL = () => undefined;
+    try {
+      const file = new File([new Uint8Array(2048)], 'photo-face.jpg', { type: 'image/jpeg' });
+      const input = { files: [file], value: 'C:\\fakepath\\photo-face.jpg' };
+      (fixture.componentInstance as unknown as { onFilesChosen(e: unknown): void }).onFilesChosen({
+        target: input,
+      });
+      expect(input.value).toBe('');
+
+      const req = httpMock.expectOne(`/api/admin/v1/products/${productId}/media`);
+      expect(req.request.reportProgress).toBe(true);
+      req.event({ type: HttpEventType.UploadProgress, loaded: 40, total: 100 });
+      fixture.detectChanges();
+      expect(root.textContent).toContain('photo-face.jpg');
+      expect(root.textContent).toContain('Envoi… 40 %');
+      expect(root.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('40');
+
+      req.event({ type: HttpEventType.UploadProgress, loaded: 100, total: 100 });
+      fixture.detectChanges();
+      expect(root.textContent).toContain('Conversion en WebP…');
+
+      req.flush({
+        id: 'media-1',
+        product_id: productId,
+        storage_key: 'products/p/media-1.webp',
+        url: '/media/products/p/media-1.webp',
+        mime_type: 'image/webp',
+        alt_i18n: {},
+        role: 'gallery',
+        position: 0,
+        created_at: new Date().toISOString(),
+      });
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(root.querySelector('img[src="/media/products/p/media-1.webp"]')).not.toBeNull();
+      expect(root.querySelector('[data-testid^="upload-"]')).toBeNull();
+    } finally {
+      URL.createObjectURL = originalCreate;
+      URL.revokeObjectURL = originalRevoke;
+    }
+  });
+
+  it('shows a failed upload in place with the API reason', async () => {
+    const fixture = await openProduct();
+    await openTab(fixture, 'Médias');
+    const originalCreate = URL.createObjectURL;
+    URL.createObjectURL = () => 'blob:preview';
+    try {
+      const file = new File([new Uint8Array(16)], 'corrompu.png', { type: 'image/png' });
+      (fixture.componentInstance as unknown as { onFilesChosen(e: unknown): void }).onFilesChosen({
+        target: { files: [file], value: '' },
+      });
+      httpMock.expectOne(`/api/admin/v1/products/${productId}/media`).flush(
+        {
+          type: 'urn:cuppedo:error:invalid_media',
+          title: 'Validation Failed',
+          status: 422,
+          detail: 'invalid or unsupported image header',
+        },
+        { status: 422, statusText: 'Unprocessable Entity' },
+      );
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const failed = (fixture.nativeElement as HTMLElement).querySelector(
+        '[data-testid="upload-error"]',
+      );
+      expect(failed?.textContent).toContain('corrompu.png');
+      expect(failed?.textContent).toContain('invalid or unsupported image header');
+    } finally {
+      URL.createObjectURL = originalCreate;
+    }
   });
 });
