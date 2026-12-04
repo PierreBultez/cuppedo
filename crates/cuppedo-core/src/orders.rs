@@ -9,17 +9,19 @@ use std::str::FromStr;
 use cuppedo_ext::{BankTransferInstructions, PaymentInitiationContext, PaymentProvider};
 use cuppedo_types::{
     Address, CuppedoError, CurrencyCode, FulfillmentStatus, Money, OrderPaymentStatus, OrderStatus,
-    PaymentStatus, calendar_year_in_timezone, round_currency,
+    PaymentStatus, calendar_year_in_timezone, format_rate, round_currency,
 };
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{PgPool, Postgres, Transaction};
+use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::cart::{
     generate_opaque_token, hash_opaque_token, lock_active_cart_by_token, recalculate_cart_tx,
+    validate_active_country_tx,
 };
 use crate::catalog::parse_currency;
 use crate::tax::TaxBreakdownEntry;
@@ -458,15 +460,24 @@ pub async fn place_order(
     input: &PlaceOrderInput,
     payment_provider: &dyn PaymentProvider,
 ) -> Result<PlaceOrderOutput, CuppedoError> {
-    place_order_at(pool, input, payment_provider, OffsetDateTime::now_utc()).await
+    place_order_inner(pool, input, payment_provider, None).await
 }
 
-/// Clock-injectable `PlaceOrder` variant enabling deterministic Jan 1st timezone rollover testing (`T5`).
-pub async fn place_order_at(
+#[cfg(test)]
+async fn place_order_at(
     pool: &PgPool,
     input: &PlaceOrderInput,
     payment_provider: &dyn PaymentProvider,
     eval_now: OffsetDateTime,
+) -> Result<PlaceOrderOutput, CuppedoError> {
+    place_order_inner(pool, input, payment_provider, Some(eval_now)).await
+}
+
+async fn place_order_inner(
+    pool: &PgPool,
+    input: &PlaceOrderInput,
+    payment_provider: &dyn PaymentProvider,
+    clock_override: Option<OffsetDateTime>,
 ) -> Result<PlaceOrderOutput, CuppedoError> {
     validate_place_order_input(input, payment_provider)?;
 
@@ -478,6 +489,14 @@ pub async fn place_order_at(
 
     // 1. Lock Cart FOR UPDATE
     let cart_id = lock_active_cart_by_token(&mut tx, &token_hash).await?;
+
+    // Validate billing country against active `countries` rows (shipping country is validated inside `recalculate_cart_tx`).
+    let _ = validate_active_country_tx(
+        &mut tx,
+        &input.billing_address.country_code,
+        "billing_address.country_code",
+    )
+    .await?;
 
     // 2. Full EN 16931 Recalculation & Anti-Price-Drift Check (409 PRICE_CHANGED)
     let dest_country = input
@@ -585,6 +604,16 @@ pub async fn place_order_at(
     }
 
     // 4. Jan-1-Safe Atomic Annual Sequence UPSERT in legal_entities.timezone (jiff)
+    // Use PostgreSQL's transaction-stable `now()` so `order_number`, `orders.created_at`,
+    // and `orders.retention_until` all derive from the exact same clock.
+    let eval_now: OffsetDateTime = match clock_override {
+        Some(ts) => ts,
+        None => sqlx::query_scalar!(r#"SELECT now() AS "now!""#)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db_err)?,
+    };
+
     let fiscal_year =
         calendar_year_in_timezone(eval_now, &ctx.legal_entity_timezone).map_err(|err| {
             CuppedoError::Internal {
@@ -668,7 +697,7 @@ pub async fn place_order_at(
                     .display_with_minor_units(ctx.currency_minor_units),
                 "row_total_incl_tax": Money::new(line.row_total_incl_tax, ctx.currency_code)
                     .display_with_minor_units(ctx.currency_minor_units),
-                "tax_rate": Money::new(line.tax_rate, ctx.currency_code).display_with_minor_units(4),
+                "tax_rate": format_rate(line.tax_rate, 4),
                 "is_withdrawal_excluded": meta.is_withdrawal_excluded,
                 "withdrawal_exclusion_reason": meta.withdrawal_exclusion_reason,
             })
@@ -938,11 +967,33 @@ pub async fn place_order_at(
         grand_total: grand_total_money,
         currency_minor_units: ctx.currency_minor_units,
     };
-    let init_result = payment_provider.initiate_payment(&init_ctx).await?;
+    let init_result = match payment_provider.initiate_payment(&init_ctx).await {
+        Ok(res) => res,
+        Err(err) => {
+            tracing::error!(
+                order_id = %order_id,
+                order_number = %order_number,
+                provider_code = payment_provider.code(),
+                error = %err,
+                "Phase 2 payment initiation failed after Phase 1 commit"
+            );
+            let mut extensions = BTreeMap::new();
+            extensions.insert("order_id".to_owned(), json!(order_id.to_string()));
+            extensions.insert("order_number".to_owned(), json!(order_number));
+            extensions.insert("tracking_token".to_owned(), json!(tracking_token));
+            extensions.insert("retryable".to_owned(), json!(true));
+            return Err(CuppedoError::PaymentInitiationRetryable {
+                code: "payment_initiation_failed".to_owned(),
+                message: "order was created but payment initiation failed; retry payment initiation using order_id".to_owned(),
+                extensions,
+            });
+        }
+    };
 
     // Persist provider metadata in a tiny independent update if non-empty.
-    if !init_result.metadata.is_null() && init_result.metadata != json!({}) {
-        sqlx::query!(
+    if !init_result.metadata.is_null()
+        && init_result.metadata != json!({})
+        && let Err(err) = sqlx::query!(
             r#"
             UPDATE order_payments
             SET provider_transaction_id = COALESCE($2, provider_transaction_id),
@@ -956,7 +1007,23 @@ pub async fn place_order_at(
         )
         .execute(pool)
         .await
-        .map_err(db_err)?;
+    {
+        tracing::error!(
+            order_id = %order_id,
+            order_number = %order_number,
+            error = %err,
+            "Phase 2 post-commit payment metadata persistence failed"
+        );
+        let mut extensions = BTreeMap::new();
+        extensions.insert("order_id".to_owned(), json!(order_id.to_string()));
+        extensions.insert("order_number".to_owned(), json!(order_number));
+        extensions.insert("tracking_token".to_owned(), json!(tracking_token));
+        extensions.insert("retryable".to_owned(), json!(true));
+        return Err(CuppedoError::PaymentInitiationRetryable {
+            code: "payment_initiation_failed".to_owned(),
+            message: "order was created but payment metadata persistence failed; retry payment initiation using order_id".to_owned(),
+            extensions,
+        });
     }
 
     Ok(PlaceOrderOutput {
@@ -1035,14 +1102,16 @@ pub async fn confirm_bank_transfer(
     let order_currency = parse_currency(&order.currency_code)?;
     let minor_units = order.minor_units as u32;
     let expected_grand = round_currency(order.grand_total, minor_units);
-    let received_rounded = round_currency(input.received_amount.amount, minor_units);
 
-    if input.received_amount.currency != order_currency || received_rounded != expected_grand {
+    // Spec §5.2: strict exact equality against order grand_total (never pre-round received_amount).
+    if input.received_amount.currency != order_currency
+        || input.received_amount.amount != expected_grand
+    {
         let mut fields = BTreeMap::new();
         fields.insert(
             "received_amount".to_owned(),
             vec![format!(
-                "must match order grand_total ({} {})",
+                "must match order grand_total ({} {}) exactly",
                 Money::new(expected_grand, order_currency).display_with_minor_units(minor_units),
                 order_currency
             )],
@@ -1076,10 +1145,25 @@ pub async fn confirm_bank_transfer(
         message: "no pending bank_transfer payment attempt found on this order".to_owned(),
     })?;
 
-    let settled_at = input.received_at.unwrap_or_else(OffsetDateTime::now_utc);
+    let confirmed_at: OffsetDateTime = sqlx::query_scalar!(r#"SELECT now() AS "now!""#)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db_err)?;
+    let settled_at = input.received_at.unwrap_or(confirmed_at);
+    let confirmed_at_str = confirmed_at
+        .format(&Rfc3339)
+        .map_err(|err| CuppedoError::Internal {
+            message: format!("failed to format confirmed_at as RFC 3339: {err}"),
+        })?;
+    let received_at_str = settled_at
+        .format(&Rfc3339)
+        .map_err(|err| CuppedoError::Internal {
+            message: format!("failed to format received_at as RFC 3339: {err}"),
+        })?;
     let bank_ref = normalize_opt_str(&input.bank_reference);
     let capture_meta = json!({
-        "confirmed_at": settled_at.to_string(),
+        "confirmed_at": confirmed_at_str,
+        "received_at": received_at_str,
         "bank_reference": bank_ref,
     });
 
@@ -1649,7 +1733,7 @@ pub async fn get_admin_order_detail(
             qty_canceled: it.qty_canceled.normalize().to_string(),
             unit_price_excl_tax: Money::rounded(it.unit_price_excl_tax, currency, minor_units),
             unit_price_incl_tax: Money::rounded(it.unit_price_incl_tax, currency, minor_units),
-            tax_rate_percent: Money::new(it.tax_rate, currency).display_with_minor_units(2),
+            tax_rate_percent: format_rate(it.tax_rate, 2),
             row_discount_amount: Money::rounded(it.row_discount_amount, currency, minor_units),
             row_tax_amount: Money::rounded(it.row_tax_amount, currency, minor_units),
             row_total_excl_tax: Money::rounded(it.row_total_excl_tax, currency, minor_units),
@@ -1723,7 +1807,13 @@ pub async fn get_admin_order_detail(
     }
 
     let tax_breakdown_snapshot: Vec<TaxBreakdownEntry> =
-        serde_json::from_value(row.tax_breakdown_snapshot).unwrap_or_default();
+        serde_json::from_value(row.tax_breakdown_snapshot).map_err(|err| {
+            CuppedoError::Internal {
+                message: format!(
+                    "failed to deserialize tax_breakdown_snapshot for order {order_id}: {err}"
+                ),
+            }
+        })?;
 
     let grand_total = Money::rounded(row.grand_total, currency, minor_units);
     let grand_total_display = grand_total.display_with_minor_units(minor_units);
@@ -1839,5 +1929,171 @@ mod tests {
         };
         assert!(!canceled.can_create_shipment());
         assert!(!canceled.can_cancel_pre_invoice());
+    }
+
+    /// T5: Jan 1st Timezone Rollover (`Europe/Paris`, `jiff`) AND persisted single-clock `retention_until` check.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    async fn t5_jan_first_paris_rollover_and_persisted_retention_until(pool: PgPool) {
+        use cuppedo_payment_bank_transfer::BankTransferProvider;
+        use sqlx::postgres::PgPoolOptions;
+        use time::macros::datetime;
+
+        let report = crate::demo::install_demo_data(&pool)
+            .await
+            .expect("install demo data");
+        let connect_options = (*pool.connect_options()).clone();
+        let app_pool = PgPoolOptions::new()
+            .max_connections(8)
+            .after_connect(|conn, _meta| {
+                Box::pin(async move {
+                    sqlx::query("SET ROLE cuppedo_app").execute(conn).await?;
+                    Ok(())
+                })
+            })
+            .connect_with(connect_options)
+            .await
+            .expect("cuppedo_app pool");
+
+        let provider = BankTransferProvider::demo();
+        let addr = Address {
+            first_name: "Camille".to_owned(),
+            last_name: "Laurent".to_owned(),
+            company: None,
+            street_line1: "24 rue des Martyrs".to_owned(),
+            street_line2: None,
+            city: "Paris".to_owned(),
+            region: None,
+            postcode: "75009".to_owned(),
+            country_code: "FR".to_owned(),
+            phone: None,
+        };
+
+        let make_input = |token: String| PlaceOrderInput {
+            cart_token: token,
+            customer_email: "camille@example.invalid".to_owned(),
+            customer_first_name: "Camille".to_owned(),
+            customer_last_name: "Laurent".to_owned(),
+            billing_address: addr.clone(),
+            shipping_address: Some(addr.clone()),
+            buyer_company_name: None,
+            buyer_siren: None,
+            buyer_vat_number: None,
+            payment_provider_code: "bank_transfer".to_owned(),
+            terms_accepted: true,
+            terms_version: "v1.0-fr".to_owned(),
+            expected_grand_total: Money::new(
+                Decimal::from_str("89.90").expect("valid decimal"),
+                CurrencyCode::EUR,
+            ),
+        };
+
+        // 1. Deterministic Jan 1st timezone rollover via private `#[cfg(test)] place_order_at`
+        let cart1 = crate::cart::add_cart_item(
+            &app_pool,
+            None,
+            None,
+            report.demo_product_id,
+            Decimal::ONE,
+            json!({}),
+        )
+        .await
+        .expect("cart 1");
+        let order1 = place_order_at(
+            &app_pool,
+            &make_input(cart1.cart_token.expect("token 1")),
+            &provider,
+            datetime!(2026-12-31 22:59:59 UTC), // 23:59:59+01:00 Europe/Paris -> 2026
+        )
+        .await
+        .expect("order 1");
+        assert_eq!(order1.order_number, "ORD-2026-000001");
+
+        let cart2 = crate::cart::add_cart_item(
+            &app_pool,
+            None,
+            None,
+            report.demo_product_id,
+            Decimal::ONE,
+            json!({}),
+        )
+        .await
+        .expect("cart 2");
+        let order2 = place_order_at(
+            &app_pool,
+            &make_input(cart2.cart_token.expect("token 2")),
+            &provider,
+            datetime!(2026-12-31 23:00:01 UTC), // 00:00:01+01:00 Europe/Paris -> 2027
+        )
+        .await
+        .expect("order 2");
+        assert_eq!(order2.order_number, "ORD-2027-000001");
+
+        // 2. Production `place_order`: verify single PostgreSQL `now()` clock drives BOTH
+        //    `orders.order_number` fiscal year AND persisted `orders.retention_until`.
+        let cart3 = crate::cart::add_cart_item(
+            &app_pool,
+            None,
+            None,
+            report.demo_product_id,
+            Decimal::ONE,
+            json!({}),
+        )
+        .await
+        .expect("cart 3");
+        let order3 = place_order(
+            &app_pool,
+            &make_input(cart3.cart_token.expect("token 3")),
+            &provider,
+        )
+        .await
+        .expect("order 3");
+
+        let persisted: (Uuid, OffsetDateTime, OffsetDateTime, OffsetDateTime) = sqlx::query_as(
+            r#"
+            SELECT
+                legal_entity_id,
+                created_at,
+                retention_until,
+                compute_statutory_retention_until(legal_entity_id, created_at)
+            FROM orders
+            WHERE id = $1
+            "#,
+        )
+        .bind(order3.order_id)
+        .fetch_one(&app_pool)
+        .await
+        .expect("persisted order 3 row");
+
+        let expected_year =
+            calendar_year_in_timezone(persisted.1, "Europe/Paris").expect("paris year");
+        assert!(
+            order3
+                .order_number
+                .starts_with(&format!("ORD-{expected_year}-")),
+            "order_number {} must match DB created_at fiscal year {expected_year}",
+            order3.order_number
+        );
+        assert_eq!(
+            persisted.2, persisted.3,
+            "persisted orders.retention_until must match compute_statutory_retention_until(legal_entity_id, created_at)"
+        );
+
+        // Verify fiscal-year-end boundary helper on exact rollover timestamps as well.
+        let ret_2026: OffsetDateTime =
+            sqlx::query_scalar("SELECT compute_statutory_retention_until($1, $2)")
+                .bind(persisted.0)
+                .bind(datetime!(2026-12-31 22:59:59 UTC))
+                .fetch_one(&app_pool)
+                .await
+                .expect("ret 2026");
+        let ret_2027: OffsetDateTime =
+            sqlx::query_scalar("SELECT compute_statutory_retention_until($1, $2)")
+                .bind(persisted.0)
+                .bind(datetime!(2026-12-31 23:00:01 UTC))
+                .fetch_one(&app_pool)
+                .await
+                .expect("ret 2027");
+        assert_eq!(ret_2026, datetime!(2036-12-31 23:00:00 UTC));
+        assert_eq!(ret_2027, datetime!(2037-12-31 23:00:00 UTC));
     }
 }

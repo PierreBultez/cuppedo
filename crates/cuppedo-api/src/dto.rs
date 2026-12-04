@@ -6,7 +6,7 @@
 use cuppedo_core::{
     AdminOrderDetail, AdminOrderItemView, AdminOrderPaymentView, AdminOrderStatusHistoryView,
     AdminOrderSummary, CartItemView, CartView, CartWithToken, PlaceOrderOutput,
-    ResolvedStorefrontRoute, StorefrontBootstrap, StorefrontProductDetail,
+    ResolvedStorefrontRoute, StorefrontBootstrap, StorefrontCountry, StorefrontProductDetail,
     StorefrontProductSummary, TaxBreakdownEntry,
 };
 use cuppedo_ext::BankTransferInstructions;
@@ -61,6 +61,25 @@ impl From<StorefrontProductSummary> for StorefrontProductSummaryDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct StorefrontCountryDto {
+    pub code: String,
+    pub name_fr: String,
+    pub name_en: String,
+    pub is_eu_vat_territory: bool,
+}
+
+impl From<StorefrontCountry> for StorefrontCountryDto {
+    fn from(v: StorefrontCountry) -> Self {
+        Self {
+            code: v.code,
+            name_fr: v.name_fr,
+            name_en: v.name_en,
+            is_eu_vat_territory: v.is_eu_vat_territory,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct StorefrontBootstrapDto {
     pub store_id: Uuid,
     pub store_code: String,
@@ -79,6 +98,7 @@ pub struct StorefrontBootstrapDto {
     pub vat_exemption_mention: Option<String>,
     pub demo_mode: bool,
     pub featured_products: Vec<StorefrontProductSummaryDto>,
+    pub countries: Vec<StorefrontCountryDto>,
 }
 
 impl StorefrontBootstrapDto {
@@ -101,6 +121,7 @@ impl StorefrontBootstrapDto {
             vat_exemption_mention: v.vat_exemption_mention,
             demo_mode,
             featured_products: v.featured_products.into_iter().map(Into::into).collect(),
+            countries: v.countries.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -126,7 +147,6 @@ pub struct StorefrontProductDetailDto {
     pub tax_included: bool,
     pub tax_rate_percent: String,
     pub in_stock: bool,
-    pub available_qty: String,
     pub manage_stock: bool,
     pub allow_backorder: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -167,7 +187,6 @@ impl From<StorefrontProductDetail> for StorefrontProductDetailDto {
             tax_included: v.tax_included,
             tax_rate_percent: v.tax_rate_percent,
             in_stock: v.in_stock,
-            available_qty: v.available_qty,
             manage_stock: v.manage_stock,
             allow_backorder: v.allow_backorder,
             weight_grams: v.weight_grams,
@@ -307,6 +326,9 @@ pub struct CartDto {
     pub status: String,
     pub currency_code: CurrencyCode,
     pub currency_minor_units: u32,
+    pub destination_country: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub destination_postcode: Option<String>,
     pub is_vat_exempt: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vat_exemption_mention: Option<String>,
@@ -333,6 +355,8 @@ impl From<CartView> for CartDto {
             status: v.status,
             currency_code: v.currency_code,
             currency_minor_units: v.currency_minor_units,
+            destination_country: v.destination_country,
+            destination_postcode: v.destination_postcode,
             is_vat_exempt: v.is_vat_exempt,
             vat_exemption_mention: v.vat_exemption_mention,
             items: v.items.into_iter().map(Into::into).collect(),
@@ -352,8 +376,10 @@ impl From<CartView> for CartDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CartResponseDto {
-    /// Opaque guest cart token to pass back via the `X-Cart-Token` header on subsequent mutations.
-    pub cart_token: String,
+    /// Opaque guest cart token to pass back via `X-Cart-Token` on subsequent mutations.
+    /// Omitted when `GET /api/store/v1/cart` returns an ephemeral empty cart without DB writes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cart_token: Option<String>,
     pub cart: CartDto,
 }
 
@@ -364,6 +390,18 @@ impl From<CartWithToken> for CartResponseDto {
             cart: v.cart.into(),
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct UpdateCartDestinationRequestDto {
+    /// ISO 3166-1 alpha-2 country code present in active `countries` (e.g. `"FR"`, `"GP"`, `"US"`).
+    #[schema(example = "FR")]
+    pub country_code: String,
+    /// Optional destination postcode (used for EU special-territory VAT rules such as Canary Islands / Büsingen).
+    #[serde(default)]
+    pub postcode: Option<String>,
+    #[serde(default)]
+    pub store_code: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

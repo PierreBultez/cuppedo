@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT\n            ci.id,\n            ci.product_id,\n            ci.qty,\n            ci.custom_options,\n            p.product_type,\n            p.sku,\n            p.tax_class_id,\n            p.is_withdrawal_excluded,\n            p.withdrawal_exclusion_reason,\n            tc.code AS tax_class_code,\n            pt.name AS product_name,\n            pt.slug AS slug\n        FROM cart_items ci\n        JOIN products p ON p.id = ci.product_id\n        JOIN tax_classes tc ON tc.id = p.tax_class_id\n        JOIN product_translations pt\n          ON pt.product_id = p.id\n         AND pt.store_id = $2\n        WHERE ci.cart_id = $1\n        ORDER BY ci.created_at ASC, ci.id ASC\n        ",
+  "query": "\n        SELECT\n            ci.id,\n            ci.product_id,\n            ci.qty,\n            ci.custom_options,\n            p.product_type,\n            p.status AS product_status,\n            p.sku,\n            p.tax_class_id,\n            p.is_withdrawal_excluded,\n            p.withdrawal_exclusion_reason,\n            pc.is_enabled AS \"channel_is_enabled?\",\n            tc.code AS tax_class_code,\n            pt.name AS product_name,\n            pt.slug AS slug\n        FROM cart_items ci\n        JOIN products p ON p.id = ci.product_id\n        LEFT JOIN product_channels pc\n          ON pc.product_id = p.id\n         AND pc.channel_id = $3\n        JOIN tax_classes tc ON tc.id = p.tax_class_id\n        JOIN product_translations pt\n          ON pt.product_id = p.id\n         AND pt.store_id = $2\n        WHERE ci.cart_id = $1\n        ORDER BY ci.created_at ASC, ci.id ASC\n        ",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,17 @@
       },
       {
         "ordinal": 5,
+        "name": "product_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "products",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "sku",
         "type_info": "Text",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "tax_class_id",
         "type_info": "Uuid",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "is_withdrawal_excluded",
         "type_info": "Bool",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "withdrawal_exclusion_reason",
         "type_info": "Text",
         "origin": {
@@ -103,7 +114,18 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
+        "name": "channel_is_enabled?",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "product_channels",
+            "name": "is_enabled"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
         "name": "tax_class_code",
         "type_info": "Text",
         "origin": {
@@ -114,7 +136,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 12,
         "name": "product_name",
         "type_info": "Text",
         "origin": {
@@ -125,7 +147,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 13,
         "name": "slug",
         "type_info": "Text",
         "origin": {
@@ -139,6 +161,7 @@
     "parameters": {
       "Left": [
         "Uuid",
+        "Uuid",
         "Uuid"
       ]
     },
@@ -151,11 +174,13 @@
       false,
       false,
       false,
+      false,
       true,
+      false,
       false,
       false,
       false
     ]
   },
-  "hash": "ca7a20317873b3f708b1895d2d2344e9d6e1c1a4069ecc154f3fff9384cb72f7"
+  "hash": "72d503b6b1795592d652c6e94186d42f275ff91bf3377e1764b2253121641a1e"
 }

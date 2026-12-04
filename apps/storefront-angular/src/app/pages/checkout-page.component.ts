@@ -1,9 +1,27 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { FormField, FormRoot, email, form, maxLength, pattern, required } from '@angular/forms/signals';
 import { Router, RouterLink } from '@angular/router';
+import { type StorefrontCountryDto, getStorefrontBootstrapResource } from '@cuppedo/sdk-angular';
 
 import { CartStateService } from '../core/cart-state.service';
+
+const FALLBACK_COUNTRIES: readonly StorefrontCountryDto[] = [
+  { code: 'FR', name_fr: 'France', name_en: 'France', is_eu_vat_territory: true },
+  { code: 'BE', name_fr: 'Belgique', name_en: 'Belgium', is_eu_vat_territory: true },
+  { code: 'DE', name_fr: 'Allemagne', name_en: 'Germany', is_eu_vat_territory: true },
+  { code: 'ES', name_fr: 'Espagne', name_en: 'Spain', is_eu_vat_territory: true },
+  { code: 'IT', name_fr: 'Italie', name_en: 'Italy', is_eu_vat_territory: true },
+  { code: 'GP', name_fr: 'Guadeloupe', name_en: 'Guadeloupe', is_eu_vat_territory: false },
+  { code: 'MQ', name_fr: 'Martinique', name_en: 'Martinique', is_eu_vat_territory: false },
+  { code: 'GF', name_fr: 'Guyane', name_en: 'French Guiana', is_eu_vat_territory: false },
+  { code: 'RE', name_fr: 'La Réunion', name_en: 'Réunion', is_eu_vat_territory: false },
+  { code: 'YT', name_fr: 'Mayotte', name_en: 'Mayotte', is_eu_vat_territory: false },
+  { code: 'MC', name_fr: 'Monaco', name_en: 'Monaco', is_eu_vat_territory: true },
+  { code: 'CH', name_fr: 'Suisse', name_en: 'Switzerland', is_eu_vat_territory: false },
+  { code: 'GB', name_fr: 'Royaume-Uni', name_en: 'United Kingdom', is_eu_vat_territory: false },
+  { code: 'US', name_fr: 'États-Unis', name_en: 'United States', is_eu_vat_territory: false },
+];
 
 interface CheckoutFormModel {
   customerEmail: string;
@@ -129,14 +147,19 @@ interface CheckoutFormModel {
                   </div>
                   <div>
                     <label for="country" class="block text-sm font-medium text-stone-700">
-                      Pays (ISO-2) *
+                      Pays de livraison *
                     </label>
-                    <input
+                    <select
                       id="country"
-                      type="text"
                       [formField]="checkoutForm.countryCode"
-                      class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm uppercase"
-                    />
+                      class="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900"
+                    >
+                      @for (country of availableCountries(); track country.code) {
+                        <option [value]="country.code">
+                          {{ country.name_fr }} ({{ country.code }})
+                        </option>
+                      }
+                    </select>
                   </div>
                 </div>
               </fieldset>
@@ -232,14 +255,25 @@ interface CheckoutFormModel {
                   </div>
                 }
                 <div class="flex justify-between pt-2 text-base font-bold text-stone-950">
-                  <dt>Total TTC</dt>
+                  <dt>Total à payer</dt>
                   <dd>{{ cart.grand_total_display }} {{ cart.currency_code }}</dd>
                 </div>
               </dl>
 
+              @if (exemptionNotice(); as notice) {
+                <p class="mt-3 rounded-lg bg-stone-50 p-2.5 text-xs text-stone-700">
+                  {{ notice }}
+                </p>
+              }
+
               <button
                 type="submit"
-                [disabled]="submitting() || checkoutForm().invalid() || !model().termsAccepted"
+                [disabled]="
+                  submitting() ||
+                  updatingDestination() ||
+                  checkoutForm().invalid() ||
+                  !model().termsAccepted
+                "
                 class="mt-6 w-full rounded-lg bg-stone-950 px-4 py-3 text-sm font-semibold text-white hover:bg-stone-800 disabled:cursor-not-allowed disabled:bg-stone-400"
               >
                 Commande avec obligation de paiement
@@ -254,9 +288,29 @@ interface CheckoutFormModel {
 export class CheckoutPageComponent implements OnInit {
   protected readonly cartState = inject(CartStateService);
   private readonly router = inject(Router);
+  private readonly bootstrap = getStorefrontBootstrapResource();
 
   protected readonly submitting = signal(false);
+  protected readonly updatingDestination = signal(false);
   protected readonly errorMsg = signal<string | null>(null);
+  private lastSyncedDestination = '';
+
+  protected readonly availableCountries = computed<readonly StorefrontCountryDto[]>(() => {
+    const loaded = this.bootstrap.value()?.countries;
+    return loaded && loaded.length > 0 ? loaded : FALLBACK_COUNTRIES;
+  });
+
+  protected readonly exemptionNotice = computed<string | null>(() => {
+    const cart = this.cartState.cart();
+    if (!cart) {
+      return null;
+    }
+    if (cart.vat_exemption_mention) {
+      return cart.vat_exemption_mention;
+    }
+    const lineMention = cart.tax_breakdown.find((entry) => entry.exemption_mention)?.exemption_mention;
+    return lineMention ?? null;
+  });
 
   protected readonly model = signal<CheckoutFormModel>({
     customerEmail: '',
@@ -296,11 +350,70 @@ export class CheckoutPageComponent implements OnInit {
     },
   );
 
+  constructor() {
+    // Recalculate cart VAT / DOM / export totals whenever destination country or postcode changes.
+    effect(() => {
+      const cart = this.cartState.cart();
+      const { countryCode, postcode } = this.model();
+      if (!cart || cart.items.length === 0) {
+        return;
+      }
+      const normalizedCountry = countryCode.trim().toUpperCase();
+      if (!/^[A-Z]{2}$/.test(normalizedCountry)) {
+        return;
+      }
+      const normalizedPostcode = postcode.trim();
+      const currentKey = `${normalizedCountry}|${normalizedPostcode}`;
+      const cartKey = `${cart.destination_country.toUpperCase()}|${(cart.destination_postcode ?? '').trim()}`;
+      if (currentKey === cartKey || currentKey === this.lastSyncedDestination) {
+        this.lastSyncedDestination = currentKey;
+        return;
+      }
+      this.lastSyncedDestination = currentKey;
+      void this.syncDestination(normalizedCountry, normalizedPostcode);
+    });
+  }
+
   ngOnInit(): void {
-    if (!this.cartState.cart()) {
-      void this.cartState.loadCart().catch(() => {
+    const existing = this.cartState.cart();
+    if (existing) {
+      this.hydrateDestinationFromCart(existing.destination_country, existing.destination_postcode);
+      return;
+    }
+    void this.cartState
+      .loadCart()
+      .then((cart) => {
+        this.hydrateDestinationFromCart(cart.destination_country, cart.destination_postcode);
+      })
+      .catch(() => {
         this.errorMsg.set('Impossible de charger votre panier.');
       });
+  }
+
+  private hydrateDestinationFromCart(country: string, postcode?: string | null): void {
+    const normalizedCountry = country.trim().toUpperCase();
+    const normalizedPostcode = (postcode ?? '').trim();
+    this.lastSyncedDestination = `${normalizedCountry}|${normalizedPostcode}`;
+    this.model.update((prev) => ({
+      ...prev,
+      countryCode: normalizedCountry || prev.countryCode,
+      postcode: normalizedPostcode || prev.postcode,
+    }));
+  }
+
+  private async syncDestination(countryCode: string, postcode: string): Promise<void> {
+    this.updatingDestination.set(true);
+    try {
+      await this.cartState.updateDestination(countryCode, postcode || undefined);
+      this.errorMsg.set(null);
+    } catch (err) {
+      if (err instanceof HttpErrorResponse && err.error?.detail) {
+        this.errorMsg.set(String(err.error.detail));
+      } else {
+        this.errorMsg.set('Impossible de recalculer les taxes pour cette destination.');
+      }
+    } finally {
+      this.updatingDestination.set(false);
     }
   }
 
@@ -347,7 +460,7 @@ export class CheckoutPageComponent implements OnInit {
       if (err instanceof HttpErrorResponse && err.status === 409) {
         const problemType: string | undefined = err.error?.type;
         if (problemType === 'urn:cuppedo:error:price_changed') {
-          await this.cartState.loadCart();
+          await this.cartState.updateDestination(address.country_code, address.postcode);
           this.errorMsg.set(
             'Le montant du panier a évolué. Le récapitulatif a été actualisé ; veuillez vérifier puis confirmer à nouveau.',
           );
@@ -356,6 +469,10 @@ export class CheckoutPageComponent implements OnInit {
         } else {
           this.errorMsg.set(err.error?.detail ?? 'Conflit lors de la validation de la commande.');
         }
+      } else if (err instanceof HttpErrorResponse && err.status === 503 && err.error?.order_number) {
+        this.errorMsg.set(
+          `Votre commande ${String(err.error.order_number)} a bien été enregistrée mais l'initialisation du paiement a échoué temporairement. Conservez cette référence et contactez le support ou réessayez.`,
+        );
       } else {
         this.errorMsg.set('Erreur lors de la validation de la commande. Veuillez réessayer.');
       }

@@ -39,6 +39,7 @@ import type {
   ResolveRouteResponseDto,
   ResolveStorefrontPathParams,
   StorefrontBootstrapDto,
+  UpdateCartDestinationRequestDto,
   UpdateCartItemRequestDto
 } from './model';
 
@@ -355,7 +356,9 @@ export class CuppedoAPIService {
   }
 
 /**
- * @summary Retrieve (or initialize) the current guest cart with full EN 16931 recalculated totals.
+ * When `X-Cart-Token` is absent or expired, returns an ephemeral empty cart with `cart_token: null`
+ * and performs zero database writes.
+ * @summary Retrieve the current guest cart with full EN 16931 recalculated totals.
  */
  getCart<TData = CartResponseDto>(params?: GetCartParams, options?: HttpClientBodyOptions): Observable<TData>;
  getCart<TData = CartResponseDto>(params?: GetCartParams, options?: HttpClientEventOptions): Observable<HttpEvent<TData>>;
@@ -387,6 +390,44 @@ export class CuppedoAPIService {
     ...(options as Omit<NonNullable<typeof options>, 'observe'>),
         observe: 'body',
         params: filteredParams,}
+    );
+  }
+
+/**
+ * @summary Update the guest cart shipping destination (`country_code`, optional `postcode`) and
+return immediately recalculated VAT / DOM / export totals.
+ */
+ updateCartDestination<TData = CartResponseDto>(updateCartDestinationRequestDto: UpdateCartDestinationRequestDto, options?: HttpClientBodyOptions): Observable<TData>;
+ updateCartDestination<TData = CartResponseDto>(updateCartDestinationRequestDto: UpdateCartDestinationRequestDto, options?: HttpClientEventOptions): Observable<HttpEvent<TData>>;
+ updateCartDestination<TData = CartResponseDto>(updateCartDestinationRequestDto: UpdateCartDestinationRequestDto, options?: HttpClientResponseOptions): Observable<AngularHttpResponse<TData>>;
+  updateCartDestination<TData = CartResponseDto>(
+    updateCartDestinationRequestDto: UpdateCartDestinationRequestDto, options?: HttpClientObserveOptions): Observable<TData | HttpEvent<TData> | AngularHttpResponse<TData>> {
+    if (options?.observe === 'events') {
+      return this.http.patch<TData>(
+      `/api/store/v1/cart/destination`,
+      updateCartDestinationRequestDto,{
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'events',
+      }
+    );
+    }
+
+    if (options?.observe === 'response') {
+      return this.http.patch<TData>(
+      `/api/store/v1/cart/destination`,
+      updateCartDestinationRequestDto,{
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'response',
+      }
+    );
+    }
+
+    return this.http.patch<TData>(
+      `/api/store/v1/cart/destination`,
+      updateCartDestinationRequestDto,{
+        ...(options as Omit<NonNullable<typeof options>, 'observe'>),
+        observe: 'body',
+      }
     );
   }
 
@@ -617,6 +658,7 @@ export type CancelAdminOrderClientResult = NonNullable<AdminOrderDetailDto>
 export type ConfirmAdminBankTransferClientResult = NonNullable<AdminOrderDetailDto>
 export type GetStorefrontBootstrapClientResult = NonNullable<StorefrontBootstrapDto>
 export type GetCartClientResult = NonNullable<CartResponseDto>
+export type UpdateCartDestinationClientResult = NonNullable<CartResponseDto>
 export type AddCartItemClientResult = NonNullable<CartResponseDto>
 export type RemoveCartItemClientResult = NonNullable<CartResponseDto>
 export type UpdateCartItemClientResult = NonNullable<CartResponseDto>

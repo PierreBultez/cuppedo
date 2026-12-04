@@ -8,7 +8,8 @@
 use std::collections::BTreeMap;
 
 use cuppedo_types::{
-    CuppedoError, CurrencyCode, Money, VatCategoryCode, floor_minor_units, round_currency,
+    CuppedoError, CurrencyCode, Money, VatCategoryCode, floor_minor_units, format_rate,
+    round_currency,
 };
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -465,8 +466,7 @@ fn rate_to_multiplier(rate_pct: Decimal) -> Decimal {
 }
 
 fn format_tax_rate_4dp(rate: Decimal) -> String {
-    // Tax rates are stored as NUMERIC(7, 4); use Money::display_with_minor_units(4) for exact 4dp formatting.
-    Money::new(rate, CurrencyCode::EUR).display_with_minor_units(4)
+    format_rate(rate, 4)
 }
 
 /// Resolve effective unit price in channel mode (normalizing mismatched row flags and applying

@@ -1,0 +1,50 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT code, name_i18n, is_eu_vat_territory\n        FROM countries\n        WHERE is_active = TRUE\n        ORDER BY code ASC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "code",
+        "type_info": "Bpchar",
+        "origin": {
+          "Table": {
+            "table": "countries",
+            "name": "code"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name_i18n",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "countries",
+            "name": "name_i18n"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "is_eu_vat_territory",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "countries",
+            "name": "is_eu_vat_territory"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f65ccae8231698865cb35f46270b96b021429528d65bca97c51ac8e15b16777c"
+}

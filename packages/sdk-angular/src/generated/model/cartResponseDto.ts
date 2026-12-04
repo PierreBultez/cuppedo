@@ -9,6 +9,10 @@ import type { CartDto } from './cartDto';
 
 export interface CartResponseDto {
   cart: CartDto;
-  /** Opaque guest cart token to pass back via the `X-Cart-Token` header on subsequent mutations. */
-  cart_token: string;
+  /**
+     * Opaque guest cart token to pass back via `X-Cart-Token` on subsequent mutations.
+     * Omitted when `GET /api/store/v1/cart` returns an ephemeral empty cart without DB writes.
+     * @nullable
+     */
+  cart_token?: string | null;
 }

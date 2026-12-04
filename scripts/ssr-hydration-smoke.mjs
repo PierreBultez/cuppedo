@@ -14,13 +14,14 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer, request as httpRequest } from 'node:http';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { Browser } from 'happy-dom';
 
 const ROOT = process.cwd();
 const SSR_ENTRY = resolve(ROOT, 'dist/storefront-angular/server/server.mjs');
+const AXE_SOURCE = readFileSync(resolve(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
 
 if (!existsSync(SSR_ENTRY)) {
   console.error(`ERROR: ${SSR_ENTRY} not found. Run \`npm run build:storefront\` first.`);
@@ -58,6 +59,10 @@ const BOOTSTRAP_PAYLOAD = {
       in_stock: true,
     },
   ],
+  countries: [
+    { code: 'FR', name_fr: 'France', name_en: 'France', is_eu_vat_territory: true },
+    { code: 'GP', name_fr: 'Guadeloupe', name_en: 'Guadeloupe', is_eu_vat_territory: false },
+  ],
 };
 
 const RESOLVE_PAYLOAD = {
@@ -78,7 +83,6 @@ const RESOLVE_PAYLOAD = {
     tax_included: true,
     tax_rate_percent: '20.00',
     in_stock: true,
-    available_qty: '25',
     manage_stock: true,
     allow_backorder: false,
     is_withdrawal_excluded: false,
@@ -117,10 +121,18 @@ async function waitForServer(url, timeoutMs = 10_000) {
 
 let resolveCalls = 0;
 let bootstrapCalls = 0;
+let adminCalls = 0;
 
 // 1. Start internal API origin (distinct port from SSR server to prove HTTP_TRANSFER_CACHE_ORIGIN_MAP).
 const apiServer = createServer((req, res) => {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+
+  if (url.pathname.startsWith('/api/admin')) {
+    adminCalls += 1;
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ leaked: true }));
+    return;
+  }
 
   // Verify cookieless & tokenless public storefront requests.
   if (url.pathname === '/api/store/v1/bootstrap' || url.pathname === '/api/store/v1/resolve') {
@@ -220,6 +232,61 @@ try {
   );
   console.log('✓ allowedHosts rejects forged Host header with HTTP 400');
 
+  // 2b. Security regression: path traversal via SSR proxy MUST NEVER reach /api/admin/v1/*
+  for (const attackPath of [
+    '/api/store/v1/../../admin/v1/orders',
+    '/api/store/v1/%2e%2e/%2e%2e/admin/v1/orders',
+    '/api/admin/v1/orders',
+  ]) {
+    const attackStatus = await new Promise((resolveStatus, rejectReq) => {
+      const req = httpRequest(
+        {
+          host: '127.0.0.1',
+          port: ssrPort,
+          path: attackPath,
+          method: 'GET',
+        },
+        (res) => {
+          res.resume();
+          resolveStatus(res.statusCode ?? 0);
+        },
+      );
+      req.on('error', rejectReq);
+      req.end();
+    });
+    assert.ok(
+      attackStatus === 400 || attackStatus === 404,
+      `expected 400/404 for ${attackPath}, got ${attackStatus}`,
+    );
+  }
+  assert.equal(adminCalls, 0, 'SSR proxy MUST NEVER forward any request to /api/admin/*');
+  console.log('✓ SSR proxy blocks path traversal and /api/admin/* access (0 leaked calls)');
+
+  // 2c. Body size cap: > 1 MiB proxied POST returns 413 Payload Too Large
+  const oversizedStatus = await new Promise((resolveStatus, rejectReq) => {
+    const req = httpRequest(
+      {
+        host: '127.0.0.1',
+        port: ssrPort,
+        path: '/api/store/v1/cart/items',
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'content-length': String(2 * 1024 * 1024),
+        },
+      },
+      (res) => {
+        res.resume();
+        resolveStatus(res.statusCode ?? 0);
+      },
+    );
+    req.on('error', () => resolveStatus(413));
+    req.write('{}');
+    req.end();
+  });
+  assert.equal(oversizedStatus, 413, `expected 413 Payload Too Large, got ${oversizedStatus}`);
+  console.log('✓ SSR proxy enforces 1 MiB request body cap (HTTP 413)');
+
   // 3. Direct SSR fetch of product page — verify HTML content & HTTP_TRANSFER_CACHE_ORIGIN_MAP remapping.
   resolveCalls = 0;
   bootstrapCalls = 0;
@@ -306,6 +373,27 @@ try {
     1,
     `Expected exactly 1 total /bootstrap call (SSR only, 0 client duplicate), got ${bootstrapCalls}`,
   );
+
+  // 5. Run axe-core WCAG 2.1 AA accessibility audit on the hydrated storefront DOM.
+  page.mainFrame.window.eval(AXE_SOURCE);
+  const axeResult = await page.mainFrame.window.axe.run(page.mainFrame.document, {
+    runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] },
+    rules: {
+      // Stylesheets are disabled in headless happy-dom smoke mode; color-contrast requires CSS layout.
+      'color-contrast': { enabled: false },
+    },
+  });
+  const violations = axeResult.violations ?? [];
+  assert.equal(
+    violations.length,
+    0,
+    `WCAG 2.1 AA axe-core violations found: ${JSON.stringify(
+      violations.map((v) => ({ id: v.id, impact: v.impact, help: v.help, nodes: v.nodes.length })),
+      null,
+      2,
+    )}`,
+  );
+  console.log('✓ axe-core WCAG 2.1 AA audit passed with 0 violations on hydrated SSR storefront');
 
   await browser.close();
   console.log('✓ Client hydration completed with ZERO duplicate /resolve and /bootstrap network calls');

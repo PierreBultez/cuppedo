@@ -1,6 +1,6 @@
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { extname, join, resolve } from 'node:path';
+import { extname, join, resolve, sep } from 'node:path';
 
 import {
   AngularNodeAppEngine,
@@ -13,6 +13,7 @@ const browserDistFolder = resolve(import.meta.dirname, '../browser');
 const internalApiOrigin = (
   process.env['CUPPEDO_API_INTERNAL_URL'] ?? 'http://127.0.0.1:8080'
 ).replace(/\/+$/, '');
+const MAX_PROXY_BODY_BYTES = 1_048_576; // 1 MiB cap for proxied storefront API payloads
 
 const allowedHosts = (process.env['NG_ALLOWED_HOSTS'] ?? 'localhost,127.0.0.1,[::1]')
   .split(',')
@@ -37,16 +38,35 @@ const MIME_TYPES: Record<string, string> = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
-function tryServeStaticAsset(req: IncomingMessage, res: ServerResponse): boolean {
+function containsPathTraversal(rawPath: string): boolean {
+  const pathOnly = rawPath.split('?')[0] ?? '/';
+  // Reject raw or percent-encoded dot-segments and backslashes before URL normalization.
+  if (
+    pathOnly.includes('\\') ||
+    /(?:^|\/)\.\.(?:\/|$)/.test(pathOnly) ||
+    /%2e/i.test(pathOnly) ||
+    /%2f/i.test(pathOnly) ||
+    /%5c/i.test(pathOnly)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function tryServeStaticAsset(
+  req: IncomingMessage,
+  res: ServerResponse,
+  normalizedPathname: string,
+): boolean {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     return false;
   }
-  const urlPath = (req.url ?? '/').split('?')[0] ?? '/';
-  if (urlPath === '/' || urlPath.endsWith('/')) {
+  if (normalizedPathname === '/' || normalizedPathname.endsWith('/')) {
     return false;
   }
-  const candidate = resolve(join(browserDistFolder, urlPath));
-  if (!candidate.startsWith(browserDistFolder) || !existsSync(candidate)) {
+  const candidate = resolve(join(browserDistFolder, normalizedPathname));
+  const safePrefix = browserDistFolder.endsWith(sep) ? browserDistFolder : `${browserDistFolder}${sep}`;
+  if (!candidate.startsWith(safePrefix) || !existsSync(candidate)) {
     return false;
   }
   const stat = statSync(candidate);
@@ -57,7 +77,9 @@ function tryServeStaticAsset(req: IncomingMessage, res: ServerResponse): boolean
   res.writeHead(200, {
     'content-type': MIME_TYPES[ext] ?? 'application/octet-stream',
     'content-length': stat.size,
-    'cache-control': urlPath.includes('-') ? 'public, max-age=31536000, immutable' : 'public, max-age=3600',
+    'cache-control': normalizedPathname.includes('-')
+      ? 'public, max-age=31536000, immutable'
+      : 'public, max-age=3600',
   });
   if (req.method === 'HEAD') {
     res.end();
@@ -67,12 +89,48 @@ function tryServeStaticAsset(req: IncomingMessage, res: ServerResponse): boolean
   return true;
 }
 
-async function proxyApiRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const targetUrl = `${internalApiOrigin}${req.url ?? '/'}`;
+async function proxyApiRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  normalizedPathAndSearch: string,
+): Promise<void> {
+  const contentLengthHeader = req.headers['content-length'];
+  if (typeof contentLengthHeader === 'string') {
+    const declaredLength = Number.parseInt(contentLengthHeader, 10);
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_PROXY_BODY_BYTES) {
+      res.writeHead(413, { 'content-type': 'application/problem+json' });
+      res.end(
+        JSON.stringify({
+          type: 'urn:cuppedo:error:payload_too_large',
+          title: 'Payload Too Large',
+          status: 413,
+          detail: `request body exceeds ${MAX_PROXY_BODY_BYTES} byte limit`,
+        }),
+      );
+      return;
+    }
+  }
+
+  const targetUrl = `${internalApiOrigin}${normalizedPathAndSearch}`;
   const chunks: Buffer[] = [];
+  let totalBytes = 0;
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     for await (const chunk of req) {
-      chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+      totalBytes += buf.length;
+      if (totalBytes > MAX_PROXY_BODY_BYTES) {
+        res.writeHead(413, { 'content-type': 'application/problem+json' });
+        res.end(
+          JSON.stringify({
+            type: 'urn:cuppedo:error:payload_too_large',
+            title: 'Payload Too Large',
+            status: 413,
+            detail: `request body exceeds ${MAX_PROXY_BODY_BYTES} byte limit`,
+          }),
+        );
+        return;
+      }
+      chunks.push(buf);
     }
   }
 
@@ -110,13 +168,51 @@ async function proxyApiRequest(req: IncomingMessage, res: ServerResponse): Promi
 async function handleNodeRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const rawUrl = req.url ?? '/';
 
-  // Same-origin proxy for storefront API calls (never forwards /api/admin/v1).
-  if (rawUrl.startsWith('/api/store/v1/') || rawUrl === '/health') {
-    await proxyApiRequest(req, res);
+  if (containsPathTraversal(rawUrl)) {
+    res.writeHead(400, { 'content-type': 'application/problem+json' });
+    res.end(
+      JSON.stringify({
+        type: 'urn:cuppedo:error:invalid_path',
+        title: 'Bad Request',
+        status: 400,
+        detail: 'path traversal sequences are forbidden',
+      }),
+    );
     return;
   }
 
-  if (tryServeStaticAsset(req, res)) {
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(rawUrl, 'http://cuppedo.local');
+  } catch {
+    res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('Bad Request');
+    return;
+  }
+
+  const normalizedPathname = parsedUrl.pathname;
+
+  // Defense-in-depth: never route or proxy `/api/admin/*` through the public Storefront SSR server.
+  if (normalizedPathname === '/api/admin' || normalizedPathname.startsWith('/api/admin/')) {
+    res.writeHead(404, { 'content-type': 'application/problem+json' });
+    res.end(
+      JSON.stringify({
+        type: 'urn:cuppedo:error:not_found',
+        title: 'Not Found',
+        status: 404,
+        detail: 'admin API is not exposed on the storefront server',
+      }),
+    );
+    return;
+  }
+
+  // Same-origin proxy strictly for normalized Storefront API paths and `/health`.
+  if (normalizedPathname.startsWith('/api/store/v1/') || normalizedPathname === '/health') {
+    await proxyApiRequest(req, res, `${normalizedPathname}${parsedUrl.search}`);
+    return;
+  }
+
+  if (tryServeStaticAsset(req, res, normalizedPathname)) {
     return;
   }
 

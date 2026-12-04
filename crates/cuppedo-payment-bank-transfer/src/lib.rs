@@ -49,22 +49,42 @@ pub struct BankTransferConfig {
     pub expiration_days: i64,
 }
 
-impl Default for BankTransferConfig {
-    fn default() -> Self {
+impl BankTransferConfig {
+    /// Blank configuration template used when loading production environment variables.
+    ///
+    /// Fails [`Self::validate`] until `account_holder`, `iban`, and `bic` are explicitly supplied
+    /// (or `enabled` is set to `false`). Production servers MUST never fall back to demo IBAN/BIC values.
+    #[must_use]
+    pub fn unconfigured() -> Self {
         Self {
             enabled: true,
             title: "Virement bancaire".to_owned(),
-            account_holder: "Cuppedo Demo SAS".to_owned(),
-            bank_name: "Banque Démo France".to_owned(),
-            iban: "FR7630006000011234567890189".to_owned(),
-            bic: "AGRIFRPPXXX".to_owned(),
+            account_holder: String::new(),
+            bank_name: String::new(),
+            iban: String::new(),
+            bic: String::new(),
             instructions_i18n: "Merci d'indiquer votre numéro de commande en référence du virement. Votre commande sera confirmée dès réception des fonds.".to_owned(),
             expiration_days: DEFAULT_EXPIRATION_DAYS,
         }
     }
-}
 
-impl BankTransferConfig {
+    /// Explicit demo-only fallback configuration (ONLY allowed when `CUPPEDO_DEMO_MODE=true` or in tests).
+    ///
+    /// Uses an explicitly synthetic non-routable BIC (`CUPPFR00XXX`) and placeholder demo details.
+    #[must_use]
+    pub fn demo_defaults() -> Self {
+        Self {
+            enabled: true,
+            title: "Virement bancaire (Démo)".to_owned(),
+            account_holder: "Cuppedo Demo SAS (NE PAS PAYER)".to_owned(),
+            bank_name: "Banque Fictive Démo".to_owned(),
+            iban: "FR0000000000000000000000000".to_owned(),
+            bic: "CUPPFR00XXX".to_owned(),
+            instructions_i18n: "MODE DÉMONSTRATION — Ne réalisez aucun virement réel. Indiquez la référence de commande pour simuler la confirmation en back-office.".to_owned(),
+            expiration_days: DEFAULT_EXPIRATION_DAYS,
+        }
+    }
+
     /// Validate configuration invariants defined in `docs/specs/checkout-and-payment-state-machine.md §5.1`.
     pub fn validate(&self) -> Result<(), CuppedoError> {
         let mut fields = BTreeMap::new();
@@ -113,7 +133,7 @@ impl BankTransferConfig {
 }
 
 /// Official Cuppedo Bank Transfer payment module.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct BankTransferProvider {
     config: BankTransferConfig,
 }
@@ -123,6 +143,16 @@ impl BankTransferProvider {
     pub fn new(config: BankTransferConfig) -> Result<Self, CuppedoError> {
         config.validate()?;
         Ok(Self { config })
+    }
+
+    /// Construct a demo-mode [`BankTransferProvider`] with explicitly synthetic placeholder details.
+    ///
+    /// Production binaries MUST only call this when `CUPPEDO_DEMO_MODE=true`.
+    #[must_use]
+    pub fn demo() -> Self {
+        Self {
+            config: BankTransferConfig::demo_defaults(),
+        }
     }
 
     /// Access the active provider configuration.
@@ -316,7 +346,7 @@ mod tests {
 
     #[test]
     fn config_section_schema_passes_validation() {
-        let provider = BankTransferProvider::default();
+        let provider = BankTransferProvider::demo();
         assert_eq!(provider.id(), "bank_transfer");
         let sections = provider.config_sections();
         assert_eq!(sections.len(), 1);
@@ -333,23 +363,34 @@ mod tests {
     }
 
     #[test]
+    fn unconfigured_enabled_bank_transfer_is_rejected() {
+        assert!(BankTransferProvider::new(BankTransferConfig::unconfigured()).is_err());
+
+        let disabled = BankTransferConfig {
+            enabled: false,
+            ..BankTransferConfig::unconfigured()
+        };
+        assert!(BankTransferProvider::new(disabled).is_ok());
+    }
+
+    #[test]
     fn config_rejects_out_of_range_expiration_days() {
         let too_low = BankTransferConfig {
             expiration_days: 0,
-            ..BankTransferConfig::default()
+            ..BankTransferConfig::demo_defaults()
         };
         assert!(BankTransferProvider::new(too_low).is_err());
 
         let too_high = BankTransferConfig {
             expiration_days: 31,
-            ..BankTransferConfig::default()
+            ..BankTransferConfig::demo_defaults()
         };
         assert!(BankTransferProvider::new(too_high).is_err());
     }
 
     #[tokio::test]
     async fn initiate_payment_returns_wire_instructions_without_external_calls() {
-        let provider = BankTransferProvider::default();
+        let provider = BankTransferProvider::demo();
         assert_eq!(provider.order_expiration_seconds(), 7 * 86_400);
 
         let ctx = PaymentInitiationContext {

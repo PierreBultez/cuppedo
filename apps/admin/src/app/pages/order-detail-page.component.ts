@@ -5,11 +5,18 @@ import { FormField, FormRoot, form, required } from '@angular/forms/signals';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatChipsModule } from '@angular/material/chips';
+import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatDividerModule } from '@angular/material/divider';
 import { MatTableModule } from '@angular/material/table';
 import { RouterLink } from '@angular/router';
 import { CuppedoAPIService, getAdminOrderResource } from '@cuppedo/sdk-angular';
 import { firstValueFrom } from 'rxjs';
+
+import {
+  ConfirmCancelDialogComponent,
+  type ConfirmCancelDialogData,
+  type ConfirmCancelDialogResult,
+} from './confirm-cancel-dialog.component';
 
 interface ConfirmWireModel {
   receivedAmount: string;
@@ -26,6 +33,7 @@ interface ConfirmWireModel {
     MatButtonModule,
     MatCardModule,
     MatChipsModule,
+    MatDialogModule,
     MatDividerModule,
     MatTableModule,
     RouterLink,
@@ -190,14 +198,18 @@ interface ConfirmWireModel {
                   <form [formRoot]="wireForm" class="space-y-4">
                     <div>
                       <label for="wireAmount" class="block text-sm font-medium text-slate-700">
-                        Montant reçu ({{ order.currency_code }}) *
+                        Montant reçu sur relevé bancaire ({{ order.currency_code }}) *
                       </label>
                       <input
                         id="wireAmount"
                         type="text"
+                        placeholder="ex. 89.90"
                         [formField]="wireForm.receivedAmount"
                         class="mt-1 w-full rounded border border-slate-300 px-3 py-2 font-mono text-sm"
                       />
+                      <p class="mt-1 text-xs text-slate-500">
+                        Saisissez le montant exact constaté sur le relevé bancaire (vérifié au centime près).
+                      </p>
                     </div>
                     <div>
                       <label for="wireRef" class="block text-sm font-medium text-slate-700">
@@ -249,7 +261,7 @@ interface ConfirmWireModel {
                     type="button"
                     class="w-full"
                     [disabled]="busy()"
-                    (click)="cancelOrder(order.id)"
+                    (click)="requestCancelOrder(order.id, order.order_number)"
                   >
                     Annuler la commande
                   </button>
@@ -273,6 +285,7 @@ export class OrderDetailPageComponent {
   readonly id = input.required<string>();
 
   private readonly api = inject(CuppedoAPIService);
+  private readonly dialog = inject(MatDialog);
   protected readonly orderResource = getAdminOrderResource(this.id);
 
   protected readonly itemColumns = ['sku', 'product_name', 'qty', 'total'];
@@ -301,14 +314,17 @@ export class OrderDetailPageComponent {
   );
 
   constructor() {
+    // Reset bank-reconciliation form & feedback banners whenever navigating to another order.
+    // Never pre-fill `receivedAmount` with `grand_total` so operators verify the bank statement actively.
     effect(() => {
-      const order = this.orderResource.value();
-      if (order && this.wireModel().receivedAmount === '') {
-        this.wireModel.update((prev) => ({
-          ...prev,
-          receivedAmount: order.grand_total_display,
-        }));
-      }
+      this.id();
+      this.wireModel.set({
+        receivedAmount: '',
+        bankReference: '',
+        comment: '',
+      });
+      this.actionMessage.set(null);
+      this.actionError.set(null);
     });
   }
 
@@ -342,14 +358,35 @@ export class OrderDetailPageComponent {
     }
   }
 
-  protected async cancelOrder(orderId: string): Promise<void> {
+  protected async requestCancelOrder(orderId: string, orderNumber: string): Promise<void> {
+    const dialogRef = this.dialog.open<
+      ConfirmCancelDialogComponent,
+      ConfirmCancelDialogData,
+      ConfirmCancelDialogResult
+    >(ConfirmCancelDialogComponent, {
+      data: { orderNumber },
+      width: '460px',
+    });
+
+    const result = await firstValueFrom(dialogRef.afterClosed());
+    if (!result?.confirmed) {
+      return;
+    }
+
+    await this.cancelOrder(
+      orderId,
+      result.reason || 'Annulation manuelle depuis Cuppedo Admin',
+    );
+  }
+
+  private async cancelOrder(orderId: string, reason: string): Promise<void> {
     this.busy.set(true);
     this.actionError.set(null);
     this.actionMessage.set(null);
     try {
       await firstValueFrom(
         this.api.cancelAdminOrder(orderId, {
-          reason: 'Annulation manuelle depuis Cuppedo Admin',
+          reason,
         }),
       );
       this.actionMessage.set('Commande annulée et stock réservé libéré.');

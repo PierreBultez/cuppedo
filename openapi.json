@@ -370,7 +370,8 @@
         "tags": [
           "storefront"
         ],
-        "summary": "Retrieve (or initialize) the current guest cart with full EN 16931 recalculated totals.",
+        "summary": "Retrieve the current guest cart with full EN 16931 recalculated totals.",
+        "description": "When `X-Cart-Token` is absent or expired, returns an ephemeral empty cart with `cart_token: null`\nand performs zero database writes.",
         "operationId": "getCart",
         "parameters": [
           {
@@ -388,11 +389,72 @@
         ],
         "responses": {
           "200": {
-            "description": "Active recalculated guest cart",
+            "description": "Active recalculated guest cart or ephemeral empty cart",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CartResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cart contains an unavailable product",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/store/v1/cart/destination": {
+      "patch": {
+        "tags": [
+          "storefront"
+        ],
+        "summary": "Update the guest cart shipping destination (`country_code`, optional `postcode`) and\nreturn immediately recalculated VAT / DOM / export totals.",
+        "operationId": "updateCartDestination",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCartDestinationRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated guest cart recalculated for destination",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CartResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cart expired or contains unavailable product",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unsupported or invalid country code",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -584,7 +646,7 @@
             }
           },
           "409": {
-            "description": "Price changed, out of stock, or cart already converted",
+            "description": "Price changed, out of stock, product unavailable, or cart already converted",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -595,6 +657,16 @@
           },
           "422": {
             "description": "Validation error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Order created but payment initiation failed (retryable; includes order_id, order_number, tracking_token)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1289,6 +1361,7 @@
           "status",
           "currency_code",
           "currency_minor_units",
+          "destination_country",
           "is_vat_exempt",
           "items",
           "subtotal_excl_tax",
@@ -1314,6 +1387,15 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "destination_country": {
+            "type": "string"
+          },
+          "destination_postcode": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "discount_amount": {
             "$ref": "#/components/schemas/Money"
@@ -1447,7 +1529,6 @@
       "CartResponseDto": {
         "type": "object",
         "required": [
-          "cart_token",
           "cart"
         ],
         "properties": {
@@ -1455,8 +1536,11 @@
             "$ref": "#/components/schemas/CartDto"
           },
           "cart_token": {
-            "type": "string",
-            "description": "Opaque guest cart token to pass back via the `X-Cart-Token` header on subsequent mutations."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Opaque guest cart token to pass back via `X-Cart-Token` on subsequent mutations.\nOmitted when `GET /api/store/v1/cart` returns an ephemeral empty cart without DB writes."
           }
         }
       },
@@ -2032,7 +2116,8 @@
           "legal_entity_name",
           "is_vat_exempt",
           "demo_mode",
-          "featured_products"
+          "featured_products",
+          "countries"
         ],
         "properties": {
           "channel_code": {
@@ -2041,6 +2126,12 @@
           "channel_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "countries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorefrontCountryDto"
+            }
           },
           "currency_code": {
             "$ref": "#/components/schemas/CurrencyCode"
@@ -2095,6 +2186,29 @@
           }
         }
       },
+      "StorefrontCountryDto": {
+        "type": "object",
+        "required": [
+          "code",
+          "name_fr",
+          "name_en",
+          "is_eu_vat_territory"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "is_eu_vat_territory": {
+            "type": "boolean"
+          },
+          "name_en": {
+            "type": "string"
+          },
+          "name_fr": {
+            "type": "string"
+          }
+        }
+      },
       "StorefrontProductDetailDto": {
         "type": "object",
         "required": [
@@ -2109,7 +2223,6 @@
           "tax_included",
           "tax_rate_percent",
           "in_stock",
-          "available_qty",
           "manage_stock",
           "allow_backorder",
           "is_withdrawal_excluded"
@@ -2117,9 +2230,6 @@
         "properties": {
           "allow_backorder": {
             "type": "boolean"
-          },
-          "available_qty": {
-            "type": "string"
           },
           "description": {
             "type": [
@@ -2324,6 +2434,32 @@
           },
           "vat_category_code": {
             "$ref": "#/components/schemas/VatCategoryCode"
+          }
+        }
+      },
+      "UpdateCartDestinationRequestDto": {
+        "type": "object",
+        "required": [
+          "country_code"
+        ],
+        "properties": {
+          "country_code": {
+            "type": "string",
+            "description": "ISO 3166-1 alpha-2 country code present in active `countries` (e.g. `\"FR\"`, `\"GP\"`, `\"US\"`).",
+            "example": "FR"
+          },
+          "postcode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional destination postcode (used for EU special-territory VAT rules such as Canary Islands / Büsingen)."
+          },
+          "store_code": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

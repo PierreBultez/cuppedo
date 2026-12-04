@@ -55,11 +55,13 @@ cargo run -p cuppedo-cli -- demo install
    npm install
    npm run sdk:build
    ```
-2. **Start the native Rust HTTP server** (`127.0.0.1:8080`; `/api/admin/v1/*` strictly rejects non-loopback peers during Sprint 1):
+2. **Start the native Rust HTTP server** (binds two isolated listeners: Storefront on `CUPPEDO_BIND_ADDR=127.0.0.1:8080` and loopback-only Admin on `CUPPEDO_ADMIN_BIND_ADDR=127.0.0.1:8081`):
    ```bash
+   # Demo mode supplies synthetic bank transfer coordinates for local testing:
    CUPPEDO_DEMO_MODE=true cargo run -p cuppedo-server
    ```
-3. **Start the Angular v22 SSR Storefront** (`http://127.0.0.1:4200`):
+   > **Note**: Outside `CUPPEDO_DEMO_MODE=true`, `cuppedo-server` refuses to start if Bank Transfer is enabled without explicit `CUPPEDO_BANK_TRANSFER_ACCOUNT_HOLDER`, `CUPPEDO_BANK_TRANSFER_IBAN`, and `CUPPEDO_BANK_TRANSFER_BIC` environment variables, and refuses non-loopback `CUPPEDO_ADMIN_BIND_ADDR` addresses during Sprint 1.
+3. **Start the Angular v22 SSR Storefront** (`http://127.0.0.1:4200`, proxies `/api/store/v1/*` to `127.0.0.1:8080`):
    ```bash
    # Dev server with /api proxy:
    npm run start:storefront
@@ -71,7 +73,7 @@ cargo run -p cuppedo-cli -- demo install
      NG_ALLOWED_HOSTS=localhost,127.0.0.1,[::1] \
      node dist/storefront-angular/server/server.mjs
    ```
-4. **Start the Angular v22 Admin Back-Office** (`http://127.0.0.1:4201`):
+4. **Start the Angular v22 Admin Back-Office** (`http://127.0.0.1:4201`, proxies `/api` to the dedicated Admin listener `127.0.0.1:8081`):
    ```bash
    npm run start:admin
    ```

@@ -14,10 +14,10 @@ pub mod tax;
 
 pub use cart::{
     CartItemView, CartView, CartWithToken, add_cart_item, create_guest_cart, generate_opaque_token,
-    get_or_create_guest_cart, hash_opaque_token, remove_cart_item, update_cart_item,
+    get_guest_cart, hash_opaque_token, remove_cart_item, update_cart_destination, update_cart_item,
 };
 pub use catalog::{
-    ResolvedStorefrontRoute, StorefrontBootstrap, StorefrontProductDetail,
+    ResolvedStorefrontRoute, StorefrontBootstrap, StorefrontCountry, StorefrontProductDetail,
     StorefrontProductSummary, get_storefront_bootstrap, normalize_route_path,
     resolve_storefront_path,
 };
@@ -28,7 +28,7 @@ pub use orders::{
     AdminOrderStatusHistoryView, AdminOrderSummary, ConfirmBankTransferInput, ExpireOrderOutcome,
     OrderAxes, PaymentSettlementEvent, PlaceOrderInput, PlaceOrderOutput, cancel_order,
     confirm_bank_transfer, expire_unpaid_order, format_sequence_number, get_admin_order_detail,
-    list_admin_orders, place_order, place_order_at,
+    list_admin_orders, place_order,
 };
 pub use seed::{SeedSummary, seed_baseline};
 pub use tax::{

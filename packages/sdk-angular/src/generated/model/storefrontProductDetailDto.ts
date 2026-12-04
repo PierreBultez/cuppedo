@@ -12,7 +12,6 @@ import type { StorefrontProductDetailDtoGpsrSafetyWarningsI18n } from './storefr
 
 export interface StorefrontProductDetailDto {
   allow_backorder: boolean;
-  available_qty: string;
   /** @nullable */
   description?: string | null;
   /** @nullable */

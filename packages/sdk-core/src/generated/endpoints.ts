@@ -22,6 +22,7 @@ import type {
   ResolveRouteResponseDto,
   ResolveStorefrontPathParams,
   StorefrontBootstrapDto,
+  UpdateCartDestinationRequestDto,
   UpdateCartItemRequestDto
 } from './model';
 
@@ -347,12 +348,19 @@ export type getCartResponse200 = {
   status: 200
 }
 
+export type getCartResponse409 = {
+  data: ProblemDetails
+  status: 409
+}
+
 export type getCartResponseSuccess = (getCartResponse200) & {
   headers: Headers;
 };
-;
+export type getCartResponseError = (getCartResponse409) & {
+  headers: Headers;
+};
 
-export type getCartResponse = (getCartResponseSuccess)
+export type getCartResponse = (getCartResponseSuccess | getCartResponseError)
 
 export const getGetCartUrl = (params?: GetCartParams,) => {
   const normalizedParams = new URLSearchParams();
@@ -370,7 +378,9 @@ export const getGetCartUrl = (params?: GetCartParams,) => {
 }
 
 /**
- * @summary Retrieve (or initialize) the current guest cart with full EN 16931 recalculated totals.
+ * When `X-Cart-Token` is absent or expired, returns an ephemeral empty cart with `cart_token: null`
+ * and performs zero database writes.
+ * @summary Retrieve the current guest cart with full EN 16931 recalculated totals.
  */
 export const getCart = async (params?: GetCartParams, options?: RequestInit): Promise<getCartResponse> => {
 
@@ -388,6 +398,62 @@ export const getCart = async (params?: GetCartParams, options?: RequestInit): Pr
 
   const data: getCartResponse['data'] = body ? JSON.parse(body) : {}
   return { data, status: res.status, headers: res.headers } as getCartResponse
+}
+
+
+
+export type updateCartDestinationResponse200 = {
+  data: CartResponseDto
+  status: 200
+}
+
+export type updateCartDestinationResponse409 = {
+  data: ProblemDetails
+  status: 409
+}
+
+export type updateCartDestinationResponse422 = {
+  data: ProblemDetails
+  status: 422
+}
+
+export type updateCartDestinationResponseSuccess = (updateCartDestinationResponse200) & {
+  headers: Headers;
+};
+export type updateCartDestinationResponseError = (updateCartDestinationResponse409 | updateCartDestinationResponse422) & {
+  headers: Headers;
+};
+
+export type updateCartDestinationResponse = (updateCartDestinationResponseSuccess | updateCartDestinationResponseError)
+
+export const getUpdateCartDestinationUrl = () => {
+
+
+
+
+  return `/api/store/v1/cart/destination`
+}
+
+/**
+ * @summary Update the guest cart shipping destination (`country_code`, optional `postcode`) and
+return immediately recalculated VAT / DOM / export totals.
+ */
+export const updateCartDestination = async (updateCartDestinationRequestDto: UpdateCartDestinationRequestDto, options?: RequestInit): Promise<updateCartDestinationResponse> => {
+
+  const res = await fetch(getUpdateCartDestinationUrl(),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(updateCartDestinationRequestDto)
+  }
+)
+
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: updateCartDestinationResponse['data'] = body ? JSON.parse(body) : {}
+  return { data, status: res.status, headers: res.headers } as updateCartDestinationResponse
 }
 
 
@@ -568,10 +634,15 @@ export type placeOrderResponse422 = {
   status: 422
 }
 
+export type placeOrderResponse503 = {
+  data: ProblemDetails
+  status: 503
+}
+
 export type placeOrderResponseSuccess = (placeOrderResponse201) & {
   headers: Headers;
 };
-export type placeOrderResponseError = (placeOrderResponse409 | placeOrderResponse422) & {
+export type placeOrderResponseError = (placeOrderResponse409 | placeOrderResponse422 | placeOrderResponse503) & {
   headers: Headers;
 };
 

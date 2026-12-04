@@ -62,7 +62,7 @@ import { CartStateService } from '../core/cart-state.service';
               </p>
               <p class="mt-2 text-sm font-medium text-emerald-800">
                 @if (product.in_stock) {
-                  En stock ({{ product.available_qty }} disponibles)
+                  En stock
                 } @else {
                   Actuellement indisponible
                 }

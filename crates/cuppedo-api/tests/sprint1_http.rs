@@ -3,6 +3,7 @@
 //! and loopback-only Admin guard).
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Arc;
 
 use axum::body::{Body, to_bytes};
 use axum::extract::ConnectInfo;
@@ -11,8 +12,9 @@ use cuppedo_api::dto::{
     AdminOrderDetailDto, AdminOrderListResponseDto, CartResponseDto, PlaceOrderResponseDto,
     ResolveRouteResponseDto, StorefrontBootstrapDto,
 };
-use cuppedo_api::{AppState, build_router};
+use cuppedo_api::{AppState, build_admin_router, build_storefront_router};
 use cuppedo_core::{DEMO_PRODUCT_SLUG, install_demo_data};
+use cuppedo_payment_bank_transfer::BankTransferProvider;
 use cuppedo_types::{FulfillmentStatus, OrderStatus, PaymentStatus, ProblemDetails};
 use serde_json::json;
 use sqlx::PgPool;
@@ -41,13 +43,33 @@ fn with_peer(mut req: Request<Body>, ip: IpAddr) -> Request<Body> {
 }
 
 #[sqlx::test(migrator = "cuppedo_core::MIGRATOR")]
-async fn full_http_vertical_slice_and_ssr_cache_headers_and_admin_loopback(pool: PgPool) {
+async fn full_http_vertical_slice_and_ssr_cache_headers_and_isolated_admin_router(pool: PgPool) {
     let report = install_demo_data(&pool).await.expect("demo install");
     let app_pool = connect_as_cuppedo_app(&pool).await;
-    let app = build_router(AppState::new(app_pool, true));
+    let state = AppState::with_payment_provider(
+        app_pool.clone(),
+        true,
+        Arc::new(BankTransferProvider::demo()),
+    );
+    let storefront_app = build_storefront_router(state.clone());
+    let admin_app = build_admin_router(state);
 
-    // 1. GET /api/store/v1/bootstrap — MUST be cookieless & public cacheable for Angular SSR Transfer Cache
-    let resp_boot = app
+    // 0. Storefront router MUST NOT mount `/api/admin/v1/*` at all (returns 404 even on loopback!).
+    let resp_admin_on_storefront = storefront_app
+        .clone()
+        .oneshot(with_peer(
+            Request::builder()
+                .uri("/api/admin/v1/orders")
+                .body(Body::empty())
+                .unwrap(),
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_admin_on_storefront.status(), StatusCode::NOT_FOUND);
+
+    // 1. GET /api/store/v1/bootstrap — MUST be cookieless & public cacheable + include active countries
+    let resp_boot = storefront_app
         .clone()
         .oneshot(
             Request::builder()
@@ -70,9 +92,11 @@ async fn full_http_vertical_slice_and_ssr_cache_headers_and_admin_loopback(pool:
         serde_json::from_slice(&to_bytes(resp_boot.into_body(), 64 * 1024).await.unwrap()).unwrap();
     assert!(boot_dto.demo_mode);
     assert_eq!(boot_dto.featured_products.len(), 1);
+    assert!(boot_dto.countries.iter().any(|c| c.code == "FR"));
+    assert!(boot_dto.countries.iter().any(|c| c.code == "GP"));
 
     // 2. GET /api/store/v1/resolve?path=... — MUST be cookieless & public cacheable
-    let resp_resolve = app
+    let resp_resolve = storefront_app
         .clone()
         .oneshot(
             Request::builder()
@@ -99,8 +123,33 @@ async fn full_http_vertical_slice_and_ssr_cache_headers_and_admin_loopback(pool:
     assert_eq!(product.id, report.demo_product_id);
     assert_eq!(product.price_display, "89.90");
 
+    // 2b. GET /api/store/v1/cart without X-Cart-Token -> ephemeral empty cart, ZERO DB rows
+    let resp_empty_cart = storefront_app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/store/v1/cart")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp_empty_cart.status(), StatusCode::OK);
+    let empty_cart: CartResponseDto = serde_json::from_slice(
+        &to_bytes(resp_empty_cart.into_body(), 64 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(empty_cart.cart_token.is_none());
+    let cart_rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM carts")
+        .fetch_one(&app_pool)
+        .await
+        .unwrap();
+    assert_eq!(cart_rows, 0);
+
     // 3. POST /api/store/v1/cart/items -> creates guest cart & returns full recalculated cart
-    let resp_add = app
+    let resp_add = storefront_app
         .clone()
         .oneshot(
             Request::builder()
@@ -123,7 +172,63 @@ async fn full_http_vertical_slice_and_ssr_cache_headers_and_admin_loopback(pool:
         serde_json::from_slice(&to_bytes(resp_add.into_body(), 64 * 1024).await.unwrap()).unwrap();
     assert_eq!(cart_resp.cart.grand_total_display, "89.90");
     assert_eq!(cart_resp.cart.items.len(), 1);
-    let cart_token = cart_resp.cart_token;
+    let cart_token = cart_resp.cart_token.expect("created cart_token");
+
+    // 3b. PATCH /api/store/v1/cart/destination with unknown country ZZ -> 422, GP -> 74.92, FR -> 89.90
+    let resp_zz = storefront_app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri("/api/store/v1/cart/destination")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-cart-token", &cart_token)
+                .body(Body::from(json!({ "country_code": "ZZ" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp_zz.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let resp_gp = storefront_app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri("/api/store/v1/cart/destination")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-cart-token", &cart_token)
+                .body(Body::from(
+                    json!({ "country_code": "GP", "postcode": "97100" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp_gp.status(), StatusCode::OK);
+    let gp_cart: CartResponseDto =
+        serde_json::from_slice(&to_bytes(resp_gp.into_body(), 64 * 1024).await.unwrap()).unwrap();
+    assert_eq!(gp_cart.cart.grand_total_display, "74.92");
+
+    let resp_fr = storefront_app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri("/api/store/v1/cart/destination")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-cart-token", &cart_token)
+                .body(Body::from(
+                    json!({ "country_code": "FR", "postcode": "75001" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp_fr.status(), StatusCode::OK);
+    let fr_cart: CartResponseDto =
+        serde_json::from_slice(&to_bytes(resp_fr.into_body(), 64 * 1024).await.unwrap()).unwrap();
+    assert_eq!(fr_cart.cart.grand_total_display, "89.90");
 
     // 4. POST /api/store/v1/checkout/place-order -> 201 Created
     let checkout_payload = json!({
@@ -151,7 +256,7 @@ async fn full_http_vertical_slice_and_ssr_cache_headers_and_admin_loopback(pool:
         "terms_version": "v1.0-fr",
         "expected_grand_total": { "amount": "89.90", "currency": "EUR" }
     });
-    let resp_order = app
+    let resp_order = storefront_app
         .clone()
         .oneshot(
             Request::builder()
@@ -173,8 +278,8 @@ async fn full_http_vertical_slice_and_ssr_cache_headers_and_admin_loopback(pool:
     assert_eq!(placed.fulfillment_status, FulfillmentStatus::Unfulfilled);
     assert!(placed.bank_transfer_instructions.is_some());
 
-    // 5. Admin API MUST reject non-loopback peer (203.0.113.10 -> 403 admin_loopback_only)
-    let resp_remote_admin = app
+    // 5. Admin router MUST reject non-loopback peer (203.0.113.10 -> 403 admin_loopback_only)
+    let resp_remote_admin = admin_app
         .clone()
         .oneshot(with_peer(
             Request::builder()
@@ -197,8 +302,8 @@ async fn full_http_vertical_slice_and_ssr_cache_headers_and_admin_loopback(pool:
         "urn:cuppedo:error:admin_loopback_only"
     );
 
-    // 6. Admin API allows loopback 127.0.0.1 -> lists order & confirms Bank Transfer
-    let resp_list = app
+    // 6. Admin router allows loopback 127.0.0.1 -> lists order & confirms Bank Transfer
+    let resp_list = admin_app
         .clone()
         .oneshot(with_peer(
             Request::builder()
@@ -215,7 +320,7 @@ async fn full_http_vertical_slice_and_ssr_cache_headers_and_admin_loopback(pool:
     assert_eq!(list.total, 1);
     assert_eq!(list.items[0].id, placed.order_id);
 
-    let resp_confirm = app
+    let resp_confirm = admin_app
         .clone()
         .oneshot(with_peer(
             Request::builder()

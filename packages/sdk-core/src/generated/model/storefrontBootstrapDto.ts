@@ -6,11 +6,13 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { CurrencyCode } from './currencyCode';
+import type { StorefrontCountryDto } from './storefrontCountryDto';
 import type { StorefrontProductSummaryDto } from './storefrontProductSummaryDto';
 
 export interface StorefrontBootstrapDto {
   channel_code: string;
   channel_id: string;
+  countries: StorefrontCountryDto[];
   currency_code: CurrencyCode;
   /** @minimum 0 */
   currency_minor_units: number;

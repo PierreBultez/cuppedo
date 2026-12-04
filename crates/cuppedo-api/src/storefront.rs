@@ -12,8 +12,8 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use cuppedo_core::{
-    PlaceOrderInput, add_cart_item, get_or_create_guest_cart, get_storefront_bootstrap,
-    place_order, remove_cart_item, resolve_storefront_path, update_cart_item,
+    PlaceOrderInput, add_cart_item, get_guest_cart, get_storefront_bootstrap, place_order,
+    remove_cart_item, resolve_storefront_path, update_cart_destination, update_cart_item,
 };
 use cuppedo_types::{CuppedoError, ProblemDetails};
 use rust_decimal::Decimal;
@@ -23,7 +23,8 @@ use uuid::Uuid;
 
 use crate::dto::{
     AddCartItemRequestDto, CartResponseDto, PlaceOrderRequestDto, PlaceOrderResponseDto,
-    ResolveRouteResponseDto, StorefrontBootstrapDto, UpdateCartItemRequestDto,
+    ResolveRouteResponseDto, StorefrontBootstrapDto, UpdateCartDestinationRequestDto,
+    UpdateCartItemRequestDto,
 };
 use crate::{ApiError, AppState};
 
@@ -138,7 +139,10 @@ pub async fn resolve_path(
     Ok(public_cacheable_json(dto))
 }
 
-/// Retrieve (or initialize) the current guest cart with full EN 16931 recalculated totals.
+/// Retrieve the current guest cart with full EN 16931 recalculated totals.
+///
+/// When `X-Cart-Token` is absent or expired, returns an ephemeral empty cart with `cart_token: null`
+/// and performs zero database writes.
 #[utoipa::path(
     get,
     path = "/api/store/v1/cart",
@@ -146,7 +150,8 @@ pub async fn resolve_path(
     tag = "storefront",
     params(StoreQuery),
     responses(
-        (status = 200, description = "Active recalculated guest cart", body = CartResponseDto),
+        (status = 200, description = "Active recalculated guest cart or ephemeral empty cart", body = CartResponseDto),
+        (status = 409, description = "Cart contains an unavailable product", body = ProblemDetails, content_type = "application/problem+json"),
     )
 )]
 pub async fn get_cart(
@@ -155,9 +160,41 @@ pub async fn get_cart(
     Query(query): Query<StoreQuery>,
 ) -> Result<Json<CartResponseDto>, ApiError> {
     let token = extract_cart_token(&headers);
-    let cart = get_or_create_guest_cart(&state.db, token, query.store.as_deref())
+    let cart = get_guest_cart(&state.db, token, query.store.as_deref())
         .await
         .map_err(|err| ApiError::from(err).with_instance("/api/store/v1/cart"))?;
+    Ok(Json(cart.into()))
+}
+
+/// Update the guest cart shipping destination (`country_code`, optional `postcode`) and
+/// return immediately recalculated VAT / DOM / export totals.
+#[utoipa::path(
+    patch,
+    path = "/api/store/v1/cart/destination",
+    operation_id = "updateCartDestination",
+    tag = "storefront",
+    request_body = UpdateCartDestinationRequestDto,
+    responses(
+        (status = 200, description = "Updated guest cart recalculated for destination", body = CartResponseDto),
+        (status = 409, description = "Cart expired or contains unavailable product", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Unsupported or invalid country code", body = ProblemDetails, content_type = "application/problem+json"),
+    )
+)]
+pub async fn patch_cart_destination(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<UpdateCartDestinationRequestDto>,
+) -> Result<Json<CartResponseDto>, ApiError> {
+    let token = extract_cart_token(&headers);
+    let cart = update_cart_destination(
+        &state.db,
+        token,
+        body.store_code.as_deref(),
+        &body.country_code,
+        body.postcode.as_deref(),
+    )
+    .await
+    .map_err(|err| ApiError::from(err).with_instance("/api/store/v1/cart/destination"))?;
     Ok(Json(cart.into()))
 }
 
@@ -272,8 +309,9 @@ pub async fn delete_cart_item(
     request_body = PlaceOrderRequestDto,
     responses(
         (status = 201, description = "Order placed (pending payment)", body = PlaceOrderResponseDto),
-        (status = 409, description = "Price changed, out of stock, or cart already converted", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "Price changed, out of stock, product unavailable, or cart already converted", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Validation error", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Order created but payment initiation failed (retryable; includes order_id, order_number, tracking_token)", body = ProblemDetails, content_type = "application/problem+json"),
     )
 )]
 pub async fn post_place_order(

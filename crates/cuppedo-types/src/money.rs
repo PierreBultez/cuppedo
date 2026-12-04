@@ -38,6 +38,37 @@ pub fn floor_minor_units(amount: Decimal, minor_units: u32) -> Decimal {
     }
 }
 
+/// Format a percentage/tax rate (e.g. `20` → `"20.0000"` or `"20.00"`) with commercial rounding
+/// and exact decimal places, without abusing [`Money`].
+#[must_use]
+pub fn format_rate(rate: Decimal, decimal_places: u32) -> String {
+    let rounded = round_currency(rate, decimal_places);
+    let mut s = rounded.to_string();
+    if decimal_places == 0 {
+        if let Some((whole, _)) = s.split_once('.') {
+            return whole.to_owned();
+        }
+        return s;
+    }
+    let target = decimal_places as usize;
+    if let Some(dot_idx) = s.find('.') {
+        let frac_len = s.len() - dot_idx - 1;
+        if frac_len < target {
+            for _ in 0..(target - frac_len) {
+                s.push('0');
+            }
+        } else if frac_len > target {
+            s.truncate(dot_idx + 1 + target);
+        }
+    } else {
+        s.push('.');
+        for _ in 0..target {
+            s.push('0');
+        }
+    }
+    s
+}
+
 /// Error returned when parsing an ISO 4217 currency code.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum CurrencyCodeError {

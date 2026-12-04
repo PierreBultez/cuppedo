@@ -11,8 +11,9 @@ use crate::dto::{
     AdminOrderPaymentDto, AdminOrderStatusHistoryDto, AdminOrderSummaryDto,
     BankTransferInstructionsDto, CancelOrderRequestDto, CartDto, CartItemDto, CartResponseDto,
     ConfirmBankTransferRequestDto, PlaceOrderRequestDto, PlaceOrderResponseDto,
-    ResolveRouteResponseDto, StorefrontBootstrapDto, StorefrontProductDetailDto,
-    StorefrontProductSummaryDto, TaxBreakdownEntryDto, UpdateCartItemRequestDto,
+    ResolveRouteResponseDto, StorefrontBootstrapDto, StorefrontCountryDto,
+    StorefrontProductDetailDto, StorefrontProductSummaryDto, TaxBreakdownEntryDto,
+    UpdateCartDestinationRequestDto, UpdateCartItemRequestDto,
 };
 use crate::health::{self, HealthResponse};
 use crate::storefront;
@@ -30,6 +31,7 @@ use crate::storefront;
         storefront::get_bootstrap,
         storefront::resolve_path,
         storefront::get_cart,
+        storefront::patch_cart_destination,
         storefront::post_cart_item,
         storefront::patch_cart_item,
         storefront::delete_cart_item,
@@ -58,6 +60,7 @@ use crate::storefront;
             ConfigFieldType,
             ConfigSelectOption,
             StorefrontBootstrapDto,
+            StorefrontCountryDto,
             StorefrontProductSummaryDto,
             StorefrontProductDetailDto,
             ResolveRouteResponseDto,
@@ -65,6 +68,7 @@ use crate::storefront;
             CartItemDto,
             CartDto,
             CartResponseDto,
+            UpdateCartDestinationRequestDto,
             AddCartItemRequestDto,
             UpdateCartItemRequestDto,
             PlaceOrderRequestDto,
@@ -114,6 +118,7 @@ mod tests {
         assert!(doc["paths"]["/api/store/v1/bootstrap"]["get"].is_object());
         assert!(doc["paths"]["/api/store/v1/resolve"]["get"].is_object());
         assert!(doc["paths"]["/api/store/v1/cart"]["get"].is_object());
+        assert!(doc["paths"]["/api/store/v1/cart/destination"]["patch"].is_object());
         assert!(doc["paths"]["/api/store/v1/cart/items"]["post"].is_object());
         assert!(doc["paths"]["/api/store/v1/checkout/place-order"]["post"].is_object());
         assert!(doc["paths"]["/api/admin/v1/orders"]["get"].is_object());

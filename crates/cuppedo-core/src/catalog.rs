@@ -3,11 +3,20 @@
 //! All queries are strictly read-only and stateless (cookieless) so Angular v22 SSR
 //! `HTTP_TRANSFER_CACHE_ORIGIN_MAP` reuses responses without duplicate client calls.
 
-use cuppedo_types::{CuppedoError, CurrencyCode, Money, round_currency};
+use cuppedo_types::{CuppedoError, CurrencyCode, Money, format_rate, round_currency};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
+
+/// Active shipping/billing country exposed in storefront bootstrap for checkout dropdowns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorefrontCountry {
+    pub code: String,
+    pub name_fr: String,
+    pub name_en: String,
+    pub is_eu_vat_territory: bool,
+}
 
 /// Public store & channel metadata returned by `GET /api/store/v1/bootstrap`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,6 +35,7 @@ pub struct StorefrontBootstrap {
     pub legal_entity_name: String,
     pub is_vat_exempt: bool,
     pub vat_exemption_mention: Option<String>,
+    pub countries: Vec<StorefrontCountry>,
     pub featured_products: Vec<StorefrontProductSummary>,
 }
 
@@ -45,6 +55,8 @@ pub struct StorefrontProductSummary {
 }
 
 /// Full product details returned when `/resolve?path=...` hits an active product.
+///
+/// Deliberately exposes only `in_stock` (boolean) rather than exact warehouse inventory counts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorefrontProductDetail {
     pub id: Uuid,
@@ -62,7 +74,6 @@ pub struct StorefrontProductDetail {
     pub tax_included: bool,
     pub tax_rate_percent: String,
     pub in_stock: bool,
-    pub available_qty: String,
     pub manage_stock: bool,
     pub allow_backorder: bool,
     pub weight_grams: Option<i32>,
@@ -94,6 +105,20 @@ pub enum ResolvedStorefrontRoute {
 #[must_use]
 pub fn normalize_route_path(raw: &str) -> String {
     raw.trim().trim_matches('/').to_owned()
+}
+
+/// Resolve effective catalog price taking active dated `product_promotions` into account
+/// (`docs/specs/vat-and-rounding.md §6.2`), matching `cart.rs` so displayed == billed price.
+fn resolve_effective_catalog_price(
+    base_price: Decimal,
+    base_tax_included: bool,
+    promo_price: Option<Decimal>,
+    promo_tax_included: Option<bool>,
+) -> (Decimal, bool) {
+    match (promo_price, promo_tax_included) {
+        (Some(p), Some(p_inc)) if p_inc == base_tax_included && p < base_price => (p, p_inc),
+        _ => (base_price, base_tax_included),
+    }
 }
 
 /// Resolve an active store by optional code (falling back to the default active store).
@@ -186,7 +211,7 @@ pub(crate) struct ActiveStoreRow {
     pub vat_exemption_mention: Option<String>,
 }
 
-/// Fetch storefront bootstrap metadata and active featured products (strictly cookieless).
+/// Fetch storefront bootstrap metadata, active countries, and active featured products (strictly cookieless).
 pub async fn get_storefront_bootstrap(
     pool: &PgPool,
     store_code: Option<&str>,
@@ -194,6 +219,43 @@ pub async fn get_storefront_bootstrap(
     let store = resolve_active_store(pool, store_code).await?;
     let currency = parse_currency(&store.currency_code)?;
     let minor_units = store.currency_minor_units as u32;
+
+    let country_rows = sqlx::query!(
+        r#"
+        SELECT code, name_i18n, is_eu_vat_territory
+        FROM countries
+        WHERE is_active = TRUE
+        ORDER BY code ASC
+        "#
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(db_err)?;
+
+    let countries: Vec<StorefrontCountry> = country_rows
+        .into_iter()
+        .map(|row| {
+            let code = row.code.trim().to_owned();
+            let name_fr = row
+                .name_i18n
+                .get("fr")
+                .and_then(|v| v.as_str())
+                .unwrap_or(code.as_str())
+                .to_owned();
+            let name_en = row
+                .name_i18n
+                .get("en")
+                .and_then(|v| v.as_str())
+                .unwrap_or(code.as_str())
+                .to_owned();
+            StorefrontCountry {
+                code,
+                name_fr,
+                name_en,
+                is_eu_vat_territory: row.is_eu_vat_territory,
+            }
+        })
+        .collect();
 
     let product_rows = sqlx::query!(
         r#"
@@ -206,6 +268,8 @@ pub async fn get_storefront_bootstrap(
             COALESCE(ra.path, pt.slug) AS "path!",
             pp.price,
             pp.tax_included,
+            promo.promotional_price AS "promo_price?",
+            promo.tax_included AS "promo_tax_included?",
             inv.quantity AS "quantity?",
             inv.reserved_qty AS "reserved_qty?",
             inv.manage_stock AS "manage_stock?",
@@ -230,6 +294,17 @@ pub async fn get_storefront_bootstrap(
             ORDER BY updated_at DESC
             LIMIT 1
         ) pp ON TRUE
+        LEFT JOIN LATERAL (
+            SELECT promotional_price, tax_included
+            FROM product_promotions
+            WHERE product_id = p.id
+              AND channel_id = $1
+              AND customer_group_id IS NULL
+              AND currency_code = $3
+              AND valid_period @> now()
+            ORDER BY promotional_price ASC
+            LIMIT 1
+        ) promo ON TRUE
         LEFT JOIN route_aliases ra
           ON ra.store_id = $2
          AND ra.target_type = 'product'
@@ -254,7 +329,13 @@ pub async fn get_storefront_bootstrap(
     let featured_products = product_rows
         .into_iter()
         .map(|row| {
-            let rounded_price = round_currency(row.price, minor_units);
+            let (effective_price, tax_included) = resolve_effective_catalog_price(
+                row.price,
+                row.tax_included,
+                row.promo_price,
+                row.promo_tax_included,
+            );
+            let rounded_price = round_currency(effective_price, minor_units);
             let money = Money::new(rounded_price, currency);
             let price_display = money.display_with_minor_units(minor_units);
             let in_stock = match (
@@ -277,7 +358,7 @@ pub async fn get_storefront_bootstrap(
                 short_description: row.short_description,
                 price: money,
                 price_display,
-                tax_included: row.tax_included,
+                tax_included,
                 in_stock,
             }
         })
@@ -298,6 +379,7 @@ pub async fn get_storefront_bootstrap(
         legal_entity_name: store.legal_entity_name,
         is_vat_exempt: store.is_vat_exempt,
         vat_exemption_mention: store.vat_exemption_mention,
+        countries,
         featured_products,
     })
 }
@@ -378,6 +460,8 @@ pub async fn resolve_storefront_path(
             pt.meta_description,
             pp.price,
             pp.tax_included,
+            promo.promotional_price AS "promo_price?",
+            promo.tax_included AS "promo_tax_included?",
             inv.quantity AS "quantity?",
             inv.reserved_qty AS "reserved_qty?",
             inv.manage_stock AS "manage_stock?",
@@ -402,6 +486,17 @@ pub async fn resolve_storefront_path(
             ORDER BY updated_at DESC
             LIMIT 1
         ) pp ON TRUE
+        LEFT JOIN LATERAL (
+            SELECT promotional_price, tax_included
+            FROM product_promotions
+            WHERE product_id = p.id
+              AND channel_id = $1
+              AND customer_group_id IS NULL
+              AND currency_code = $3
+              AND valid_period @> now()
+            ORDER BY promotional_price ASC
+            LIMIT 1
+        ) promo ON TRUE
         LEFT JOIN inventory_items inv
           ON inv.product_id = p.id
          AND inv.source_code = 'default'
@@ -420,6 +515,7 @@ pub async fn resolve_storefront_path(
         resource: format!("product '{path}'"),
     })?;
 
+    // Fail closed if tax_rules is missing for a non-exempt legal entity (`vat-and-rounding.md §2.3`).
     let tax_rate = if store.is_vat_exempt {
         Decimal::ZERO
     } else {
@@ -443,10 +539,22 @@ pub async fn resolve_storefront_path(
         .fetch_optional(pool)
         .await
         .map_err(db_err)?
-        .unwrap_or(Decimal::ZERO)
+        .ok_or_else(|| CuppedoError::Internal {
+            message: format!(
+                "missing active tax_rules entry for product {} in default country {}",
+                row.sku,
+                store.default_country.trim()
+            ),
+        })?
     };
 
-    let rounded_price = round_currency(row.price, minor_units);
+    let (effective_price, tax_included) = resolve_effective_catalog_price(
+        row.price,
+        row.tax_included,
+        row.promo_price,
+        row.promo_tax_included,
+    );
+    let rounded_price = round_currency(effective_price, minor_units);
     let money = Money::new(rounded_price, currency);
     let price_display = money.display_with_minor_units(minor_units);
 
@@ -474,10 +582,9 @@ pub async fn resolve_storefront_path(
             meta_description: row.meta_description,
             price: money,
             price_display,
-            tax_included: row.tax_included,
-            tax_rate_percent: Money::new(tax_rate, currency).display_with_minor_units(2),
+            tax_included,
+            tax_rate_percent: format_rate(tax_rate, 2),
             in_stock,
-            available_qty: available.normalize().to_string(),
             manage_stock,
             allow_backorder,
             weight_grams: row.weight_grams,

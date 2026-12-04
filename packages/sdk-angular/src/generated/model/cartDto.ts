@@ -15,6 +15,9 @@ export interface CartDto {
   currency_code: CurrencyCode;
   /** @minimum 0 */
   currency_minor_units: number;
+  destination_country: string;
+  /** @nullable */
+  destination_postcode?: string | null;
   discount_amount: Money;
   expires_at: string;
   grand_total: Money;

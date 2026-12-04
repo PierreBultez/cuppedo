@@ -10,7 +10,6 @@ description = "Axum HTTP layer, RFC 9457 Problem Details, ApiModuleExtension, an
 axum.workspace = true
 cuppedo-core.workspace = true
 cuppedo-ext.workspace = true
-cuppedo-payment-bank-transfer.workspace = true
 cuppedo-types.workspace = true
 http.workspace = true
 rust_decimal.workspace = true
@@ -25,4 +24,5 @@ utoipa.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+cuppedo-payment-bank-transfer.workspace = true
 tokio.workspace = true

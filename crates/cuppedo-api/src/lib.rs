@@ -18,7 +18,6 @@ use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{get, patch, post};
 use cuppedo_ext::PaymentProvider;
-use cuppedo_payment_bank_transfer::BankTransferProvider;
 use sqlx::PgPool;
 use tower_http::request_id::{
     MakeRequestId, PropagateRequestIdLayer, RequestId, SetRequestIdLayer,
@@ -50,11 +49,6 @@ impl std::fmt::Debug for AppState {
 }
 
 impl AppState {
-    #[must_use]
-    pub fn new(db: PgPool, demo_mode: bool) -> Self {
-        Self::with_payment_provider(db, demo_mode, Arc::new(BankTransferProvider::default()))
-    }
-
     #[must_use]
     pub fn with_payment_provider(
         db: PgPool,
@@ -117,23 +111,27 @@ async fn sanitize_request_id(mut request: Request<Body>, next: Next) -> Response
     next.run(request).await
 }
 
-/// Build the Cuppedo HTTP router with request-ID validation/propagation, structured tracing spans,
-/// Storefront routes, loopback-guarded Admin routes, and RFC 9457 fallback handling.
-pub fn build_router(state: AppState) -> Router {
-    build_router_with_extensions(state, &[])
+/// Build the public Storefront HTTP router (`/health` + `/api/store/v1/*`).
+///
+/// Security boundary: NEVER mounts `/api/admin/v1/*` so even a misconfigured or traversed
+/// reverse proxy forwarding to the Storefront listener cannot reach Admin endpoints.
+pub fn build_storefront_router(state: AppState) -> Router {
+    build_storefront_router_with_extensions(state, &[])
 }
 
-/// Build the Cuppedo HTTP router and mount optional [`ApiModuleExtension`] sub-routers.
-pub fn build_router_with_extensions(
+/// Build the public Storefront HTTP router and mount optional [`ApiModuleExtension`] sub-routers.
+pub fn build_storefront_router_with_extensions(
     state: AppState,
     extensions: &[&dyn ApiModuleExtension],
 ) -> Router {
-    let x_request_id = HeaderName::from_static("x-request-id");
-
     let storefront_routes = Router::new()
         .route("/bootstrap", get(storefront::get_bootstrap))
         .route("/resolve", get(storefront::resolve_path))
         .route("/cart", get(storefront::get_cart))
+        .route(
+            "/cart/destination",
+            patch(storefront::patch_cart_destination),
+        )
         .route("/cart/items", post(storefront::post_cart_item))
         .route(
             "/cart/items/{item_id}",
@@ -141,7 +139,22 @@ pub fn build_router_with_extensions(
         )
         .route("/checkout/place-order", post(storefront::post_place_order));
 
-    // Sprint 1 security boundary: `/api/admin/v1/*` strictly rejects every non-loopback peer.
+    let mut router = Router::new()
+        .route("/health", get(health::get_health))
+        .nest("/api/store/v1", storefront_routes)
+        .fallback(error::not_found_fallback);
+
+    for ext in extensions {
+        router = router.merge(ext.routes());
+    }
+
+    apply_common_layers(router, state)
+}
+
+/// Build the dedicated Admin HTTP router (`/health` + loopback-guarded `/api/admin/v1/*`).
+///
+/// Bound to a separate loopback listener (`CUPPEDO_ADMIN_BIND_ADDR`, default `127.0.0.1:8081`).
+pub fn build_admin_router(state: AppState) -> Router {
     let admin_routes = Router::new()
         .route("/orders", get(admin::list_orders))
         .route("/orders/{id}", get(admin::get_order))
@@ -152,16 +165,16 @@ pub fn build_router_with_extensions(
         .route("/orders/{id}/cancel", post(admin::post_cancel_order))
         .route_layer(middleware::from_fn(admin::require_loopback_peer));
 
-    let mut router = Router::new()
+    let router = Router::new()
         .route("/health", get(health::get_health))
-        .nest("/api/store/v1", storefront_routes)
         .nest("/api/admin/v1", admin_routes)
         .fallback(error::not_found_fallback);
 
-    for ext in extensions {
-        router = router.merge(ext.routes());
-    }
+    apply_common_layers(router, state)
+}
 
+fn apply_common_layers(router: Router<AppState>, state: AppState) -> Router {
+    let x_request_id = HeaderName::from_static("x-request-id");
     router
         .layer(PropagateRequestIdLayer::new(x_request_id.clone()))
         .layer(

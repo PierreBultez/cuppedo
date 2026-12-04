@@ -5,10 +5,13 @@ use std::collections::BTreeMap;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use cuppedo_types::{CuppedoError, CurrencyCode, Money, VatCategoryCode, round_currency};
+use cuppedo_types::{
+    CuppedoError, CurrencyCode, Money, VatCategoryCode, format_rate, round_currency,
+};
 use rand::RngCore;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Postgres, Transaction};
 use time::{Duration, OffsetDateTime};
@@ -51,6 +54,8 @@ pub struct CartView {
     pub status: String,
     pub currency_code: CurrencyCode,
     pub currency_minor_units: u32,
+    pub destination_country: String,
+    pub destination_postcode: Option<String>,
     pub is_vat_exempt: bool,
     pub vat_exemption_mention: Option<String>,
     pub items: Vec<CartItemView>,
@@ -66,10 +71,13 @@ pub struct CartView {
     pub expires_at: OffsetDateTime,
 }
 
-/// Cart response including the opaque `cart_token` when a guest cart is created or referenced.
+/// Cart response including the opaque `cart_token` when a guest cart exists in PostgreSQL.
+///
+/// When `GET /cart` is called without an active token, `cart_token` is `None` and zero rows
+/// are inserted into `carts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CartWithToken {
-    pub cart_token: String,
+    pub cart_token: Option<String>,
     pub cart: CartView,
 }
 
@@ -91,8 +99,9 @@ pub fn hash_opaque_token(token: &str) -> Vec<u8> {
     hasher.finalize().to_vec()
 }
 
-/// Fetch an existing active guest cart or create a new one if `cart_token` is absent/expired.
-pub async fn get_or_create_guest_cart(
+/// Fetch an existing active guest cart, or return an ephemeral empty cart without writing to DB
+/// when `cart_token` is absent, unknown, expired, or already converted.
+pub async fn get_guest_cart(
     pool: &PgPool,
     cart_token: Option<&str>,
     store_code: Option<&str>,
@@ -119,14 +128,72 @@ pub async fn get_or_create_guest_cart(
             let (cart, _) = recalculate_cart_tx(&mut tx, cart_id, None, None, false).await?;
             tx.commit().await.map_err(db_err)?;
             return Ok(CartWithToken {
-                cart_token: token.to_owned(),
+                cart_token: Some(token.to_owned()),
                 cart,
             });
         }
         tx.rollback().await.map_err(db_err)?;
     }
 
-    create_guest_cart(pool, store_code).await
+    ephemeral_empty_cart(pool, store_code).await
+}
+
+/// Build a read-only ephemeral empty cart from store defaults with zero database writes.
+async fn ephemeral_empty_cart(
+    pool: &PgPool,
+    store_code: Option<&str>,
+) -> Result<CartWithToken, CuppedoError> {
+    let store = resolve_active_store(pool, store_code).await?;
+    let meta = sqlx::query!(
+        r#"
+        SELECT
+            ch.default_country,
+            cur.minor_units,
+            le.is_vat_exempt,
+            le.vat_exemption_mention
+        FROM channels ch
+        JOIN currencies cur ON cur.code = $2
+        JOIN legal_entities le ON le.id = ch.legal_entity_id
+        WHERE ch.id = $1
+        "#,
+        store.channel_id,
+        store.currency_code.trim(),
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(db_err)?;
+
+    let currency = parse_currency(&store.currency_code)?;
+    let minor_units = meta.minor_units as u32;
+    let zero = Money::rounded(Decimal::ZERO, currency, minor_units);
+    let zero_display = zero.display_with_minor_units(minor_units);
+
+    Ok(CartWithToken {
+        cart_token: None,
+        cart: CartView {
+            id: Uuid::nil(),
+            channel_id: store.channel_id,
+            store_id: store.store_id,
+            status: "active".to_owned(),
+            currency_code: currency,
+            currency_minor_units: minor_units,
+            destination_country: meta.default_country.trim().to_ascii_uppercase(),
+            destination_postcode: None,
+            is_vat_exempt: meta.is_vat_exempt,
+            vat_exemption_mention: meta.vat_exemption_mention,
+            items: Vec::new(),
+            subtotal_excl_tax: zero,
+            subtotal_incl_tax: zero,
+            discount_amount: zero,
+            shipping_excl_tax: zero,
+            shipping_incl_tax: zero,
+            tax_amount: zero,
+            grand_total: zero,
+            grand_total_display: zero_display,
+            tax_breakdown: Vec::new(),
+            expires_at: OffsetDateTime::now_utc() + Duration::days(DEFAULT_CART_TTL_DAYS),
+        },
+    })
 }
 
 /// Create a brand-new active guest cart for the target (or default) store.
@@ -134,6 +201,17 @@ pub async fn create_guest_cart(
     pool: &PgPool,
     store_code: Option<&str>,
 ) -> Result<CartWithToken, CuppedoError> {
+    let (token, cart) = create_guest_cart_inner(pool, store_code).await?;
+    Ok(CartWithToken {
+        cart_token: Some(token),
+        cart,
+    })
+}
+
+async fn create_guest_cart_inner(
+    pool: &PgPool,
+    store_code: Option<&str>,
+) -> Result<(String, CartView), CuppedoError> {
     let store = resolve_active_store(pool, store_code).await?;
     let (token, token_hash) = generate_opaque_token();
     let expires_at = OffsetDateTime::now_utc() + Duration::days(DEFAULT_CART_TTL_DAYS);
@@ -160,10 +238,165 @@ pub async fn create_guest_cart(
     let (cart, _) = recalculate_cart_tx(&mut tx, cart_id, None, None, false).await?;
     tx.commit().await.map_err(db_err)?;
 
+    Ok((token, cart))
+}
+
+/// Validate a destination ISO-2 country code against active rows in `countries`.
+pub(crate) async fn validate_active_country_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    country_code: &str,
+    field_name: &str,
+) -> Result<(String, bool), CuppedoError> {
+    let normalized = country_code.trim().to_ascii_uppercase();
+    if normalized.len() != 2 || !normalized.bytes().all(|b| b.is_ascii_alphabetic()) {
+        let mut fields = BTreeMap::new();
+        fields.insert(
+            field_name.to_owned(),
+            vec!["must be a 2-letter ISO 3166-1 country code".to_owned()],
+        );
+        return Err(CuppedoError::Validation {
+            code: "invalid_country".to_owned(),
+            message: format!("country code '{country_code}' is invalid"),
+            fields,
+        });
+    }
+
+    let is_eu_vat: Option<bool> = sqlx::query_scalar!(
+        "SELECT is_eu_vat_territory FROM countries WHERE code = $1 AND is_active = TRUE",
+        normalized.as_str(),
+    )
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db_err)?;
+
+    match is_eu_vat {
+        Some(flag) => Ok((normalized, flag)),
+        None => {
+            let mut fields = BTreeMap::new();
+            fields.insert(
+                field_name.to_owned(),
+                vec![format!(
+                    "country code '{normalized}' is not a supported active country"
+                )],
+            );
+            Err(CuppedoError::Validation {
+                code: "invalid_country".to_owned(),
+                message: format!("unsupported or inactive country code '{normalized}'"),
+                fields,
+            })
+        }
+    }
+}
+
+/// Persist the customer's chosen shipping destination on the guest cart and return recalculated
+/// VAT/export totals immediately (eliminating DOM / non-EU `409 price_changed` loops).
+pub async fn update_cart_destination(
+    pool: &PgPool,
+    cart_token: Option<&str>,
+    store_code: Option<&str>,
+    country_code: &str,
+    postcode: Option<&str>,
+) -> Result<CartWithToken, CuppedoError> {
+    let (token, cart_id) = resolve_or_create_active_cart(pool, cart_token, store_code).await?;
+
+    let mut tx = pool.begin().await.map_err(db_err)?;
+
+    let cart_row = sqlx::query!(
+        r#"
+        SELECT id, status, expires_at
+        FROM carts
+        WHERE id = $1
+        FOR UPDATE
+        "#,
+        cart_id,
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db_err)?
+    .ok_or_else(|| CuppedoError::NotFound {
+        resource: "cart".to_owned(),
+    })?;
+
+    if cart_row.status != "active" || cart_row.expires_at <= OffsetDateTime::now_utc() {
+        return Err(CuppedoError::Conflict {
+            code: "cart_expired".to_owned(),
+            message: "cart is no longer active".to_owned(),
+        });
+    }
+
+    let (normalized_country, _) =
+        validate_active_country_tx(&mut tx, country_code, "country_code").await?;
+    let normalized_postcode = postcode
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+
+    let dest_patch = json!({
+        "country_code": normalized_country,
+        "postcode": normalized_postcode,
+    });
+
+    sqlx::query!(
+        r#"
+        UPDATE carts
+        SET shipping_address = COALESCE(shipping_address, '{}'::jsonb) || $2,
+            updated_at = now()
+        WHERE id = $1
+        "#,
+        cart_id,
+        dest_patch,
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(db_err)?;
+
+    let (cart, _) = recalculate_cart_tx(
+        &mut tx,
+        cart_id,
+        Some(normalized_country.as_str()),
+        normalized_postcode.as_deref(),
+        false,
+    )
+    .await?;
+    tx.commit().await.map_err(db_err)?;
+
     Ok(CartWithToken {
-        cart_token: token,
+        cart_token: Some(token),
         cart,
     })
+}
+
+async fn resolve_or_create_active_cart(
+    pool: &PgPool,
+    cart_token: Option<&str>,
+    store_code: Option<&str>,
+) -> Result<(String, Uuid), CuppedoError> {
+    match cart_token.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(existing_token) => {
+            let hash = hash_opaque_token(existing_token);
+            let found = sqlx::query_scalar!(
+                r#"
+                SELECT id FROM carts
+                WHERE guest_token_hash = $1 AND status = 'active' AND expires_at > now()
+                "#,
+                hash,
+            )
+            .fetch_optional(pool)
+            .await
+            .map_err(db_err)?;
+            match found {
+                Some(id) => Ok((existing_token.to_owned(), id)),
+                None => {
+                    let (token, cart) = create_guest_cart_inner(pool, store_code).await?;
+                    Ok((token, cart.id))
+                }
+            }
+        }
+        None => {
+            let (token, cart) = create_guest_cart_inner(pool, store_code).await?;
+            Ok((token, cart.id))
+        }
+    }
 }
 
 /// Add a product to a guest cart (creating the cart automatically if `cart_token` is omitted).
@@ -193,32 +426,7 @@ pub async fn add_cart_item(
         });
     }
 
-    let (token, cart_id) = match cart_token.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(existing_token) => {
-            let hash = hash_opaque_token(existing_token);
-            let found = sqlx::query_scalar!(
-                r#"
-                SELECT id FROM carts
-                WHERE guest_token_hash = $1 AND status = 'active' AND expires_at > now()
-                "#,
-                hash,
-            )
-            .fetch_optional(pool)
-            .await
-            .map_err(db_err)?;
-            match found {
-                Some(id) => (existing_token.to_owned(), id),
-                None => {
-                    let created = create_guest_cart(pool, store_code).await?;
-                    (created.cart_token, created.cart.id)
-                }
-            }
-        }
-        None => {
-            let created = create_guest_cart(pool, store_code).await?;
-            (created.cart_token, created.cart.id)
-        }
-    };
+    let (token, cart_id) = resolve_or_create_active_cart(pool, cart_token, store_code).await?;
 
     let mut tx = pool.begin().await.map_err(db_err)?;
 
@@ -298,7 +506,7 @@ pub async fn add_cart_item(
     tx.commit().await.map_err(db_err)?;
 
     Ok(CartWithToken {
-        cart_token: token,
+        cart_token: Some(token),
         cart,
     })
 }
@@ -341,7 +549,7 @@ pub async fn update_cart_item(
     tx.commit().await.map_err(db_err)?;
 
     Ok(CartWithToken {
-        cart_token: cart_token.trim().to_owned(),
+        cart_token: Some(cart_token.trim().to_owned()),
         cart,
     })
 }
@@ -380,7 +588,7 @@ pub async fn remove_cart_item(
     tx.commit().await.map_err(db_err)?;
 
     Ok(CartWithToken {
-        cart_token: cart_token.trim().to_owned(),
+        cart_token: Some(cart_token.trim().to_owned()),
         cart,
     })
 }
@@ -470,6 +678,7 @@ pub(crate) async fn recalculate_cart_tx(
             ca.store_id,
             ca.status,
             ca.currency_code,
+            ca.shipping_address,
             ca.expires_at,
             ch.legal_entity_id,
             ch.base_currency,
@@ -501,21 +710,36 @@ pub(crate) async fn recalculate_cart_tx(
     let base_currency = parse_currency(&header.base_currency)?;
     let minor_units = header.minor_units as u32;
     let origin_country = header.default_country.trim().to_ascii_uppercase();
-    let dest_country = dest_country_override
+
+    let saved_dest_country = header
+        .shipping_address
+        .as_ref()
+        .and_then(|v| v.get("country_code"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let saved_dest_postcode = header
+        .shipping_address
+        .as_ref()
+        .and_then(|v| v.get("postcode"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let raw_dest_country = dest_country_override
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_ascii_uppercase)
-        .unwrap_or_else(|| origin_country.clone());
-    let dest_postcode = dest_postcode_override.unwrap_or("").trim();
+        .or(saved_dest_country)
+        .unwrap_or(origin_country.as_str());
+    let (dest_country, dest_is_eu_vat) =
+        validate_active_country_tx(tx, raw_dest_country, "shipping_address.country_code").await?;
 
-    let dest_is_eu_vat: bool = sqlx::query_scalar!(
-        "SELECT is_eu_vat_territory FROM countries WHERE code = $1",
-        dest_country.as_str(),
-    )
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(db_err)?
-    .unwrap_or(false);
+    let dest_postcode_opt = dest_postcode_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(saved_dest_postcode)
+        .map(str::to_owned);
+    let dest_postcode = dest_postcode_opt.as_deref().unwrap_or("");
 
     let dest_territory = resolve_vat_territory(&dest_country, dest_postcode, true, dest_is_eu_vat);
 
@@ -527,7 +751,7 @@ pub(crate) async fn recalculate_cart_tx(
         cross_border_policy: EuCrossBorderPricingPolicy::FixedGross,
     };
 
-    // Load cart items deterministically ordered by (created_at, id).
+    // Load cart items deterministically ordered by (created_at, id), checking product availability.
     let item_rows = sqlx::query!(
         r#"
         SELECT
@@ -536,15 +760,20 @@ pub(crate) async fn recalculate_cart_tx(
             ci.qty,
             ci.custom_options,
             p.product_type,
+            p.status AS product_status,
             p.sku,
             p.tax_class_id,
             p.is_withdrawal_excluded,
             p.withdrawal_exclusion_reason,
+            pc.is_enabled AS "channel_is_enabled?",
             tc.code AS tax_class_code,
             pt.name AS product_name,
             pt.slug AS slug
         FROM cart_items ci
         JOIN products p ON p.id = ci.product_id
+        LEFT JOIN product_channels pc
+          ON pc.product_id = p.id
+         AND pc.channel_id = $3
         JOIN tax_classes tc ON tc.id = p.tax_class_id
         JOIN product_translations pt
           ON pt.product_id = p.id
@@ -554,10 +783,27 @@ pub(crate) async fn recalculate_cart_tx(
         "#,
         cart_id,
         header.store_id,
+        header.channel_id,
     )
     .fetch_all(&mut **tx)
     .await
     .map_err(db_err)?;
+
+    for row in &item_rows {
+        if row.product_status != "active" || row.channel_is_enabled != Some(true) {
+            let mut extensions = BTreeMap::new();
+            extensions.insert("product_id".to_owned(), json!(row.product_id.to_string()));
+            extensions.insert("sku".to_owned(), json!(row.sku));
+            return Err(CuppedoError::ConflictDetail {
+                code: "product_unavailable".to_owned(),
+                message: format!(
+                    "product {} is no longer active or enabled on this channel",
+                    row.sku
+                ),
+                extensions,
+            });
+        }
+    }
 
     let mut calc_lines = Vec::with_capacity(item_rows.len());
     let mut items_meta = Vec::with_capacity(item_rows.len());
@@ -637,10 +883,19 @@ pub(crate) async fn recalculate_cart_tx(
             "customer_retail",
         )
         .await?;
-        let origin_tax_rate = origin_rule
-            .as_ref()
-            .map(|(r, _)| *r)
-            .unwrap_or(Decimal::ZERO);
+        let origin_tax_rate = if header.is_vat_exempt {
+            Decimal::ZERO
+        } else {
+            origin_rule
+                .as_ref()
+                .map(|(r, _)| *r)
+                .ok_or_else(|| CuppedoError::Internal {
+                    message: format!(
+                        "missing origin tax rule for product {} in country {}",
+                        row.sku, origin_country
+                    ),
+                })?
+        };
 
         let dest_rule = lookup_tax_rule_tx(
             tx,
@@ -787,7 +1042,7 @@ pub(crate) async fn recalculate_cart_tx(
             custom_options: meta.custom_options.clone(),
             unit_price_excl_tax: Money::rounded(line.unit_price_excl_tax, currency, minor_units),
             unit_price_incl_tax: Money::rounded(line.unit_price_incl_tax, currency, minor_units),
-            tax_rate_percent: Money::new(line.tax_rate, currency).display_with_minor_units(2),
+            tax_rate_percent: format_rate(line.tax_rate, 2),
             row_discount_amount: Money::rounded(line.row_discount_amount, currency, minor_units),
             row_tax_amount: Money::rounded(line.row_tax_amount, currency, minor_units),
             row_total_excl_tax: Money::rounded(line.row_total_excl_tax, currency, minor_units),
@@ -803,6 +1058,8 @@ pub(crate) async fn recalculate_cart_tx(
         status: header.status,
         currency_code: currency,
         currency_minor_units: minor_units,
+        destination_country: dest_country,
+        destination_postcode: dest_postcode_opt,
         is_vat_exempt: header.is_vat_exempt,
         vat_exemption_mention: header.vat_exemption_mention.clone(),
         items: items_view,

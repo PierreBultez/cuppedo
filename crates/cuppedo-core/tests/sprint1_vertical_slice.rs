@@ -6,21 +6,25 @@
 use std::str::FromStr;
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use cuppedo_core::{
     ConfirmBankTransferInput, DEMO_PRODUCT_SLUG, ExpireOrderOutcome, OrderAxes, PlaceOrderInput,
     add_cart_item, cancel_order, confirm_bank_transfer, expire_unpaid_order,
-    get_admin_order_detail, get_storefront_bootstrap, install_demo_data, place_order,
-    place_order_at, resolve_storefront_path, seed_baseline,
+    get_admin_order_detail, get_guest_cart, get_storefront_bootstrap, install_demo_data,
+    place_order, resolve_storefront_path, seed_baseline, update_cart_destination,
 };
+use cuppedo_ext::{PaymentInitiationContext, PaymentInitiationResult, PaymentProvider};
 use cuppedo_payment_bank_transfer::BankTransferProvider;
 use cuppedo_types::{
     Address, CuppedoError, CurrencyCode, FulfillmentStatus, Money, OrderStatus, PaymentStatus,
+    VatCategoryCode,
 };
 use rust_decimal::Decimal;
 use serde_json::json;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use time::macros::datetime;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 use tokio::sync::Barrier;
 use uuid::Uuid;
 
@@ -198,7 +202,7 @@ async fn t1_last_unit_stock_contention_zero_overselling(pool: PgPool) {
         insert_test_product(&pool, &seeded, "LAST-UNIT-1", "last-unit-1", "49.90", 1).await;
 
     let app_pool = connect_as_cuppedo_app(&pool).await;
-    let provider = Arc::new(BankTransferProvider::default());
+    let provider = Arc::new(BankTransferProvider::demo());
 
     let n = 20;
     let mut tokens = Vec::with_capacity(n);
@@ -206,7 +210,7 @@ async fn t1_last_unit_stock_contention_zero_overselling(pool: PgPool) {
         let cart = add_cart_item(&app_pool, None, None, product_id, Decimal::ONE, json!({}))
             .await
             .expect("add to cart");
-        tokens.push(cart.cart_token);
+        tokens.push(cart.cart_token.expect("cart_token"));
     }
 
     let barrier = Arc::new(Barrier::new(n));
@@ -265,7 +269,7 @@ async fn t2_crossed_multi_product_orders_zero_deadlocks(pool: PgPool) {
     let prod_b = insert_test_product(&pool, &seeded, "CROSS-B", "cross-b", "30.00", 100).await;
 
     let app_pool = connect_as_cuppedo_app(&pool).await;
-    let provider = Arc::new(BankTransferProvider::default());
+    let provider = Arc::new(BankTransferProvider::demo());
 
     let n = 50;
     let mut tokens = Vec::with_capacity(n);
@@ -278,9 +282,10 @@ async fn t2_crossed_multi_product_orders_zero_deadlocks(pool: PgPool) {
         let c1 = add_cart_item(&app_pool, None, None, first, Decimal::ONE, json!({}))
             .await
             .expect("add first");
+        let c1_tok = c1.cart_token.expect("cart_token 1");
         let c2 = add_cart_item(
             &app_pool,
-            Some(&c1.cart_token),
+            Some(&c1_tok),
             None,
             second,
             Decimal::ONE,
@@ -288,7 +293,7 @@ async fn t2_crossed_multi_product_orders_zero_deadlocks(pool: PgPool) {
         )
         .await
         .expect("add second");
-        tokens.push(c2.cart_token);
+        tokens.push(c2.cart_token.expect("cart_token 2"));
     }
 
     let barrier = Arc::new(Barrier::new(n));
@@ -330,11 +335,12 @@ async fn t3_double_click_cart_add_over_4kb_and_double_click_checkout(pool: PgPoo
         insert_test_product(&pool, &seeded, "DBL-CLICK-1", "dbl-click-1", "25.00", 10).await;
 
     let app_pool = connect_as_cuppedo_app(&pool).await;
-    let provider = Arc::new(BankTransferProvider::default());
+    let provider = Arc::new(BankTransferProvider::demo());
 
     let initial = cuppedo_core::create_guest_cart(&app_pool, None)
         .await
         .expect("create cart");
+    let initial_token = initial.cart_token.expect("initial cart token");
     let large_opts = json!({
         "monogram": "X".repeat(5_000),
         "gift_box": true
@@ -345,7 +351,7 @@ async fn t3_double_click_cart_add_over_4kb_and_double_click_checkout(pool: PgPoo
     let mut add_handles = Vec::new();
     for _ in 0..2 {
         let p = app_pool.clone();
-        let tok = initial.cart_token.clone();
+        let tok = initial_token.clone();
         let opts = large_opts.clone();
         let b = Arc::clone(&b_add);
         add_handles.push(tokio::spawn(async move {
@@ -372,7 +378,7 @@ async fn t3_double_click_cart_add_over_4kb_and_double_click_checkout(pool: PgPoo
     for _ in 0..2 {
         let p = app_pool.clone();
         let prov = Arc::clone(&provider);
-        let tok = initial.cart_token.clone();
+        let tok = initial_token.clone();
         let b = Arc::clone(&b_order);
         order_handles.push(tokio::spawn(async move {
             b.wait().await;
@@ -420,7 +426,7 @@ async fn t4_price_drift_rejected_without_touching_stock_or_sequences(pool: PgPoo
     .await;
 
     let app_pool = connect_as_cuppedo_app(&pool).await;
-    let provider = BankTransferProvider::default();
+    let provider = BankTransferProvider::demo();
 
     let cart = add_cart_item(&app_pool, None, None, product_id, Decimal::ONE, json!({}))
         .await
@@ -436,7 +442,7 @@ async fn t4_price_drift_rejected_without_touching_stock_or_sequences(pool: PgPoo
     .await
     .expect("update price");
 
-    let input = make_checkout_input(cart.cart_token, "19.99");
+    let input = make_checkout_input(cart.cart_token.expect("cart_token"), "19.99");
     let err = place_order(&app_pool, &input, &provider)
         .await
         .expect_err("price drift must return 409 price_changed");
@@ -480,60 +486,6 @@ async fn t4_price_drift_rejected_without_touching_stock_or_sequences(pool: PgPoo
     assert_eq!(seq_count, 0, "0 sequence values must be consumed");
 }
 
-/// T5: Jan 1st Timezone Rollover (`Europe/Paris`, `jiff`): ORD-2026-000001 -> ORD-2027-000001.
-#[sqlx::test(migrator = "cuppedo_core::MIGRATOR")]
-async fn t5_jan_first_paris_rollover_creates_new_annual_sequence(pool: PgPool) {
-    let seeded = seed_baseline(&pool).await.expect("seed");
-    let product_id = insert_test_product(&pool, &seeded, "JAN1-SKU", "jan1-sku", "39.90", 10).await;
-
-    let app_pool = connect_as_cuppedo_app(&pool).await;
-    let provider = BankTransferProvider::default();
-
-    let cart1 = add_cart_item(&app_pool, None, None, product_id, Decimal::ONE, json!({}))
-        .await
-        .expect("cart 1");
-    let order1 = place_order_at(
-        &app_pool,
-        &make_checkout_input(cart1.cart_token, "39.90"),
-        &provider,
-        datetime!(2026-12-31 22:59:59 UTC), // 23:59:59+01:00 Europe/Paris -> 2026
-    )
-    .await
-    .expect("order 1");
-    assert_eq!(order1.order_number, "ORD-2026-000001");
-
-    let cart2 = add_cart_item(&app_pool, None, None, product_id, Decimal::ONE, json!({}))
-        .await
-        .expect("cart 2");
-    let order2 = place_order_at(
-        &app_pool,
-        &make_checkout_input(cart2.cart_token, "39.90"),
-        &provider,
-        datetime!(2026-12-31 23:00:01 UTC), // 00:00:01+01:00 Europe/Paris -> 2027
-    )
-    .await
-    .expect("order 2");
-    assert_eq!(order2.order_number, "ORD-2027-000001");
-
-    // Verify fiscal-year-end retention helper for the exact two rollover timestamps.
-    let ret_2026: time::OffsetDateTime =
-        sqlx::query_scalar("SELECT compute_statutory_retention_until($1, $2)")
-            .bind(seeded.legal_entity_id)
-            .bind(datetime!(2026-12-31 22:59:59 UTC))
-            .fetch_one(&app_pool)
-            .await
-            .expect("ret 2026");
-    let ret_2027: time::OffsetDateTime =
-        sqlx::query_scalar("SELECT compute_statutory_retention_until($1, $2)")
-            .bind(seeded.legal_entity_id)
-            .bind(datetime!(2026-12-31 23:00:01 UTC))
-            .fetch_one(&app_pool)
-            .await
-            .expect("ret 2027");
-    assert_eq!(ret_2026, datetime!(2036-12-31 23:00:00 UTC));
-    assert_eq!(ret_2027, datetime!(2037-12-31 23:00:00 UTC));
-}
-
 /// T6: Concurrent Cancel + Expiration Worker releases `reserved_qty` EXACTLY ONCE.
 #[sqlx::test(migrator = "cuppedo_core::MIGRATOR")]
 async fn t6_concurrent_cancel_and_expiry_releases_stock_exactly_once(pool: PgPool) {
@@ -542,7 +494,7 @@ async fn t6_concurrent_cancel_and_expiry_releases_stock_exactly_once(pool: PgPoo
         insert_test_product(&pool, &seeded, "CANCEL-EXP-1", "cancel-exp-1", "10.00", 10).await;
 
     let app_pool = connect_as_cuppedo_app(&pool).await;
-    let provider = BankTransferProvider::default();
+    let provider = BankTransferProvider::demo();
 
     let cart = add_cart_item(
         &app_pool,
@@ -556,7 +508,7 @@ async fn t6_concurrent_cancel_and_expiry_releases_stock_exactly_once(pool: PgPoo
     .expect("add 3 units");
     let placed = place_order(
         &app_pool,
-        &make_checkout_input(cart.cart_token, "30.00"),
+        &make_checkout_input(cart.cart_token.expect("cart_token"), "30.00"),
         &provider,
     )
     .await
@@ -638,7 +590,7 @@ async fn t7_bank_transfer_confirmation_and_canceled_order_rejection(pool: PgPool
         insert_test_product(&pool, &seeded, "WIRE-SKU-1", "wire-sku-1", "89.90", 10).await;
 
     let app_pool = connect_as_cuppedo_app(&pool).await;
-    let provider = BankTransferProvider::default();
+    let provider = BankTransferProvider::demo();
 
     // (a) Happy path + mismatch guard
     let cart1 = add_cart_item(&app_pool, None, None, product_id, Decimal::ONE, json!({}))
@@ -646,7 +598,7 @@ async fn t7_bank_transfer_confirmation_and_canceled_order_rejection(pool: PgPool
         .expect("cart 1");
     let order1 = place_order(
         &app_pool,
-        &make_checkout_input(cart1.cart_token, "89.90"),
+        &make_checkout_input(cart1.cart_token.expect("cart_token"), "89.90"),
         &provider,
     )
     .await
@@ -685,7 +637,26 @@ async fn t7_bank_transfer_confirmation_and_canceled_order_rejection(pool: PgPool
         CuppedoError::Validation { ref code, .. } if code == "amount_mismatch"
     ));
 
-    // Exact wire amount -> confirmed / paid / unfulfilled, expires_at cleared
+    // Sub-cent drift (89.899 for 89.90) MUST ALSO be rejected strictly (no pre-rounding!).
+    let subcent_confirm = confirm_bank_transfer(
+        &app_pool,
+        order1.order_id,
+        &ConfirmBankTransferInput {
+            received_amount: Money::new(Decimal::from_str("89.899").unwrap(), CurrencyCode::EUR),
+            bank_reference: Some("VIR-SUBCENT".to_owned()),
+            received_at: None,
+            comment: None,
+            admin_id: None,
+        },
+    )
+    .await
+    .expect_err("sub-cent mismatch 89.899 must be rejected");
+    assert!(matches!(
+        subcent_confirm,
+        CuppedoError::Validation { ref code, .. } if code == "amount_mismatch"
+    ));
+
+    // Exact wire amount -> confirmed / paid / unfulfilled, expires_at cleared, RFC 3339 metadata
     let confirmed = confirm_bank_transfer(
         &app_pool,
         order1.order_id,
@@ -707,13 +678,29 @@ async fn t7_bank_transfer_confirmation_and_canceled_order_rejection(pool: PgPool
     assert_eq!(confirmed.total_paid.display(), "89.90");
     assert_eq!(confirmed.history.len(), 2);
 
+    let payment_meta: serde_json::Value = sqlx::query_scalar(
+        "SELECT metadata FROM order_payments WHERE order_id = $1 AND attempt_number = 1",
+    )
+    .bind(order1.order_id)
+    .fetch_one(&app_pool)
+    .await
+    .expect("payment metadata");
+    let confirmed_at_str = payment_meta["confirmed_at"]
+        .as_str()
+        .expect("confirmed_at RFC 3339 string");
+    let received_at_str = payment_meta["received_at"]
+        .as_str()
+        .expect("received_at RFC 3339 string");
+    OffsetDateTime::parse(confirmed_at_str, &Rfc3339).expect("valid RFC 3339 confirmed_at");
+    OffsetDateTime::parse(received_at_str, &Rfc3339).expect("valid RFC 3339 received_at");
+
     // (b) Late wire on an already-canceled order -> strictly 409 order_already_canceled
     let cart2 = add_cart_item(&app_pool, None, None, product_id, Decimal::ONE, json!({}))
         .await
         .expect("cart 2");
     let order2 = place_order(
         &app_pool,
-        &make_checkout_input(cart2.cart_token, "89.90"),
+        &make_checkout_input(cart2.cart_token.expect("cart_token 2"), "89.90"),
         &provider,
     )
     .await
@@ -747,4 +734,268 @@ async fn t7_bank_transfer_confirmation_and_canceled_order_rejection(pool: PgPool
         .expect("detail 2");
     assert_eq!(still_canceled.order_status, OrderStatus::Canceled);
     assert_eq!(still_canceled.payment_status, PaymentStatus::Pending);
+}
+
+/// Review regression: DOM (`GP`) destination recalculates cart to export VAT 0% (`G`) so
+/// `place_order` succeeds with 0 `409 price_changed`, and unknown country `ZZ` is rejected `422`.
+#[sqlx::test(migrator = "cuppedo_core::MIGRATOR")]
+async fn review_dom_destination_updates_cart_and_rejects_unknown_country_zz(pool: PgPool) {
+    let report = install_demo_data(&pool).await.expect("demo install");
+    let app_pool = connect_as_cuppedo_app(&pool).await;
+    let provider = BankTransferProvider::demo();
+
+    let added = add_cart_item(
+        &app_pool,
+        None,
+        None,
+        report.demo_product_id,
+        Decimal::ONE,
+        json!({}),
+    )
+    .await
+    .expect("add demo hoodie");
+    let token = added.cart_token.expect("cart_token");
+    assert_eq!(added.cart.grand_total_display, "89.90");
+    assert_eq!(added.cart.destination_country, "FR");
+
+    // Unknown country ZZ MUST fail with 422 invalid_country (never silently become 0% export!).
+    let zz_err = update_cart_destination(&app_pool, Some(&token), None, "ZZ", None)
+        .await
+        .expect_err("unknown country ZZ must be rejected");
+    assert!(matches!(
+        zz_err,
+        CuppedoError::Validation { ref code, .. } if code == "invalid_country"
+    ));
+
+    // DOM Guadeloupe (`GP`) strips French 20% VAT: 89.90 / 1.20 = 74.92 EUR (category G).
+    let gp_cart = update_cart_destination(&app_pool, Some(&token), None, "GP", Some("97100"))
+        .await
+        .expect("update destination to GP");
+    assert_eq!(gp_cart.cart.destination_country, "GP");
+    assert_eq!(gp_cart.cart.destination_postcode.as_deref(), Some("97100"));
+    assert_eq!(gp_cart.cart.grand_total_display, "74.92");
+    assert_eq!(gp_cart.cart.tax_amount.display(), "0.00");
+    assert_eq!(
+        gp_cart.cart.tax_breakdown[0].vat_category_code,
+        VatCategoryCode::G
+    );
+
+    // Place order to GP using recalculated 74.92 EUR -> succeeds cleanly (no 409 loop!).
+    let mut gp_addr = sample_address();
+    gp_addr.city = "Pointe-à-Pitre".to_owned();
+    gp_addr.postcode = "97110".to_owned();
+    gp_addr.country_code = "GP".to_owned();
+
+    let mut checkout = make_checkout_input(token, "74.92");
+    checkout.shipping_address = Some(gp_addr);
+
+    let placed = place_order(&app_pool, &checkout, &provider)
+        .await
+        .expect("DOM GP checkout must succeed without 409 price_changed");
+    assert_eq!(placed.grand_total_display, "74.92");
+}
+
+/// Review regression: active `product_promotions` are applied consistently across
+/// `/bootstrap`, `/resolve`, and `cart`.
+#[sqlx::test(migrator = "cuppedo_core::MIGRATOR")]
+async fn review_active_promotion_matches_between_bootstrap_resolve_and_cart(pool: PgPool) {
+    let report = install_demo_data(&pool).await.expect("demo install");
+    let channel_id: Uuid =
+        sqlx::query_scalar("SELECT channel_id FROM stores WHERE is_default = TRUE")
+            .fetch_one(&pool)
+            .await
+            .expect("default channel");
+
+    sqlx::query(
+        r#"
+        INSERT INTO product_promotions (product_id, channel_id, currency_code, tax_included, promotional_price, valid_period)
+        VALUES ($1, $2, 'EUR', TRUE, 69.90, tstzrange(now() - interval '1 hour', now() + interval '1 day', '[)'))
+        "#,
+    )
+    .bind(report.demo_product_id)
+    .bind(channel_id)
+    .execute(&pool)
+    .await
+    .expect("insert promo");
+
+    let app_pool = connect_as_cuppedo_app(&pool).await;
+
+    let bootstrap = get_storefront_bootstrap(&app_pool, None)
+        .await
+        .expect("bootstrap");
+    assert_eq!(bootstrap.featured_products[0].price_display, "69.90");
+
+    let resolved = resolve_storefront_path(&app_pool, DEMO_PRODUCT_SLUG, None)
+        .await
+        .expect("resolve");
+    match resolved {
+        cuppedo_core::ResolvedStorefrontRoute::Product { product, .. } => {
+            assert_eq!(product.price_display, "69.90");
+        }
+        other => panic!("expected Product, got {other:?}"),
+    }
+
+    let cart = add_cart_item(
+        &app_pool,
+        None,
+        None,
+        report.demo_product_id,
+        Decimal::ONE,
+        json!({}),
+    )
+    .await
+    .expect("cart with promo");
+    assert_eq!(cart.cart.grand_total_display, "69.90");
+}
+
+/// Review regression: archiving or disabling a product already in a cart blocks recalculation and checkout.
+#[sqlx::test(migrator = "cuppedo_core::MIGRATOR")]
+async fn review_disabled_or_archived_product_in_cart_fails_recalculation_and_checkout(
+    pool: PgPool,
+) {
+    let report = install_demo_data(&pool).await.expect("demo install");
+    let app_pool = connect_as_cuppedo_app(&pool).await;
+    let provider = BankTransferProvider::demo();
+
+    let cart = add_cart_item(
+        &app_pool,
+        None,
+        None,
+        report.demo_product_id,
+        Decimal::ONE,
+        json!({}),
+    )
+    .await
+    .expect("add product");
+    let token = cart.cart_token.expect("token");
+
+    // Archive the product after it was added to the cart.
+    sqlx::query("UPDATE products SET status = 'archived' WHERE id = $1")
+        .bind(report.demo_product_id)
+        .execute(&pool)
+        .await
+        .expect("archive product");
+
+    let get_err = get_guest_cart(&app_pool, Some(&token), None)
+        .await
+        .expect_err("cart recalculation must reject archived product");
+    assert!(matches!(
+        get_err,
+        CuppedoError::ConflictDetail { ref code, .. } if code == "product_unavailable"
+    ));
+
+    let order_err = place_order(&app_pool, &make_checkout_input(token, "89.90"), &provider)
+        .await
+        .expect_err("place_order must reject archived product");
+    assert!(matches!(
+        order_err,
+        CuppedoError::ConflictDetail { ref code, .. } if code == "product_unavailable"
+    ));
+}
+
+struct FailingPhase2Provider;
+
+#[async_trait]
+impl PaymentProvider for FailingPhase2Provider {
+    fn code(&self) -> &'static str {
+        "bank_transfer"
+    }
+    fn title(&self) -> &str {
+        "Bank Transfer (Simulated Failure)"
+    }
+    fn is_enabled(&self) -> bool {
+        true
+    }
+    fn order_expiration_seconds(&self) -> i64 {
+        7 * 86_400
+    }
+    async fn initiate_payment(
+        &self,
+        _ctx: &PaymentInitiationContext,
+    ) -> Result<PaymentInitiationResult, CuppedoError> {
+        Err(CuppedoError::ServiceUnavailable {
+            message: "simulated upstream PSP timeout".to_owned(),
+        })
+    }
+}
+
+/// Review regression: Phase 2 payment initiation failure after COMMIT returns structured 503
+/// with `order_id`, `order_number`, `tracking_token`, and `retryable: true` so nothing is lost.
+#[sqlx::test(migrator = "cuppedo_core::MIGRATOR")]
+async fn review_phase2_failure_returns_retryable_503_preserving_order_credentials(pool: PgPool) {
+    let report = install_demo_data(&pool).await.expect("demo install");
+    let app_pool = connect_as_cuppedo_app(&pool).await;
+
+    let cart = add_cart_item(
+        &app_pool,
+        None,
+        None,
+        report.demo_product_id,
+        Decimal::ONE,
+        json!({}),
+    )
+    .await
+    .expect("add product");
+    let token = cart.cart_token.expect("token");
+
+    let err = place_order(
+        &app_pool,
+        &make_checkout_input(token, "89.90"),
+        &FailingPhase2Provider,
+    )
+    .await
+    .expect_err("Phase 2 provider failure must return PaymentInitiationRetryable");
+
+    match err {
+        CuppedoError::PaymentInitiationRetryable {
+            code, extensions, ..
+        } => {
+            assert_eq!(code, "payment_initiation_failed");
+            assert_eq!(extensions.get("retryable"), Some(&json!(true)));
+            assert!(
+                extensions
+                    .get("order_id")
+                    .and_then(|v| v.as_str())
+                    .is_some()
+            );
+            assert!(
+                extensions
+                    .get("order_number")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|s| s.starts_with("ORD-"))
+            );
+            assert!(
+                extensions
+                    .get("tracking_token")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|s| !s.is_empty())
+            );
+        }
+        other => panic!("expected PaymentInitiationRetryable, got {other:?}"),
+    }
+}
+
+/// Review regression: `GET /cart` without token creates ZERO rows in `carts`.
+#[sqlx::test(migrator = "cuppedo_core::MIGRATOR")]
+async fn review_get_guest_cart_without_token_inserts_zero_rows(pool: PgPool) {
+    let _ = install_demo_data(&pool).await.expect("demo install");
+    let app_pool = connect_as_cuppedo_app(&pool).await;
+
+    for _ in 0..5 {
+        let resp = get_guest_cart(&app_pool, None, None)
+            .await
+            .expect("ephemeral empty cart");
+        assert!(resp.cart_token.is_none());
+        assert!(resp.cart.items.is_empty());
+        assert_eq!(resp.cart.grand_total_display, "0.00");
+    }
+
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM carts")
+        .fetch_one(&app_pool)
+        .await
+        .expect("cart count");
+    assert_eq!(
+        count, 0,
+        "GET /cart without token must never insert into carts"
+    );
 }

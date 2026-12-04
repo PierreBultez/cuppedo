@@ -23,6 +23,7 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+async-trait.workspace = true
 cuppedo-payment-bank-transfer.workspace = true
 proptest.workspace = true
 tokio.workspace = true
