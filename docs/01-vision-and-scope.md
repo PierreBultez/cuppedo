@@ -55,13 +55,13 @@ The **v1.0 engine scope** targets real French and European B2C (and occasional B
 
 ## 4. Default Demo Storefront & Reference Theme (`gelyan-cli demo install`)
 
-Separate from the merchant engine scope, Gelyan ships a **complete fictional reference Demo Storefront and default theme** (equivalent to Magento's *Luma + Sample Data*):
-- **Brand Identity & Design System (Sprint 3)**: Choose and trademark-check an original fictional French streetwear brand/theme name (zero copied Luma assets/text) and lock the Design System, tokens, accessible WCAG 2.1 AA base components, and visual mockups **before** Sprint 4 storefront pages.
+Separate from the merchant engine scope, Gelyan ships a **complete fictional reference Demo Storefront and default theme named Kopang** (equivalent to Magento's *Luma + Sample Data*): **Kopang** is a fictional **Nordic, Viking-inspired apparel brand** (nature, sturdiness, quality craftsmanship, rugged masculinity) whose name is also the **default theme name**.
+- **Brand Identity & Design System (Sprint 3)**: Brand/theme name **Kopang** and its Nordic, Viking-inspired concept **validated by the owner (2026-12-04)** — trademark clearance (INPI / EUIPO) to be confirmed before any public release; zero copied Luma assets/text. Lock the Kopang Design System, tokens, accessible WCAG 2.1 AA base components, and visual mockups **before** Sprint 4 storefront pages.
 - **Full Demo Content & Visual Polish (Sprint P1.5)**: Original or **CC0** photography & copy, complete functional pages (Home, Category + Facets, Product Simple/Configurable/Swatches/Omnibus/GPSR/Unit Price, Search, Cart, Checkout, Guest Tracking, Customer Account, Legal pages, Login-Free 2-Step Withdrawal).
 - **Strict Demo Mode & Empty-DB Rules (`gelyan-cli demo install`)**:
   - **Refuses any non-empty database** (protects immutable accounting tables & real invoice sequences).
   - **Visible Demo Mode**: persistent top banner, `noindex, nofollow` (HTTP header & HTML meta), **Stripe test keys only** enforced at startup, **zero external emails sent**.
-  - **Edge-Case Dataset** *(canonical fixture for Playwright E2E & axe checks)*: ~100 streetwear SKUs (simple & configurable with textile composition attribute) **+ at least one 5.5% reduced-VAT book/lookbook** (multi-rate EN 16931 VAT) **+ an active promotion with > 30 days of relative pricing history** (Omnibus) **+ a configurable product with an out-of-stock variant** **+ a withdrawal-excluded personalized item**.
+  - **Edge-Case Dataset** *(canonical fixture for Playwright E2E & axe checks)*: ~100 Kopang Nordic apparel SKUs (simple & configurable with textile composition attribute) **+ at least one 5.5% reduced-VAT book/lookbook** (multi-rate EN 16931 VAT) **+ an active promotion with > 30 days of relative pricing history** (Omnibus) **+ a configurable product with an out-of-stock variant** **+ a withdrawal-excluded personalized item**.
 
 ---
 
