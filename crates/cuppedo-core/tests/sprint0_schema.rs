@@ -11,12 +11,19 @@ async fn migrations_create_dedicated_core_table_and_exclude_future_sprint_tables
             .fetch_one(&pool)
             .await
             .expect("should query _sqlx_migrations_core");
-    assert_eq!(applied, 1);
+    assert_eq!(applied, 2);
+
+    let sprint2_tables = ["admin_users", "sessions", "config_values"];
+    for table in sprint2_tables {
+        let exists: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
+            .bind(format!("public.{table}"))
+            .fetch_one(&pool)
+            .await
+            .expect("to_regclass query failed");
+        assert!(exists, "Sprint 2 table `{table}` must exist");
+    }
 
     let forbidden_tables = [
-        "admin_users",
-        "sessions",
-        "config_values",
         "product_categories",
         "product_media",
         "webhook_events",
@@ -37,7 +44,7 @@ async fn migrations_create_dedicated_core_table_and_exclude_future_sprint_tables
             .expect("to_regclass query failed");
         assert!(
             !exists,
-            "table `{table}` must NOT exist in Sprint 0/1 migration"
+            "table `{table}` must NOT exist in Sprint 0-2 migrations"
         );
     }
 }
@@ -143,7 +150,7 @@ async fn cuppedo_app_role_has_least_privilege_and_can_read_migrations_table(pool
         .fetch_one(&mut *tx)
         .await
         .expect("cuppedo_app must be allowed to SELECT from _sqlx_migrations_core");
-    assert_eq!(migration_count, 1);
+    assert_eq!(migration_count, 2);
 
     // 2. cuppedo_app CAN insert into append-only price_history...
     let history_id: Uuid = sqlx::query_scalar(

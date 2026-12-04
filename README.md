@@ -4,7 +4,7 @@
 
 **Cuppedo** is an open-source, high-performance e-commerce engine being built from scratch in **Rust** (`Tokio` + `Axum` + `sqlx` 0.9 + **PostgreSQL 18+**) with a modern **Angular v22** Admin back-office and SSR storefront.
 
-> **Status**: Sprint 1 End-to-End Vertical Slice complete (Bank Transfer module, EN 16931 VAT & rounding engine, FK-safe 3-phase `PlaceOrder`, cookieless Storefront API + Angular v22 SSR with `HTTP_TRANSFER_CACHE_ORIGIN_MAP`, loopback-guarded Admin API + Angular Material v22 UI) — ready for Sprint 2.  
+> **Status**: Sprint 2 complete (zero-Axum `CuppedoModule`/`CuppedoBuilder` & hooks, multi-scope declarative config engine with `AES-256-GCM` secret encryption, PostgreSQL `SKIP LOCKED` async worker + periodic unpaid-order expiration, full Admin Auth with `Argon2id`/sessions/CSRF/trusted-proxy rate limiting, `cuppedo-cli admin create`, dynamic Angular v22 Signal Forms settings renderer, `@cuppedo/admin-sdk`, and static `/admin` SPA serving) — ready for Sprint 3.  
 > **Legal Disclaimer**: Cuppedo is designed around French and European e-commerce regulations, but its authors are not legal or tax counsel. Every merchant deploying Cuppedo in production remains responsible for legal validation, tax compliance, and French cash-register software rules (*BOI-TVA-DECLA-30-10-30*).
 
 ---

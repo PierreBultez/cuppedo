@@ -1,24 +1,64 @@
-import { Component } from '@angular/core';
+import { Component, computed, effect, inject } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatToolbarModule } from '@angular/material/toolbar';
-import { RouterLink, RouterOutlet } from '@angular/router';
+import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import {
+  ADMIN_NAV_ROUTES,
+  type AdminNavRouteExtension,
+  flattenAdminExtensions,
+} from '@cuppedo/admin-sdk';
+
+import { AdminAuthService } from './core/admin-auth.service';
+import { AdminScopeService } from './core/admin-scope.service';
 
 @Component({
   selector: 'cup-admin-root',
-  imports: [MatToolbarModule, MatButtonModule, RouterLink, RouterOutlet],
+  imports: [MatToolbarModule, MatButtonModule, RouterLink, RouterLinkActive, RouterOutlet],
   template: `
-    <mat-toolbar color="primary" class="flex items-center justify-between px-6">
+    <mat-toolbar color="primary" class="flex flex-wrap items-center justify-between gap-4 px-6">
       <div class="flex items-center gap-6">
         <a routerLink="/orders" class="text-lg font-bold tracking-tight text-inherit no-underline">
           Cuppedo Admin
         </a>
-        <nav aria-label="Navigation administration">
-          <a mat-button routerLink="/orders">Commandes</a>
-        </nav>
+        @if (auth.isAuthenticated()) {
+          <nav aria-label="Navigation administration" class="flex items-center gap-1">
+            <a mat-button routerLink="/orders" routerLinkActive="bg-white/15">Commandes</a>
+            <a mat-button routerLink="/settings" routerLinkActive="bg-white/15">Paramètres</a>
+            @for (ext of customNavRoutes(); track ext.id) {
+              <a mat-button [routerLink]="ext.path" routerLinkActive="bg-white/15">
+                {{ ext.label }}
+              </a>
+            }
+          </nav>
+        }
       </div>
-      <span class="rounded bg-white/15 px-2.5 py-1 text-xs font-medium">
-        Sprint 1 · Loopback uniquement (127.0.0.1 / ::1)
-      </span>
+
+      @if (auth.isAuthenticated()) {
+        <div class="flex flex-wrap items-center gap-3">
+          <label for="admin-scope-selector" class="sr-only">Sélecteur de scope</label>
+          <select
+            id="admin-scope-selector"
+            aria-label="Scope actif"
+            [value]="scopeService.selectedScope().key"
+            (change)="scopeService.selectScopeKey($any($event.target).value)"
+            class="rounded border border-white/30 bg-white/15 px-2.5 py-1.5 text-xs font-medium text-white"
+          >
+            @for (opt of scopeService.options(); track opt.key) {
+              <option [value]="opt.key" class="text-slate-900">{{ opt.label }}</option>
+            }
+          </select>
+
+          @if (auth.admin(); as admin) {
+            <span class="hidden text-xs text-white/90 sm:inline">
+              {{ admin.first_name }} {{ admin.last_name }} ({{ admin.role_code }})
+            </span>
+          }
+
+          <button mat-stroked-button type="button" class="text-white!" (click)="onLogout()">
+            Déconnexion
+          </button>
+        </div>
+      }
     </mat-toolbar>
 
     <main class="mx-auto max-w-6xl px-6 py-8">
@@ -26,4 +66,27 @@ import { RouterLink, RouterOutlet } from '@angular/router';
     </main>
   `,
 })
-export class AppComponent {}
+export class AppComponent {
+  protected readonly auth = inject(AdminAuthService);
+  protected readonly scopeService = inject(AdminScopeService);
+  private readonly navGroups = inject(ADMIN_NAV_ROUTES, { optional: true }) as
+    | readonly (readonly AdminNavRouteExtension[])[]
+    | null;
+
+  protected readonly customNavRoutes = computed(() => flattenAdminExtensions(this.navGroups));
+
+  constructor() {
+    effect(() => {
+      if (this.auth.isAuthenticated()) {
+        void this.scopeService.loadScopes();
+      } else {
+        this.scopeService.reset();
+      }
+    });
+  }
+
+  protected async onLogout(): Promise<void> {
+    this.scopeService.reset();
+    await this.auth.logout();
+  }
+}

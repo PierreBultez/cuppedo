@@ -5,8 +5,12 @@
 
 use std::collections::BTreeMap;
 use std::str::FromStr;
+use std::sync::Arc;
 
-use cuppedo_ext::{BankTransferInstructions, PaymentInitiationContext, PaymentProvider};
+use cuppedo_ext::{
+    BankTransferInstructions, CheckoutHook, CheckoutHookContext, PaymentInitiationContext,
+    PaymentProvider,
+};
 use cuppedo_types::{
     Address, CuppedoError, CurrencyCode, FulfillmentStatus, Money, OrderPaymentStatus, OrderStatus,
     PaymentStatus, calendar_year_in_timezone, format_rate, round_currency,
@@ -262,6 +266,7 @@ pub struct AdminOrderDetail {
     pub grand_total_display: String,
     pub total_paid: Money,
     pub total_refunded: Money,
+    pub extension_data: serde_json::Value,
     pub items: Vec<AdminOrderItemView>,
     pub payments: Vec<AdminOrderPaymentView>,
     pub history: Vec<AdminOrderStatusHistoryView>,
@@ -460,7 +465,17 @@ pub async fn place_order(
     input: &PlaceOrderInput,
     payment_provider: &dyn PaymentProvider,
 ) -> Result<PlaceOrderOutput, CuppedoError> {
-    place_order_inner(pool, input, payment_provider, None).await
+    place_order_inner(pool, input, payment_provider, &[], None).await
+}
+
+/// Execute the full FK-safe 3-phase `PlaceOrder` workflow with registered [`CheckoutHook`]s.
+pub async fn place_order_with_hooks(
+    pool: &PgPool,
+    input: &PlaceOrderInput,
+    payment_provider: &dyn PaymentProvider,
+    checkout_hooks: &[Arc<dyn CheckoutHook>],
+) -> Result<PlaceOrderOutput, CuppedoError> {
+    place_order_inner(pool, input, payment_provider, checkout_hooks, None).await
 }
 
 #[cfg(test)]
@@ -470,13 +485,14 @@ async fn place_order_at(
     payment_provider: &dyn PaymentProvider,
     eval_now: OffsetDateTime,
 ) -> Result<PlaceOrderOutput, CuppedoError> {
-    place_order_inner(pool, input, payment_provider, Some(eval_now)).await
+    place_order_inner(pool, input, payment_provider, &[], Some(eval_now)).await
 }
 
 async fn place_order_inner(
     pool: &PgPool,
     input: &PlaceOrderInput,
     payment_provider: &dyn PaymentProvider,
+    checkout_hooks: &[Arc<dyn CheckoutHook>],
     clock_override: Option<OffsetDateTime>,
 ) -> Result<PlaceOrderOutput, CuppedoError> {
     validate_place_order_input(input, payment_provider)?;
@@ -517,6 +533,7 @@ async fn place_order_inner(
         Some(dest_postcode),
         false,
         true,
+        &[],
     )
     .await?;
 
@@ -527,6 +544,30 @@ async fn place_order_inner(
             fields: BTreeMap::new(),
         });
     }
+
+    // Scope-aware payment provider resolution (reads live channel/global config overrides).
+    if !payment_provider
+        .is_enabled_for_scope(ctx.channel_id, ctx.store_id)
+        .await?
+    {
+        tx.rollback().await.map_err(db_err)?;
+        let mut fields = BTreeMap::new();
+        fields.insert(
+            "payment_provider_code".to_owned(),
+            vec!["selected payment provider is disabled for this channel".to_owned()],
+        );
+        return Err(CuppedoError::Validation {
+            code: "validation_failed".to_owned(),
+            message: "checkout payload validation failed".to_owned(),
+            fields,
+        });
+    }
+    let resolved_payment_title = payment_provider
+        .resolve_title(ctx.channel_id, ctx.store_id)
+        .await?;
+    let resolved_expiration_secs = payment_provider
+        .resolve_order_expiration_seconds(ctx.channel_id, ctx.store_id)
+        .await?;
 
     let expected_rounded =
         round_currency(input.expected_grand_total.amount, ctx.currency_minor_units);
@@ -559,6 +600,31 @@ async fn place_order_inner(
             ),
             extensions,
         });
+    }
+
+    // 2b. Execute registered `CheckoutHook`s before locking stock or allocating sequences.
+    let mut order_extension_data = ctx.extension_data.clone();
+    if !checkout_hooks.is_empty() {
+        let mut hook_ctx = CheckoutHookContext {
+            cart_id,
+            channel_id: ctx.channel_id,
+            store_id: ctx.store_id,
+            customer_email: input.customer_email.trim().to_owned(),
+            payment_provider_code: input.payment_provider_code.trim().to_owned(),
+            grand_total: Money::rounded(
+                ctx.calculation.grand_total,
+                ctx.currency_code,
+                ctx.currency_minor_units,
+            ),
+            extension_data: order_extension_data,
+        };
+        for hook in checkout_hooks {
+            if let Err(err) = hook.before_place_order(&mut hook_ctx).await {
+                tx.rollback().await.map_err(db_err)?;
+                return Err(err);
+            }
+        }
+        order_extension_data = hook_ctx.extension_data;
     }
 
     // 3. Deterministic Ascending Stock Reservation (product_id ASC, source_code ASC)
@@ -648,7 +714,7 @@ async fn place_order_inner(
     // 5. FK-Safe Writes in strict order:
     //    (a) INSERT INTO orders FIRST
     let (tracking_token, tracking_token_hash) = generate_opaque_token();
-    let expires_at = eval_now + Duration::seconds(payment_provider.order_expiration_seconds());
+    let expires_at = eval_now + Duration::seconds(resolved_expiration_secs);
 
     let billing_snapshot =
         serde_json::to_value(&input.billing_address).map_err(|err| CuppedoError::Internal {
@@ -768,7 +834,8 @@ async fn place_order_inner(
             shipping_excl_tax,
             shipping_incl_tax,
             tax_amount,
-            grand_total
+            grand_total,
+            extension_data
         )
         VALUES (
             $1, $2, $3, $4, $5,
@@ -777,7 +844,7 @@ async fn place_order_inner(
             'pending', 'pending', 'unfulfilled',
             $13, now(), $14, now(), $15,
             $16, $17, $18, $19, $20,
-            $21, $22, $23, $24, $25, $26, $27
+            $21, $22, $23, $24, $25, $26, $27, $28
         )
         RETURNING id
         "#,
@@ -808,6 +875,7 @@ async fn place_order_inner(
         ctx.calculation.shipping_incl_tax,
         ctx.calculation.tax_amount,
         ctx.calculation.grand_total,
+        order_extension_data,
     )
     .fetch_one(&mut *tx)
     .await;
@@ -896,7 +964,7 @@ async fn place_order_inner(
         "#,
         order_id,
         payment_provider.code(),
-        payment_provider.title(),
+        resolved_payment_title.as_str(),
         ctx.currency_code.as_str(),
     )
     .fetch_one(&mut *tx)
@@ -964,6 +1032,8 @@ async fn place_order_inner(
     let init_ctx = PaymentInitiationContext {
         order_id,
         order_number: order_number.clone(),
+        channel_id: ctx.channel_id,
+        store_id: ctx.store_id,
         attempt_number: 1,
         grand_total: grand_total_money,
         currency_minor_units: ctx.currency_minor_units,
@@ -1688,6 +1758,7 @@ pub async fn get_admin_order_detail(
             o.grand_total,
             o.total_paid,
             o.total_refunded,
+            o.extension_data,
             o.created_at,
             o.updated_at
         FROM orders o
@@ -1855,6 +1926,7 @@ pub async fn get_admin_order_detail(
         grand_total_display,
         total_paid: Money::rounded(row.total_paid, currency, minor_units),
         total_refunded: Money::rounded(row.total_refunded, currency, minor_units),
+        extension_data: row.extension_data,
         items,
         payments,
         history,

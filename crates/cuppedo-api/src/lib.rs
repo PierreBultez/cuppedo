@@ -1,15 +1,20 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
-//! Axum HTTP layer, RFC 9457 error responses, `ApiModuleExtension`, and `utoipa` 6 OpenAPI contract.
+//! Axum HTTP layer, RFC 9457 error responses, `ApiModuleExtension`, Admin Auth & CSRF middleware,
+//! trusted-proxy rate limiting, static `/admin` SPA serving, and `utoipa` 6 OpenAPI contract.
 
 pub mod admin;
 pub mod dto;
 pub mod error;
 pub mod health;
 pub mod openapi;
+pub mod security;
+pub mod static_admin;
 pub mod storefront;
 
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -17,7 +22,8 @@ use axum::http::{HeaderName, Request};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{get, patch, post};
-use cuppedo_ext::PaymentProvider;
+use cuppedo_core::{ConfigService, DEFAULT_ADMIN_SESSION_TTL_HOURS, MasterKey};
+use cuppedo_ext::{CuppedoBuilder, CuppedoRegistry, PaymentProvider};
 use sqlx::PgPool;
 use tower_http::request_id::{
     MakeRequestId, PropagateRequestIdLayer, RequestId, SetRequestIdLayer,
@@ -28,6 +34,10 @@ use uuid::Uuid;
 pub use error::ApiError;
 pub use health::HealthResponse;
 pub use openapi::{ApiDoc, openapi_json};
+pub use security::{
+    ADMIN_SESSION_COOKIE, CSRF_CLIENT_HEADER, DEFAULT_TRUSTED_PROXIES, IpRateLimiter,
+    TrustedProxies,
+};
 
 /// Shared runtime state injected into Axum route handlers.
 #[derive(Clone)]
@@ -35,7 +45,13 @@ pub struct AppState {
     pub db: PgPool,
     pub demo_mode: bool,
     pub version: &'static str,
-    pub payment_provider: Arc<dyn PaymentProvider>,
+    pub registry: Arc<CuppedoRegistry>,
+    pub config_service: Arc<ConfigService>,
+    pub trusted_proxies: Arc<TrustedProxies>,
+    pub admin_login_limiter: Arc<IpRateLimiter>,
+    pub api_limiter: Arc<IpRateLimiter>,
+    pub cookie_secure: bool,
+    pub session_ttl_hours: i64,
 }
 
 impl std::fmt::Debug for AppState {
@@ -43,24 +59,93 @@ impl std::fmt::Debug for AppState {
         f.debug_struct("AppState")
             .field("demo_mode", &self.demo_mode)
             .field("version", &self.version)
-            .field("payment_provider", &self.payment_provider.code())
+            .field("registry", &self.registry)
+            .field("cookie_secure", &self.cookie_secure)
+            .field("session_ttl_hours", &self.session_ttl_hours)
             .finish_non_exhaustive()
     }
 }
 
+/// Configuration knobs for constructing [`AppState`].
+#[derive(Debug, Clone)]
+pub struct AppStateConfig {
+    pub demo_mode: bool,
+    pub trusted_proxies: TrustedProxies,
+    pub cookie_secure: bool,
+    pub session_ttl_hours: i64,
+    pub admin_login_max_per_min: u32,
+    pub api_max_per_min: u32,
+}
+
+impl Default for AppStateConfig {
+    fn default() -> Self {
+        Self {
+            demo_mode: false,
+            trusted_proxies: TrustedProxies::default(),
+            cookie_secure: false,
+            session_ttl_hours: DEFAULT_ADMIN_SESSION_TTL_HOURS,
+            admin_login_max_per_min: 20,
+            api_max_per_min: 300,
+        }
+    }
+}
+
 impl AppState {
+    /// Construct full Sprint 2 [`AppState`] from a validated [`CuppedoRegistry`] and [`ConfigService`].
+    #[must_use]
+    pub fn new(
+        db: PgPool,
+        registry: Arc<CuppedoRegistry>,
+        config_service: Arc<ConfigService>,
+        cfg: AppStateConfig,
+    ) -> Self {
+        Self {
+            db,
+            demo_mode: cfg.demo_mode,
+            version: env!("CARGO_PKG_VERSION"),
+            registry,
+            config_service,
+            trusted_proxies: Arc::new(cfg.trusted_proxies),
+            admin_login_limiter: Arc::new(IpRateLimiter::new(
+                cfg.admin_login_max_per_min,
+                Duration::from_secs(60),
+            )),
+            api_limiter: Arc::new(IpRateLimiter::new(
+                cfg.api_max_per_min,
+                Duration::from_secs(60),
+            )),
+            cookie_secure: cfg.cookie_secure,
+            session_ttl_hours: cfg.session_ttl_hours,
+        }
+    }
+
+    /// Convenience constructor for tests registering a single [`PaymentProvider`].
     #[must_use]
     pub fn with_payment_provider(
         db: PgPool,
         demo_mode: bool,
         payment_provider: Arc<dyn PaymentProvider>,
     ) -> Self {
-        Self {
+        let registry = Arc::new(
+            CuppedoBuilder::new()
+                .register_payment_provider(payment_provider)
+                .build()
+                .unwrap_or_default(),
+        );
+        let config_service = Arc::new(ConfigService::from_registry(
+            db.clone(),
+            MasterKey::generate(),
+            &registry,
+        ));
+        Self::new(
             db,
-            demo_mode,
-            version: env!("CARGO_PKG_VERSION"),
-            payment_provider,
-        }
+            registry,
+            config_service,
+            AppStateConfig {
+                demo_mode,
+                ..AppStateConfig::default()
+            },
+        )
     }
 }
 
@@ -111,20 +196,8 @@ async fn sanitize_request_id(mut request: Request<Body>, next: Next) -> Response
     next.run(request).await
 }
 
-/// Build the public Storefront HTTP router (`/health` + `/api/store/v1/*`).
-///
-/// Security boundary: NEVER mounts `/api/admin/v1/*` so even a misconfigured or traversed
-/// reverse proxy forwarding to the Storefront listener cannot reach Admin endpoints.
-pub fn build_storefront_router(state: AppState) -> Router {
-    build_storefront_router_with_extensions(state, &[])
-}
-
-/// Build the public Storefront HTTP router and mount optional [`ApiModuleExtension`] sub-routers.
-pub fn build_storefront_router_with_extensions(
-    state: AppState,
-    extensions: &[&dyn ApiModuleExtension],
-) -> Router {
-    let storefront_routes = Router::new()
+fn storefront_routes(state: &AppState) -> Router<AppState> {
+    Router::new()
         .route("/bootstrap", get(storefront::get_bootstrap))
         .route("/resolve", get(storefront::resolve_path))
         .route("/cart", get(storefront::get_cart))
@@ -137,11 +210,82 @@ pub fn build_storefront_router_with_extensions(
             "/cart/items/{item_id}",
             patch(storefront::patch_cart_item).delete(storefront::delete_cart_item),
         )
-        .route("/checkout/place-order", post(storefront::post_place_order));
+        .route("/checkout/place-order", post(storefront::post_place_order))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            security::rate_limit_api,
+        ))
+}
 
+fn admin_routes(state: &AppState) -> Router<AppState> {
+    let login_route = Router::new()
+        .route("/auth/login", post(admin::post_login))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            security::rate_limit_admin_login,
+        ));
+
+    Router::new()
+        .merge(login_route)
+        .route("/auth/logout", post(admin::post_logout))
+        .route("/auth/me", get(admin::get_me))
+        .route("/scopes", get(admin::list_scopes))
+        .route("/config/schema", get(admin::get_config_schema))
+        .route(
+            "/config/values",
+            get(admin::get_config_values).put(admin::put_config_values),
+        )
+        .route("/orders", get(admin::list_orders))
+        .route("/orders/{id}", get(admin::get_order))
+        .route(
+            "/orders/{id}/confirm-bank-transfer",
+            post(admin::post_confirm_bank_transfer),
+        )
+        .route("/orders/{id}/cancel", post(admin::post_cancel_order))
+        .route_layer(middleware::from_fn(security::require_admin_csrf_header))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            security::rate_limit_api,
+        ))
+}
+
+/// Build the unified Cuppedo HTTP router (`/health`, `/api/store/v1/*`, authenticated `/api/admin/v1/*`,
+/// optional [`ApiModuleExtension`] sub-routers, and optional static `/admin` SPA serving).
+pub fn build_app_router(
+    state: AppState,
+    extensions: &[&dyn ApiModuleExtension],
+    admin_static_dir: Option<PathBuf>,
+) -> Router {
     let mut router = Router::new()
         .route("/health", get(health::get_health))
-        .nest("/api/store/v1", storefront_routes)
+        .nest("/api/store/v1", storefront_routes(&state))
+        .nest("/api/admin/v1", admin_routes(&state));
+
+    for ext in extensions {
+        router = router.merge(ext.routes());
+    }
+
+    if let Some(dir) = admin_static_dir {
+        router = router.merge(static_admin::build_static_admin_router(dir));
+    }
+
+    router = router.fallback(error::not_found_fallback);
+    apply_common_layers(router, state)
+}
+
+/// Build the public Storefront-only HTTP router (`/health` + `/api/store/v1/*`, never mounts `/api/admin/v1/*`).
+pub fn build_storefront_router(state: AppState) -> Router {
+    build_storefront_router_with_extensions(state, &[])
+}
+
+/// Build the public Storefront HTTP router and mount optional [`ApiModuleExtension`] sub-routers.
+pub fn build_storefront_router_with_extensions(
+    state: AppState,
+    extensions: &[&dyn ApiModuleExtension],
+) -> Router {
+    let mut router = Router::new()
+        .route("/health", get(health::get_health))
+        .nest("/api/store/v1", storefront_routes(&state))
         .fallback(error::not_found_fallback);
 
     for ext in extensions {
@@ -151,23 +295,11 @@ pub fn build_storefront_router_with_extensions(
     apply_common_layers(router, state)
 }
 
-/// Build the dedicated Admin HTTP router (`/health` + loopback-guarded `/api/admin/v1/*`).
-///
-/// Bound to a separate loopback listener (`CUPPEDO_ADMIN_BIND_ADDR`, default `127.0.0.1:8081`).
+/// Build the Admin HTTP router (`/health` + authenticated & CSRF-protected `/api/admin/v1/*`).
 pub fn build_admin_router(state: AppState) -> Router {
-    let admin_routes = Router::new()
-        .route("/orders", get(admin::list_orders))
-        .route("/orders/{id}", get(admin::get_order))
-        .route(
-            "/orders/{id}/confirm-bank-transfer",
-            post(admin::post_confirm_bank_transfer),
-        )
-        .route("/orders/{id}/cancel", post(admin::post_cancel_order))
-        .route_layer(middleware::from_fn(admin::require_loopback_peer));
-
     let router = Router::new()
         .route("/health", get(health::get_health))
-        .nest("/api/admin/v1", admin_routes)
+        .nest("/api/admin/v1", admin_routes(&state))
         .fallback(error::not_found_fallback);
 
     apply_common_layers(router, state)
@@ -199,11 +331,8 @@ fn apply_common_layers(router: Router<AppState>, state: AppState) -> Router {
 
 #[cfg(test)]
 mod tests {
-    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-
     use axum::body::to_bytes;
-    use axum::extract::ConnectInfo;
-    use axum::http::StatusCode;
+    use axum::http::{Method, StatusCode};
     use cuppedo_types::ProblemDetails;
     use tower::ServiceExt;
 
@@ -220,61 +349,62 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn admin_loopback_middleware_blocks_remote_ips_and_missing_peer_info() {
+    async fn admin_csrf_middleware_blocks_mutations_without_header_and_allows_reads() {
         let app = Router::new()
-            .route("/api/admin/v1/orders", get(|| async { StatusCode::OK }))
-            .route_layer(middleware::from_fn(admin::require_loopback_peer));
+            .route(
+                "/api/admin/v1/test",
+                get(|| async { StatusCode::OK }).post(|| async { StatusCode::OK }),
+            )
+            .route_layer(middleware::from_fn(security::require_admin_csrf_header));
 
-        // 1. Missing ConnectInfo -> 403
-        let req_missing = Request::builder()
-            .uri("/api/admin/v1/orders")
-            .body(Body::empty())
+        // GET without CSRF header -> allowed
+        let resp_get = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri("/api/admin/v1/test")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
             .unwrap();
-        let resp_missing = app.clone().oneshot(req_missing).await.unwrap();
-        assert_eq!(resp_missing.status(), StatusCode::FORBIDDEN);
-        let bytes = to_bytes(resp_missing.into_body(), 16 * 1024).await.unwrap();
+        assert_eq!(resp_get.status(), StatusCode::OK);
+
+        // POST without CSRF header -> 403 csrf_header_missing
+        let resp_post_no_csrf = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/admin/v1/test")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_post_no_csrf.status(), StatusCode::FORBIDDEN);
+        let bytes = to_bytes(resp_post_no_csrf.into_body(), 16 * 1024)
+            .await
+            .unwrap();
         let problem: ProblemDetails = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(
             problem.problem_type,
-            "urn:cuppedo:error:admin_loopback_only"
+            "urn:cuppedo:error:csrf_header_missing"
         );
 
-        // 2. External public IPv4 -> 403
-        let mut req_remote = Request::builder()
-            .uri("/api/admin/v1/orders")
-            .body(Body::empty())
+        // POST with valid X-Cuppedo-Client -> allowed
+        let resp_post_csrf = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/admin/v1/test")
+                    .header(CSRF_CLIENT_HEADER, "cuppedo-admin")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
             .unwrap();
-        req_remote
-            .extensions_mut()
-            .insert(ConnectInfo(SocketAddr::new(
-                IpAddr::V4(Ipv4Addr::new(203, 0, 113, 10)),
-                54321,
-            )));
-        let resp_remote = app.clone().oneshot(req_remote).await.unwrap();
-        assert_eq!(resp_remote.status(), StatusCode::FORBIDDEN);
-
-        // 3. IPv4 loopback 127.0.0.1 -> 200
-        let mut req_v4 = Request::builder()
-            .uri("/api/admin/v1/orders")
-            .body(Body::empty())
-            .unwrap();
-        req_v4.extensions_mut().insert(ConnectInfo(SocketAddr::new(
-            IpAddr::V4(Ipv4Addr::LOCALHOST),
-            54321,
-        )));
-        let resp_v4 = app.clone().oneshot(req_v4).await.unwrap();
-        assert_eq!(resp_v4.status(), StatusCode::OK);
-
-        // 4. IPv6 loopback ::1 -> 200
-        let mut req_v6 = Request::builder()
-            .uri("/api/admin/v1/orders")
-            .body(Body::empty())
-            .unwrap();
-        req_v6.extensions_mut().insert(ConnectInfo(SocketAddr::new(
-            IpAddr::V6(Ipv6Addr::LOCALHOST),
-            54321,
-        )));
-        let resp_v6 = app.oneshot(req_v6).await.unwrap();
-        assert_eq!(resp_v6.status(), StatusCode::OK);
+        assert_eq!(resp_post_csrf.status(), StatusCode::OK);
     }
 }

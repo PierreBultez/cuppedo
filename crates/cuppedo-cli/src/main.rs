@@ -1,9 +1,12 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
+use std::collections::BTreeMap;
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use cuppedo_core::{CreateAdminInput, create_admin_user};
 use cuppedo_types::CuppedoError;
 
 #[derive(Debug, Parser)]
@@ -27,6 +30,11 @@ enum Commands {
     Migrate,
     /// Idempotently seed baseline reference data (FR/EU countries, currencies, default legal entity, channel, store, root category, VAT rules, attribute set, customer groups).
     Seed,
+    /// Admin account management commands.
+    Admin {
+        #[command(subcommand)]
+        command: AdminCommands,
+    },
     /// Demo store commands.
     Demo {
         #[command(subcommand)]
@@ -36,6 +44,34 @@ enum Commands {
     Openapi {
         #[command(subcommand)]
         command: OpenapiCommands,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum AdminCommands {
+    /// Create a new Admin account with Argon2id password hashing.
+    Create {
+        /// Admin email address (case-insensitive unique).
+        #[arg(long)]
+        email: String,
+        /// Admin first name.
+        #[arg(long, default_value = "Admin")]
+        first_name: String,
+        /// Admin last name.
+        #[arg(long, default_value = "Cuppedo")]
+        last_name: String,
+        /// Admin role code (`super_admin`, `admin`, or `operator`).
+        #[arg(long, default_value = "super_admin")]
+        role: String,
+        /// Plaintext password (prefer `--password-env` or interactive stdin in shared environments).
+        #[arg(long)]
+        password: Option<String>,
+        /// Name of an environment variable containing the Admin password (recommended for CI/scripts).
+        #[arg(long)]
+        password_env: Option<String>,
+        /// Exit cleanly with code 0 if an Admin with the same email already exists (idempotent scripting).
+        #[arg(long, default_value_t = false)]
+        if_not_exists: bool,
     },
 }
 
@@ -96,6 +132,47 @@ async fn run(cli: Cli) -> Result<(), CuppedoError> {
             println!("{rendered}");
             Ok(())
         }
+        Commands::Admin {
+            command:
+                AdminCommands::Create {
+                    email,
+                    first_name,
+                    last_name,
+                    role,
+                    password,
+                    password_env,
+                    if_not_exists,
+                },
+        } => {
+            let resolved_password = resolve_admin_password(password, password_env)?;
+            let db_url = resolve_database_url(cli.database_url, false)?;
+            let pool = cuppedo_core::connect_pool(&db_url, 4).await?;
+            let input = CreateAdminInput {
+                email: email.clone(),
+                password: resolved_password,
+                first_name,
+                last_name,
+                role_code: role,
+            };
+            match create_admin_user(&pool, &input).await {
+                Ok(admin) => {
+                    let rendered = serde_json::to_string_pretty(&admin).map_err(|err| {
+                        CuppedoError::Internal {
+                            message: format!("failed to serialize admin user: {err}"),
+                        }
+                    })?;
+                    println!("{rendered}");
+                    Ok(())
+                }
+                Err(CuppedoError::Conflict { ref code, .. })
+                    if if_not_exists && code == "admin_email_already_exists" =>
+                {
+                    println!("Admin user '{email}' already exists (--if-not-exists); skipping.");
+                    Ok(())
+                }
+                Err(err) => Err(err),
+            }
+        }
         Commands::Demo {
             command: DemoCommands::Install,
         } => {
@@ -126,6 +203,45 @@ async fn run(cli: Cli) -> Result<(), CuppedoError> {
             Ok(())
         }
     }
+}
+
+fn resolve_admin_password(
+    password_flag: Option<String>,
+    password_env: Option<String>,
+) -> Result<String, CuppedoError> {
+    if let Some(pw) = password_flag {
+        return Ok(pw);
+    }
+    if let Some(env_name) = password_env {
+        return std::env::var(&env_name).map_err(|_| CuppedoError::Validation {
+            code: "missing_password_env".to_owned(),
+            message: format!("environment variable '{env_name}' is not set"),
+            fields: BTreeMap::new(),
+        });
+    }
+    if let Ok(pw) = std::env::var("CUPPEDO_ADMIN_PASSWORD")
+        && !pw.is_empty()
+    {
+        return Ok(pw);
+    }
+
+    eprint!("Admin password (min 12 chars): ");
+    let _ = io::stderr().flush();
+    let mut line = String::new();
+    io::stdin()
+        .read_line(&mut line)
+        .map_err(|err| CuppedoError::Internal {
+            message: format!("failed to read admin password from stdin: {err}"),
+        })?;
+    let trimmed = line.trim_end_matches(['\r', '\n']).to_owned();
+    if trimmed.is_empty() {
+        return Err(CuppedoError::Validation {
+            code: "missing_password".to_owned(),
+            message: "admin password must be supplied via --password, --password-env, CUPPEDO_ADMIN_PASSWORD, or stdin".to_owned(),
+            fields: BTreeMap::new(),
+        });
+    }
+    Ok(trimmed)
 }
 
 fn resolve_database_url(

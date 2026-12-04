@@ -12,11 +12,13 @@ cuppedo-core.workspace = true
 cuppedo-ext.workspace = true
 cuppedo-types.workspace = true
 http.workspace = true
+ipnet.workspace = true
 rust_decimal.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 time.workspace = true
+tokio.workspace = true
 tower.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
@@ -25,4 +27,5 @@ uuid.workspace = true
 
 [dev-dependencies]
 cuppedo-payment-bank-transfer.workspace = true
+cuppedo-search-meilisearch.workspace = true
 tokio.workspace = true

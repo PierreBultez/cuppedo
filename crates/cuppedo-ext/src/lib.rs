@@ -6,8 +6,11 @@
 //! email transports, e-invoicing connectors) implement traits from this crate without
 //! coupling to Axum or any HTTP framework.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
 use async_trait::async_trait;
-use cuppedo_types::{ConfigSectionSchema, CuppedoError, Money};
+use cuppedo_types::{ConfigSectionSchema, CuppedoError, Money, Scope};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -28,12 +31,35 @@ pub trait CuppedoModule: Send + Sync {
     }
 }
 
+/// Zero-Axum, zero-SQLx configuration reader passed to modules that read live
+/// multi-scope settings (`Store -> Channel -> Global -> Rust schema default`).
+#[async_trait]
+pub trait ConfigResolver: Send + Sync {
+    /// Resolve a non-secret configuration value for the given scope.
+    async fn get_value(
+        &self,
+        scope: Scope,
+        module_id: &str,
+        path: &str,
+    ) -> Result<Option<serde_json::Value>, CuppedoError>;
+
+    /// Resolve and decrypt a `Secret` configuration value for the given scope.
+    async fn get_secret(
+        &self,
+        scope: Scope,
+        module_id: &str,
+        path: &str,
+    ) -> Result<Option<String>, CuppedoError>;
+}
+
 /// Context passed to a [`PaymentProvider`] during Phase 2 of `PlaceOrder`
 /// (always executed strictly outside any SQL transaction).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PaymentInitiationContext {
     pub order_id: Uuid,
     pub order_number: String,
+    pub channel_id: Uuid,
+    pub store_id: Uuid,
     pub attempt_number: i32,
     pub grand_total: Money,
     pub currency_minor_units: u32,
@@ -85,6 +111,33 @@ pub trait PaymentProvider: Send + Sync {
 
     /// Default order expiration window in seconds applied during Phase 1 (`orders.expires_at`).
     fn order_expiration_seconds(&self) -> i64;
+
+    /// Scope-aware enabled check (defaults to [`Self::is_enabled`]).
+    async fn is_enabled_for_scope(
+        &self,
+        _channel_id: Uuid,
+        _store_id: Uuid,
+    ) -> Result<bool, CuppedoError> {
+        Ok(self.is_enabled())
+    }
+
+    /// Scope-aware payment title resolution (defaults to [`Self::title`]).
+    async fn resolve_title(
+        &self,
+        _channel_id: Uuid,
+        _store_id: Uuid,
+    ) -> Result<String, CuppedoError> {
+        Ok(self.title().to_owned())
+    }
+
+    /// Scope-aware unpaid order expiration window in seconds (defaults to [`Self::order_expiration_seconds`]).
+    async fn resolve_order_expiration_seconds(
+        &self,
+        _channel_id: Uuid,
+        _store_id: Uuid,
+    ) -> Result<i64, CuppedoError> {
+        Ok(self.order_expiration_seconds())
+    }
 
     /// Execute Phase 2 payment initiation outside any SQL transaction.
     ///
@@ -237,22 +290,427 @@ pub trait EInvoicingProvider: Send + Sync {
     fn code(&self) -> &'static str;
 }
 
-/// Lifecycle hook invoked during cart recalculation (wired in Sprint 2).
+/// Mutable hook context passed to [`CartHook::after_recalculate`].
+///
+/// Modules may inspect recalculated cart totals and attach namespaced payloads under
+/// `extension_data[module_id]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CartHookContext {
+    pub cart_id: Uuid,
+    pub channel_id: Uuid,
+    pub store_id: Uuid,
+    pub destination_country: String,
+    pub item_count: usize,
+    pub grand_total: Money,
+    pub extension_data: serde_json::Value,
+}
+
+impl CartHookContext {
+    /// Write a namespaced payload under `extension_data[module_id]`.
+    pub fn set_module_data(&mut self, module_id: &str, payload: serde_json::Value) {
+        if !self.extension_data.is_object() {
+            self.extension_data = serde_json::json!({});
+        }
+        if let Some(obj) = self.extension_data.as_object_mut() {
+            obj.insert(module_id.to_owned(), payload);
+        }
+    }
+}
+
+/// Lifecycle hook invoked during cart recalculation.
 #[async_trait]
 pub trait CartHook: Send + Sync {
     fn id(&self) -> &'static str;
+
+    /// Invoked after cart totals are recalculated; may validate rules or enrich `extension_data`.
+    async fn after_recalculate(&self, _ctx: &mut CartHookContext) -> Result<(), CuppedoError> {
+        Ok(())
+    }
 }
 
-/// Lifecycle hook invoked during checkout validation (wired in Sprint 2).
+/// Mutable hook context passed to [`CheckoutHook::before_place_order`].
+///
+/// Modules may enforce custom checkout pre-conditions or attach namespaced payloads under
+/// `extension_data[module_id]` that are persisted atomically on `orders.extension_data`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckoutHookContext {
+    pub cart_id: Uuid,
+    pub channel_id: Uuid,
+    pub store_id: Uuid,
+    pub customer_email: String,
+    pub payment_provider_code: String,
+    pub grand_total: Money,
+    pub extension_data: serde_json::Value,
+}
+
+impl CheckoutHookContext {
+    /// Write a namespaced payload under `extension_data[module_id]`.
+    pub fn set_module_data(&mut self, module_id: &str, payload: serde_json::Value) {
+        if !self.extension_data.is_object() {
+            self.extension_data = serde_json::json!({});
+        }
+        if let Some(obj) = self.extension_data.as_object_mut() {
+            obj.insert(module_id.to_owned(), payload);
+        }
+    }
+}
+
+/// Lifecycle hook invoked during checkout validation before Phase 1 commits the order.
 #[async_trait]
 pub trait CheckoutHook: Send + Sync {
     fn id(&self) -> &'static str;
+
+    /// Invoked prior to committing an order; returning `Err` aborts checkout cleanly.
+    async fn before_place_order(&self, _ctx: &mut CheckoutHookContext) -> Result<(), CuppedoError> {
+        Ok(())
+    }
 }
 
-/// Subscriber invoked on domain order events (wired in Sprint 2).
+/// Domain order event kinds emitted via the transactional `async_jobs` outbox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrderEventKind {
+    Placed,
+    Paid,
+    Canceled,
+    Expired,
+}
+
+impl OrderEventKind {
+    /// Parse an outbox `async_jobs.job_type` string into an [`OrderEventKind`].
+    #[must_use]
+    pub fn from_job_type(job_type: &str) -> Option<Self> {
+        match job_type {
+            "order.placed" => Some(Self::Placed),
+            "order.paid" => Some(Self::Paid),
+            "order.canceled" => Some(Self::Canceled),
+            "order.expired" => Some(Self::Expired),
+            _ => None,
+        }
+    }
+
+    /// Canonical `async_jobs.job_type` string for this event.
+    #[must_use]
+    pub const fn job_type(self) -> &'static str {
+        match self {
+            Self::Placed => "order.placed",
+            Self::Paid => "order.paid",
+            Self::Canceled => "order.canceled",
+            Self::Expired => "order.expired",
+        }
+    }
+}
+
+/// Domain order event dispatched asynchronously to registered [`OrderEventSubscriber`]s.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrderEvent {
+    pub kind: OrderEventKind,
+    pub order_id: Uuid,
+    pub order_number: String,
+    pub payload: serde_json::Value,
+}
+
+/// Subscriber invoked asynchronously on domain order events from the `SKIP LOCKED` worker.
 #[async_trait]
 pub trait OrderEventSubscriber: Send + Sync {
     fn id(&self) -> &'static str;
+
+    /// Handle an order lifecycle event; returning `Err` schedules exponential-backoff retry.
+    async fn on_order_event(&self, _event: &OrderEvent) -> Result<(), CuppedoError> {
+        Ok(())
+    }
+}
+
+/// Immutable, validated registry of all registered Cuppedo modules, providers, schemas, and hooks.
+///
+/// Constructed via [`CuppedoBuilder::build`], which guarantees every [`ConfigSectionSchema`]
+/// passes [`ConfigSectionSchema::validate`] and rejects duplicate IDs at startup.
+#[derive(Default)]
+pub struct CuppedoRegistry {
+    modules: Vec<Arc<dyn CuppedoModule>>,
+    config_sections: Vec<ConfigSectionSchema>,
+    payment_providers: BTreeMap<&'static str, Arc<dyn PaymentProvider>>,
+    shipping_carriers: BTreeMap<&'static str, Arc<dyn ShippingCarrier>>,
+    search_engine: Option<Arc<dyn SearchEngine>>,
+    cart_hooks: Vec<Arc<dyn CartHook>>,
+    checkout_hooks: Vec<Arc<dyn CheckoutHook>>,
+    order_event_subscribers: Vec<Arc<dyn OrderEventSubscriber>>,
+}
+
+impl std::fmt::Debug for CuppedoRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let module_ids: Vec<&str> = self.modules.iter().map(|m| m.id()).collect();
+        let payment_codes: Vec<&str> = self.payment_providers.keys().copied().collect();
+        let carrier_codes: Vec<&str> = self.shipping_carriers.keys().copied().collect();
+        f.debug_struct("CuppedoRegistry")
+            .field("modules", &module_ids)
+            .field("config_sections_count", &self.config_sections.len())
+            .field("payment_providers", &payment_codes)
+            .field("shipping_carriers", &carrier_codes)
+            .field("cart_hooks_count", &self.cart_hooks.len())
+            .field("checkout_hooks_count", &self.checkout_hooks.len())
+            .field(
+                "order_event_subscribers_count",
+                &self.order_event_subscribers.len(),
+            )
+            .finish()
+    }
+}
+
+impl CuppedoRegistry {
+    /// All registered module descriptors in registration order.
+    #[must_use]
+    pub fn modules(&self) -> &[Arc<dyn CuppedoModule>] {
+        &self.modules
+    }
+
+    /// All validated declarative configuration sections across registered modules.
+    #[must_use]
+    pub fn config_sections(&self) -> &[ConfigSectionSchema] {
+        &self.config_sections
+    }
+
+    /// Look up a registered payment provider by its stable code (e.g. `"bank_transfer"`).
+    #[must_use]
+    pub fn payment_provider(&self, code: &str) -> Option<Arc<dyn PaymentProvider>> {
+        self.payment_providers.get(code).cloned()
+    }
+
+    /// Iterate over all registered payment providers.
+    pub fn payment_providers(&self) -> impl Iterator<Item = &Arc<dyn PaymentProvider>> {
+        self.payment_providers.values()
+    }
+
+    /// Look up a registered shipping carrier by its stable code.
+    #[must_use]
+    pub fn shipping_carrier(&self, code: &str) -> Option<Arc<dyn ShippingCarrier>> {
+        self.shipping_carriers.get(code).cloned()
+    }
+
+    /// Active search engine (if registered).
+    #[must_use]
+    pub fn search_engine(&self) -> Option<Arc<dyn SearchEngine>> {
+        self.search_engine.clone()
+    }
+
+    /// Registered cart recalculation hooks in deterministic execution order.
+    #[must_use]
+    pub fn cart_hooks(&self) -> &[Arc<dyn CartHook>] {
+        &self.cart_hooks
+    }
+
+    /// Registered checkout validation hooks in deterministic execution order.
+    #[must_use]
+    pub fn checkout_hooks(&self) -> &[Arc<dyn CheckoutHook>] {
+        &self.checkout_hooks
+    }
+
+    /// Registered asynchronous order event subscribers.
+    #[must_use]
+    pub fn order_event_subscribers(&self) -> &[Arc<dyn OrderEventSubscriber>] {
+        &self.order_event_subscribers
+    }
+}
+
+/// Zero-Axum startup builder assembling and validating Cuppedo modules, hooks, and config schemas.
+#[derive(Default)]
+pub struct CuppedoBuilder {
+    modules: Vec<Arc<dyn CuppedoModule>>,
+    payment_providers: Vec<Arc<dyn PaymentProvider>>,
+    shipping_carriers: Vec<Arc<dyn ShippingCarrier>>,
+    search_engine: Option<Arc<dyn SearchEngine>>,
+    cart_hooks: Vec<Arc<dyn CartHook>>,
+    checkout_hooks: Vec<Arc<dyn CheckoutHook>>,
+    order_event_subscribers: Vec<Arc<dyn OrderEventSubscriber>>,
+}
+
+impl CuppedoBuilder {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Register a [`CuppedoModule`] descriptor (and its declarative [`ConfigSectionSchema`]s).
+    #[must_use]
+    pub fn register_module(mut self, module: Arc<dyn CuppedoModule>) -> Self {
+        self.modules.push(module);
+        self
+    }
+
+    /// Register a [`PaymentProvider`] implementation.
+    #[must_use]
+    pub fn register_payment_provider(mut self, provider: Arc<dyn PaymentProvider>) -> Self {
+        self.payment_providers.push(provider);
+        self
+    }
+
+    /// Register a [`ShippingCarrier`] implementation.
+    #[must_use]
+    pub fn register_shipping_carrier(mut self, carrier: Arc<dyn ShippingCarrier>) -> Self {
+        self.shipping_carriers.push(carrier);
+        self
+    }
+
+    /// Register the active [`SearchEngine`] implementation.
+    #[must_use]
+    pub fn with_search_engine(mut self, engine: Arc<dyn SearchEngine>) -> Self {
+        self.search_engine = Some(engine);
+        self
+    }
+
+    /// Register a [`CartHook`] invoked during cart recalculation.
+    #[must_use]
+    pub fn register_cart_hook(mut self, hook: Arc<dyn CartHook>) -> Self {
+        self.cart_hooks.push(hook);
+        self
+    }
+
+    /// Register a [`CheckoutHook`] invoked before `PlaceOrder` commits.
+    #[must_use]
+    pub fn register_checkout_hook(mut self, hook: Arc<dyn CheckoutHook>) -> Self {
+        self.checkout_hooks.push(hook);
+        self
+    }
+
+    /// Register an [`OrderEventSubscriber`] invoked asynchronously by the `SKIP LOCKED` worker.
+    #[must_use]
+    pub fn register_order_event_subscriber(
+        mut self,
+        subscriber: Arc<dyn OrderEventSubscriber>,
+    ) -> Self {
+        self.order_event_subscribers.push(subscriber);
+        self
+    }
+
+    /// Validate all module descriptors, declarative [`ConfigSectionSchema`]s, and uniqueness
+    /// invariants, returning an immutable [`CuppedoRegistry`].
+    pub fn build(self) -> Result<CuppedoRegistry, CuppedoError> {
+        let mut seen_modules = BTreeSet::new();
+        let mut seen_paths: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut config_sections = Vec::new();
+
+        for module in &self.modules {
+            let mod_id = module.id();
+            if !seen_modules.insert(mod_id) {
+                return Err(CuppedoError::Validation {
+                    code: "duplicate_module_id".to_owned(),
+                    message: format!("duplicate CuppedoModule id '{mod_id}'"),
+                    fields: BTreeMap::new(),
+                });
+            }
+
+            for section in module.config_sections() {
+                if section.module_id != mod_id {
+                    let mut fields = BTreeMap::new();
+                    fields.insert(
+                        "module_id".to_owned(),
+                        vec![format!(
+                            "section module_id '{}' must match CuppedoModule::id() '{mod_id}'",
+                            section.module_id
+                        )],
+                    );
+                    return Err(CuppedoError::Validation {
+                        code: "invalid_config_schema".to_owned(),
+                        message: format!(
+                            "config section '{}' declares mismatched module_id '{}'",
+                            section.section_id, section.module_id
+                        ),
+                        fields,
+                    });
+                }
+
+                section.validate()?;
+
+                for field in &section.fields {
+                    if !seen_paths.insert((section.module_id.clone(), field.path.clone())) {
+                        let mut fields = BTreeMap::new();
+                        fields.insert(
+                            field.path.clone(),
+                            vec!["duplicate config path within module".to_owned()],
+                        );
+                        return Err(CuppedoError::Validation {
+                            code: "invalid_config_schema".to_owned(),
+                            message: format!(
+                                "duplicate config field '{}.{}'",
+                                section.module_id, field.path
+                            ),
+                            fields,
+                        });
+                    }
+                }
+
+                config_sections.push(section);
+            }
+        }
+
+        let mut payment_providers = BTreeMap::new();
+        for provider in self.payment_providers {
+            let code = provider.code();
+            if payment_providers.insert(code, provider).is_some() {
+                return Err(CuppedoError::Validation {
+                    code: "duplicate_payment_provider".to_owned(),
+                    message: format!("duplicate PaymentProvider code '{code}'"),
+                    fields: BTreeMap::new(),
+                });
+            }
+        }
+
+        let mut shipping_carriers = BTreeMap::new();
+        for carrier in self.shipping_carriers {
+            let code = carrier.code();
+            if shipping_carriers.insert(code, carrier).is_some() {
+                return Err(CuppedoError::Validation {
+                    code: "duplicate_shipping_carrier".to_owned(),
+                    message: format!("duplicate ShippingCarrier code '{code}'"),
+                    fields: BTreeMap::new(),
+                });
+            }
+        }
+
+        let mut seen_cart_hooks = BTreeSet::new();
+        for hook in &self.cart_hooks {
+            if !seen_cart_hooks.insert(hook.id()) {
+                return Err(CuppedoError::Validation {
+                    code: "duplicate_cart_hook".to_owned(),
+                    message: format!("duplicate CartHook id '{}'", hook.id()),
+                    fields: BTreeMap::new(),
+                });
+            }
+        }
+
+        let mut seen_checkout_hooks = BTreeSet::new();
+        for hook in &self.checkout_hooks {
+            if !seen_checkout_hooks.insert(hook.id()) {
+                return Err(CuppedoError::Validation {
+                    code: "duplicate_checkout_hook".to_owned(),
+                    message: format!("duplicate CheckoutHook id '{}'", hook.id()),
+                    fields: BTreeMap::new(),
+                });
+            }
+        }
+
+        let mut seen_subscribers = BTreeSet::new();
+        for subscriber in &self.order_event_subscribers {
+            if !seen_subscribers.insert(subscriber.id()) {
+                return Err(CuppedoError::Validation {
+                    code: "duplicate_order_event_subscriber".to_owned(),
+                    message: format!("duplicate OrderEventSubscriber id '{}'", subscriber.id()),
+                    fields: BTreeMap::new(),
+                });
+            }
+        }
+
+        Ok(CuppedoRegistry {
+            modules: self.modules,
+            config_sections,
+            payment_providers,
+            shipping_carriers,
+            search_engine: self.search_engine,
+            cart_hooks: self.cart_hooks,
+            checkout_hooks: self.checkout_hooks,
+            order_event_subscribers: self.order_event_subscribers,
+        })
+    }
 }
 
 /// Helper converting [`Money`] into `(price_minor, price_display)` for search indexing.
@@ -261,4 +719,100 @@ pub fn money_to_search_price(money: Money, minor_units: u32) -> Option<(i64, Str
     let minor = money.to_minor_units(minor_units)?;
     let display = money.display_with_minor_units(minor_units);
     Some((minor, display))
+}
+
+#[cfg(test)]
+mod tests {
+    use cuppedo_types::{ConfigFieldSchema, ConfigFieldType, ScopeLevel};
+
+    use super::*;
+
+    struct BadSecretModule;
+    impl CuppedoModule for BadSecretModule {
+        fn id(&self) -> &'static str {
+            "bad_secret"
+        }
+        fn name(&self) -> &'static str {
+            "Bad Secret"
+        }
+        fn version(&self) -> &'static str {
+            "0.1.0"
+        }
+        fn config_sections(&self) -> Vec<ConfigSectionSchema> {
+            vec![ConfigSectionSchema {
+                module_id: "bad_secret".to_owned(),
+                section_id: "main".to_owned(),
+                label: "Main".to_owned(),
+                description: None,
+                scope_level: ScopeLevel::Global,
+                fields: vec![ConfigFieldSchema {
+                    path: "secret_token".to_owned(),
+                    label: "Secret Token".to_owned(),
+                    description: None,
+                    field_type: ConfigFieldType::Secret,
+                    required: true,
+                    default_value: Some(serde_json::json!("leaked")),
+                    options: Vec::new(),
+                    min: None,
+                    max: None,
+                }],
+            }]
+        }
+    }
+
+    struct GoodModule;
+    impl CuppedoModule for GoodModule {
+        fn id(&self) -> &'static str {
+            "good_mod"
+        }
+        fn name(&self) -> &'static str {
+            "Good Module"
+        }
+        fn version(&self) -> &'static str {
+            "0.1.0"
+        }
+        fn config_sections(&self) -> Vec<ConfigSectionSchema> {
+            vec![ConfigSectionSchema {
+                module_id: "good_mod".to_owned(),
+                section_id: "general".to_owned(),
+                label: "General".to_owned(),
+                description: None,
+                scope_level: ScopeLevel::Store,
+                fields: vec![ConfigFieldSchema {
+                    path: "enabled".to_owned(),
+                    label: "Enabled".to_owned(),
+                    description: None,
+                    field_type: ConfigFieldType::Boolean,
+                    required: false,
+                    default_value: Some(serde_json::json!(true)),
+                    options: Vec::new(),
+                    min: None,
+                    max: None,
+                }],
+            }]
+        }
+    }
+
+    #[test]
+    fn builder_rejects_invalid_config_schema_and_duplicate_modules() {
+        let err = CuppedoBuilder::new()
+            .register_module(Arc::new(BadSecretModule))
+            .build()
+            .unwrap_err();
+        assert!(matches!(err, CuppedoError::Validation { .. }));
+
+        let dup = CuppedoBuilder::new()
+            .register_module(Arc::new(GoodModule))
+            .register_module(Arc::new(GoodModule))
+            .build()
+            .unwrap_err();
+        assert!(matches!(dup, CuppedoError::Validation { .. }));
+
+        let registry = CuppedoBuilder::new()
+            .register_module(Arc::new(GoodModule))
+            .build()
+            .expect("valid module must build cleanly");
+        assert_eq!(registry.modules().len(), 1);
+        assert_eq!(registry.config_sections().len(), 1);
+    }
 }

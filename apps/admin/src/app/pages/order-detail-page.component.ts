@@ -1,6 +1,6 @@
-import { JsonPipe } from '@angular/common';
+import { JsonPipe, NgComponentOutlet } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, effect, inject, input, signal } from '@angular/core';
+import { Component, computed, effect, inject, input, signal } from '@angular/core';
 import { FormField, FormRoot, form, required } from '@angular/forms/signals';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
@@ -9,6 +9,11 @@ import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatDividerModule } from '@angular/material/divider';
 import { MatTableModule } from '@angular/material/table';
 import { RouterLink } from '@angular/router';
+import {
+  type AdminDetailTabExtension,
+  flattenAdminExtensions,
+  ORDER_DETAIL_TABS,
+} from '@cuppedo/admin-sdk';
 import { CuppedoAPIService, getAdminOrderResource } from '@cuppedo/sdk-angular';
 import { firstValueFrom } from 'rxjs';
 
@@ -36,6 +41,7 @@ interface ConfirmWireModel {
     MatDialogModule,
     MatDividerModule,
     MatTableModule,
+    NgComponentOutlet,
     RouterLink,
   ],
   template: `
@@ -186,6 +192,19 @@ interface ConfirmWireModel {
                 }}</pre>
               </mat-card-content>
             </mat-card>
+
+            @for (tab of detailTabs(); track tab.id) {
+              <mat-card appearance="outlined">
+                <mat-card-header>
+                  <mat-card-title>{{ tab.label }}</mat-card-title>
+                </mat-card-header>
+                <mat-card-content class="mt-4">
+                  <ng-container
+                    *ngComponentOutlet="tab.component; inputs: { order: order }"
+                  />
+                </mat-card-content>
+              </mat-card>
+            }
           </div>
 
           <div class="space-y-6">
@@ -286,6 +305,10 @@ export class OrderDetailPageComponent {
 
   private readonly api = inject(CuppedoAPIService);
   private readonly dialog = inject(MatDialog);
+  private readonly tabGroups = inject(ORDER_DETAIL_TABS, { optional: true }) as
+    | readonly (readonly AdminDetailTabExtension[])[]
+    | null;
+  protected readonly detailTabs = computed(() => flattenAdminExtensions(this.tabGroups));
   protected readonly orderResource = getAdminOrderResource(this.id);
 
   protected readonly itemColumns = ['sku', 'product_name', 'qty', 'total'];

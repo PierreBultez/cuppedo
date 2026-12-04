@@ -8,7 +8,7 @@
   ],
   "scripts": {
     "sdk:generate": "orval --config orval.config.ts",
-    "sdk:build": "npm run build --workspace=@cuppedo/sdk-core && npm run build --workspace=@cuppedo/sdk-angular",
+    "sdk:build": "npm run build --workspace=@cuppedo/sdk-core && npm run build --workspace=@cuppedo/sdk-angular && npm run build --workspace=@cuppedo/admin-sdk",
     "audit:licenses": "node scripts/audit-npm-licenses.mjs",
     "build:storefront": "ng build storefront-angular",
     "build:admin": "ng build admin",

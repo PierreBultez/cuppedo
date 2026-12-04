@@ -63,6 +63,16 @@ impl IntoResponse for ApiError {
             header::CONTENT_TYPE,
             HeaderValue::from_static(ProblemDetails::CONTENT_TYPE),
         );
+        if status == StatusCode::TOO_MANY_REQUESTS
+            && let Some(secs) = self
+                .problem
+                .extensions
+                .get("retry_after_seconds")
+                .and_then(serde_json::Value::as_u64)
+            && let Ok(val) = HeaderValue::from_str(&secs.to_string())
+        {
+            response.headers_mut().insert(header::RETRY_AFTER, val);
+        }
         response
     }
 }

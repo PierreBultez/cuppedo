@@ -12,8 +12,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use cuppedo_core::{
-    PlaceOrderInput, add_cart_item, get_guest_cart, get_storefront_bootstrap, place_order,
-    remove_cart_item, resolve_storefront_path, update_cart_destination, update_cart_item,
+    PlaceOrderInput, add_cart_item_with_hooks, get_guest_cart_with_hooks, get_storefront_bootstrap,
+    place_order_with_hooks, remove_cart_item_with_hooks, resolve_storefront_path,
+    update_cart_destination_with_hooks, update_cart_item_with_hooks,
 };
 use cuppedo_types::{CuppedoError, ProblemDetails};
 use rust_decimal::Decimal;
@@ -159,9 +160,14 @@ pub async fn get_cart(
     Query(query): Query<StoreQuery>,
 ) -> Result<Json<CartResponseDto>, ApiError> {
     let token = extract_cart_token(&headers);
-    let cart = get_guest_cart(&state.db, token, query.store.as_deref())
-        .await
-        .map_err(|err| ApiError::from(err).with_instance("/api/store/v1/cart"))?;
+    let cart = get_guest_cart_with_hooks(
+        &state.db,
+        token,
+        query.store.as_deref(),
+        state.registry.cart_hooks(),
+    )
+    .await
+    .map_err(|err| ApiError::from(err).with_instance("/api/store/v1/cart"))?;
     Ok(Json(cart.into()))
 }
 
@@ -185,12 +191,13 @@ pub async fn patch_cart_destination(
     Json(body): Json<UpdateCartDestinationRequestDto>,
 ) -> Result<Json<CartResponseDto>, ApiError> {
     let token = extract_cart_token(&headers);
-    let cart = update_cart_destination(
+    let cart = update_cart_destination_with_hooks(
         &state.db,
         token,
         body.store_code.as_deref(),
         &body.country_code,
         body.postcode.as_deref(),
+        state.registry.cart_hooks(),
     )
     .await
     .map_err(|err| ApiError::from(err).with_instance("/api/store/v1/cart/destination"))?;
@@ -221,13 +228,14 @@ pub async fn post_cart_item(
         .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()));
     let token = extract_cart_token(&headers);
 
-    let cart = add_cart_item(
+    let cart = add_cart_item_with_hooks(
         &state.db,
         token,
         body.store_code.as_deref(),
         body.product_id,
         qty,
         custom_options,
+        state.registry.cart_hooks(),
     )
     .await
     .map_err(|err| ApiError::from(err).with_instance("/api/store/v1/cart/items"))?;
@@ -260,11 +268,12 @@ pub async fn patch_cart_item(
     let token = require_cart_token(&headers)?;
     let qty = parse_qty(&body.qty)?;
 
-    let cart = update_cart_item(&state.db, token, item_id, qty)
-        .await
-        .map_err(|err| {
-            ApiError::from(err).with_instance(format!("/api/store/v1/cart/items/{item_id}"))
-        })?;
+    let cart =
+        update_cart_item_with_hooks(&state.db, token, item_id, qty, state.registry.cart_hooks())
+            .await
+            .map_err(|err| {
+                ApiError::from(err).with_instance(format!("/api/store/v1/cart/items/{item_id}"))
+            })?;
 
     Ok(Json(cart.into()))
 }
@@ -290,7 +299,7 @@ pub async fn delete_cart_item(
 ) -> Result<Json<CartResponseDto>, ApiError> {
     let token = require_cart_token(&headers)?;
 
-    let cart = remove_cart_item(&state.db, token, item_id)
+    let cart = remove_cart_item_with_hooks(&state.db, token, item_id, state.registry.cart_hooks())
         .await
         .map_err(|err| {
             ApiError::from(err).with_instance(format!("/api/store/v1/cart/items/{item_id}"))
@@ -299,7 +308,7 @@ pub async fn delete_cart_item(
     Ok(Json(cart.into()))
 }
 
-/// Execute FK-safe 3-phase `PlaceOrder` for Bank Transfer checkout.
+/// Execute FK-safe 3-phase `PlaceOrder` for registered payment providers.
 #[utoipa::path(
     post,
     path = "/api/store/v1/checkout/place-order",
@@ -320,6 +329,24 @@ pub async fn post_place_order(
 ) -> Result<(StatusCode, Json<PlaceOrderResponseDto>), ApiError> {
     let token = require_cart_token(&headers)?;
 
+    let provider_code = body.payment_provider_code.trim().to_owned();
+    let payment_provider = state
+        .registry
+        .payment_provider(&provider_code)
+        .ok_or_else(|| {
+            let mut fields = BTreeMap::new();
+            fields.insert(
+                "payment_provider_code".to_owned(),
+                vec![format!("unsupported payment provider '{provider_code}'")],
+            );
+            ApiError::from(CuppedoError::Validation {
+                code: "validation_failed".to_owned(),
+                message: "checkout payload validation failed".to_owned(),
+                fields,
+            })
+            .with_instance("/api/store/v1/checkout/place-order")
+        })?;
+
     let input = PlaceOrderInput {
         cart_token: token.to_owned(),
         customer_email: body.customer_email,
@@ -330,15 +357,20 @@ pub async fn post_place_order(
         buyer_company_name: body.buyer_company_name,
         buyer_siren: body.buyer_siren,
         buyer_vat_number: body.buyer_vat_number,
-        payment_provider_code: body.payment_provider_code,
+        payment_provider_code: provider_code,
         terms_accepted: body.terms_accepted,
         terms_version: body.terms_version,
         expected_grand_total: body.expected_grand_total,
     };
 
-    let output = place_order(&state.db, &input, state.payment_provider.as_ref())
-        .await
-        .map_err(|err| ApiError::from(err).with_instance("/api/store/v1/checkout/place-order"))?;
+    let output = place_order_with_hooks(
+        &state.db,
+        &input,
+        payment_provider.as_ref(),
+        state.registry.checkout_hooks(),
+    )
+    .await
+    .map_err(|err| ApiError::from(err).with_instance("/api/store/v1/checkout/place-order"))?;
 
     Ok((StatusCode::CREATED, Json(output.into())))
 }

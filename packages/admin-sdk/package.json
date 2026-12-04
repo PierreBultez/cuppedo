@@ -1,0 +1,22 @@
+{
+  "name": "@cuppedo/admin-sdk",
+  "version": "0.1.0",
+  "license": "MIT OR Apache-2.0",
+  "description": "Typed Angular v22 Standalone DI extension tokens and providers for Cuppedo Admin back-office slots",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "peerDependencies": {
+    "@angular/core": "^22.0.0",
+    "@angular/router": "^22.0.0"
+  },
+  "scripts": {
+    "build": "ngc -p tsconfig.json"
+  }
+}

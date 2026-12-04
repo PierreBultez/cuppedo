@@ -8,7 +8,7 @@ Cuppedo runs **100% natively** without Docker.
 - **Cargo tools**: `cargo-deny` (`cargo install --locked cargo-deny`), `sqlx-cli` (`cargo install --locked sqlx-cli --no-default-features --features postgres,rustls,sqlx-toml`)
 - **PostgreSQL**: `18+` (with `ltree`, `pg_trgm`, and `btree_gist` — bundled in standard `postgresql-18`)
 - **Meilisearch Community Edition** (MIT, native Rust binary — required starting Sprint 3; never use the Enterprise binary)
-- **Node.js**: `22+` and `npm` (for Orval 8 SDK generation, TypeScript `~6.0`, Angular v22 SSR storefront & Material Admin)
+- **Node.js**: `22+` and `npm` (for Orval 8 SDK generation, TypeScript `~6.0`, `@cuppedo/admin-sdk`, Angular v22 SSR storefront & Material Admin)
 
 ## 2. Provision Native PostgreSQL 18+
 
@@ -31,37 +31,54 @@ Run once as `postgres` (**never** run this script in production):
 sudo -u postgres psql -f scripts/provision-postgres-dev.sql
 ```
 
-Per-database privileges (`GRANT USAGE`, `GRANT SELECT ON ALL TABLES` including `_sqlx_migrations_core`, `ALTER DEFAULT PRIVILEGES`, and `REVOKE UPDATE, DELETE, TRUNCATE` on append-only ledgers) are applied automatically inside **Migration 1**, ensuring production databases and ephemeral `#[sqlx::test]` databases behave identically.
+Per-database privileges (`GRANT USAGE`, `GRANT SELECT ON ALL TABLES` including `_sqlx_migrations_core`, `ALTER DEFAULT PRIVILEGES`, and least-privilege `GRANT`/`REVOKE` rules) are applied automatically inside SQL migrations, ensuring production databases and ephemeral `#[sqlx::test]` databases behave identically.
 
-## 3. Configure `.env`, Migrate & Install Demo Vertical Slice
+## 3. Configure `.env`, Migrate, Create Admin Account & Seed
 
 ```bash
 cp .env.example .env
-# Edit .env with your local PostgreSQL passwords
+# Edit .env with your local PostgreSQL passwords and generate a 32-byte master key:
+#   openssl rand -hex 32   -> set CUPPEDO_MASTER_KEY
 
 cargo run -p cuppedo-cli -- migrate
 
 # Either seed a clean empty store:
 cargo run -p cuppedo-cli -- seed
 
-# Or install the Sprint 1 demo product fixture (strictly refuses non-empty databases):
+# Or install the demo product fixture (strictly refuses non-empty databases):
 cargo run -p cuppedo-cli -- demo install
+
+# Create an initial Admin account (Argon2id, case-insensitive email; min 12-char password):
+CUPPEDO_ADMIN_PASSWORD="ChangeMeStrongPassword!2026" \
+  cargo run -p cuppedo-cli -- admin create \
+    --email admin@cuppedo.local \
+    --first-name Admin \
+    --last-name Cuppedo \
+    --role super_admin \
+    --if-not-exists
 ```
 
-## 4. Run the End-to-End Vertical Slice Locally
+## 4. Run Cuppedo Locally
 
-1. **Install npm workspaces & build generated SDKs**:
+1. **Install npm workspaces & build SDKs (`@cuppedo/sdk-core`, `@cuppedo/sdk-angular`, `@cuppedo/admin-sdk`)**:
    ```bash
    npm install
    npm run sdk:build
    ```
-2. **Start the native Rust HTTP server** (binds two isolated listeners: Storefront on `CUPPEDO_BIND_ADDR=127.0.0.1:8080` and loopback-only Admin on `CUPPEDO_ADMIN_BIND_ADDR=127.0.0.1:8081`):
+2. **Build the Angular v22 Admin SPA** (optional — allows `cuppedo-server` to serve `/admin/` directly from `dist/admin/browser`):
    ```bash
-   # Demo mode supplies synthetic bank transfer coordinates for local testing:
+   npm run build:admin
+   ```
+3. **Start the native Rust HTTP server + `SKIP LOCKED` async worker** (`CUPPEDO_BIND_ADDR=127.0.0.1:8080`, serves `/health`, `/api/store/v1/*`, authenticated `/api/admin/v1/*`, and static `/admin/*`):
+   ```bash
+   # Demo mode supplies synthetic bank transfer coordinates and ephemeral master key if unset:
    CUPPEDO_DEMO_MODE=true cargo run -p cuppedo-server
    ```
-   > **Note**: Outside `CUPPEDO_DEMO_MODE=true`, `cuppedo-server` refuses to start if Bank Transfer is enabled without explicit `CUPPEDO_BANK_TRANSFER_ACCOUNT_HOLDER`, `CUPPEDO_BANK_TRANSFER_IBAN`, and `CUPPEDO_BANK_TRANSFER_BIC` environment variables, and refuses non-loopback `CUPPEDO_ADMIN_BIND_ADDR` addresses during Sprint 1.
-3. **Start the Angular v22 SSR Storefront** (`http://127.0.0.1:4200`, proxies `/api/store/v1/*` to `127.0.0.1:8080`):
+   > **Security Notes**:
+   > - Outside `CUPPEDO_DEMO_MODE=true`, `cuppedo-server` requires a valid 32-byte `CUPPEDO_MASTER_KEY` and refuses to start if Bank Transfer is enabled without explicit `CUPPEDO_BANK_TRANSFER_ACCOUNT_HOLDER`, `CUPPEDO_BANK_TRANSFER_IBAN`, and `CUPPEDO_BANK_TRANSFER_BIC` values.
+   > - All `/api/admin/v1/*` mutations require the `X-Cuppedo-Client` anti-CSRF header, authenticated endpoints require the `HttpOnly; SameSite=Lax` PostgreSQL session cookie, and `X-Forwarded-For` is honored **only** when the peer IP matches `CUPPEDO_TRUSTED_PROXIES`.
+   > - Set `CUPPEDO_WORKER_ENABLED=false` if running a separate worker instance.
+4. **Start the Angular v22 SSR Storefront** (`http://127.0.0.1:4200`, proxies `/api/store/v1/*` to `127.0.0.1:8080` and blocks `/api/admin/*`):
    ```bash
    # Dev server with /api proxy:
    npm run start:storefront
@@ -73,10 +90,12 @@ cargo run -p cuppedo-cli -- demo install
      NG_ALLOWED_HOSTS=localhost,127.0.0.1,[::1] \
      node dist/storefront-angular/server/server.mjs
    ```
-4. **Start the Angular v22 Admin Back-Office** (`http://127.0.0.1:4201`, proxies `/api` to the dedicated Admin listener `127.0.0.1:8081`):
-   ```bash
-   npm run start:admin
-   ```
+5. **Access Admin Back-Office**:
+   - Production static SPA served directly by `cuppedo-server`: `http://127.0.0.1:8080/admin/`
+   - Live dev server with HMR (`http://127.0.0.1:4201`, proxies `/api` to `127.0.0.1:8080`):
+     ```bash
+     npm run start:admin
+     ```
 
 ## 5. Refresh `sqlx` Offline Metadata (After Modifying SQL Queries)
 
