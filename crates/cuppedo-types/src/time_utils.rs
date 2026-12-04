@@ -1,5 +1,5 @@
-use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use jiff::{Span, Timestamp};
 use thiserror::Error;
 use time::OffsetDateTime;
 
@@ -34,6 +34,34 @@ pub fn calendar_year_in_timezone(
     Ok(dt.year())
 }
 
+/// Subtract `days` calendar days from a UTC [`OffsetDateTime`] in the given IANA timezone
+/// (DST-safe via `jiff`), returning the corresponding UTC [`OffsetDateTime`].
+///
+/// Used by the EU Omnibus 30-day lookback window (`docs/specs/vat-and-rounding.md §6.4`).
+pub fn subtract_calendar_days_in_timezone(
+    utc_timestamp: OffsetDateTime,
+    days: i64,
+    iana_timezone: &str,
+) -> Result<OffsetDateTime, TimeError> {
+    let tz = TimeZone::get(iana_timezone)
+        .map_err(|_| TimeError::InvalidTimezone(iana_timezone.to_owned()))?;
+    let ts = Timestamp::new(
+        utc_timestamp.unix_timestamp(),
+        utc_timestamp.nanosecond() as i32,
+    )
+    .map_err(|err| TimeError::OutOfRange(err.to_string()))?;
+    let local_dt = tz.to_datetime(ts);
+    let shifted_dt = local_dt
+        .checked_sub(Span::new().days(days))
+        .map_err(|err| TimeError::OutOfRange(err.to_string()))?;
+    let shifted_ts = tz
+        .to_ambiguous_timestamp(shifted_dt)
+        .compatible()
+        .map_err(|err| TimeError::OutOfRange(err.to_string()))?;
+    OffsetDateTime::from_unix_timestamp_nanos(shifted_ts.as_nanosecond())
+        .map_err(|err| TimeError::OutOfRange(err.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use time::macros::datetime;
@@ -61,5 +89,16 @@ mod tests {
     fn rejects_invalid_iana_timezone() {
         let now = datetime!(2026-06-15 12:00:00 UTC);
         assert!(calendar_year_in_timezone(now, "Invalid/Zone").is_err());
+        assert!(subtract_calendar_days_in_timezone(now, 30, "Invalid/Zone").is_err());
+    }
+
+    #[test]
+    fn subtract_calendar_days_handles_europe_paris_dst_transition() {
+        // 2026-04-05 10:00:00 CEST (+02:00) = 08:00:00 UTC.
+        // 30 calendar days earlier is 2026-03-06 10:00:00 CET (+01:00) = 09:00:00 UTC.
+        let after_spring_forward = datetime!(2026-04-05 08:00:00 UTC);
+        let thirty_days_prior =
+            subtract_calendar_days_in_timezone(after_spring_forward, 30, "Europe/Paris").unwrap();
+        assert_eq!(thirty_days_prior, datetime!(2026-03-06 09:00:00 UTC));
     }
 }

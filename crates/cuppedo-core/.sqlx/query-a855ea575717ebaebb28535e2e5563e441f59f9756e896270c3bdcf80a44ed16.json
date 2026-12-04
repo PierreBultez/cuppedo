@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT (\n            (SELECT COUNT(*) FROM products WHERE attributes ? $1)\n          + (SELECT COUNT(DISTINCT product_id) FROM product_translations WHERE attributes_i18n ? $1)\n        ) AS \"usage!\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "usage!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a855ea575717ebaebb28535e2e5563e441f59f9756e896270c3bdcf80a44ed16"
+}

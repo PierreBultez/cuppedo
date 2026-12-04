@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT class_type FROM tax_classes WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "class_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tax_classes",
+            "name": "class_type"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9227615936d67170a83591d81bcb679c83d2c3304541b06d6cea256a9e6a3cb5"
+}

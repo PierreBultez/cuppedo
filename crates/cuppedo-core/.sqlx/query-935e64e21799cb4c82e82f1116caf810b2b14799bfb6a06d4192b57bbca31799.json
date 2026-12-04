@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO attribute_set_items (attribute_set_id, attribute_id, group_name, sort_order)\n            VALUES ($1, $2, $3, $4)\n            ON CONFLICT (attribute_set_id, attribute_id) DO NOTHING\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "935e64e21799cb4c82e82f1116caf810b2b14799bfb6a06d4192b57bbca31799"
+}

@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE product_prices\n            SET valid_period = tstzrange(lower(valid_period), $6, '[)'),\n                updated_at = now()\n            WHERE product_id = $1\n              AND channel_id = $2\n              AND group_scope_key = $3\n              AND currency_code = $4\n              AND min_qty = $5\n              AND upper_inf(valid_period)\n              AND lower(valid_period) < $6\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Bpchar",
+        "Numeric",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "463a82b928be1300b2e3e2652996bbffa08e840f79de7c0268adfb363b0b9a5f"
+}

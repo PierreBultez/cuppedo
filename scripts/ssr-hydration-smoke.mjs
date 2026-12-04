@@ -156,6 +156,35 @@ const apiServer = createServer((req, res) => {
 
   if (url.pathname === '/api/store/v1/resolve') {
     resolveCalls += 1;
+    const requestedPath = url.searchParams.get('path') ?? '';
+    if (requestedPath === 'ancien-hoodie-slug') {
+      res.writeHead(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'public, max-age=60',
+      });
+      res.end(
+        JSON.stringify({
+          kind: 'redirect',
+          http_status: 301,
+          redirect_to: DEMO_SLUG,
+        }),
+      );
+      return;
+    }
+    if (requestedPath === 'vetements/anciennes-chaussures') {
+      res.writeHead(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'public, max-age=60',
+      });
+      res.end(
+        JSON.stringify({
+          kind: 'redirect',
+          http_status: 301,
+          redirect_to: 'vetements/chaussures',
+        }),
+      );
+      return;
+    }
     res.writeHead(200, {
       'content-type': 'application/json; charset=utf-8',
       'cache-control': 'public, max-age=60',
@@ -318,6 +347,35 @@ try {
   assert.equal(resolveCalls, 1, 'SSR render must call /resolve exactly once');
   assert.equal(bootstrapCalls, 1, 'SSR render must call /bootstrap exactly once');
   console.log('✓ SSR rendered product page & remapped TransferState keys via HTTP_TRANSFER_CACHE_ORIGIN_MAP');
+
+  // 3b. Verify SSR returns real HTTP 301 + Location for renamed product slug and moved category path.
+  const prodRedirectRes = await fetch(`${publicSsrOrigin}/p/ancien-hoodie-slug`, {
+    redirect: 'manual',
+  });
+  assert.equal(
+    prodRedirectRes.status,
+    301,
+    `expected HTTP 301 for renamed product slug, got ${prodRedirectRes.status}`,
+  );
+  assert.equal(
+    prodRedirectRes.headers.get('location'),
+    `/p/${DEMO_SLUG}`,
+    'expected Location header for product 301 redirect',
+  );
+  const catRedirectRes = await fetch(`${publicSsrOrigin}/c/vetements/anciennes-chaussures`, {
+    redirect: 'manual',
+  });
+  assert.equal(
+    catRedirectRes.status,
+    301,
+    `expected HTTP 301 for moved category path, got ${catRedirectRes.status}`,
+  );
+  assert.equal(
+    catRedirectRes.headers.get('location'),
+    '/c/vetements/chaussures',
+    'expected Location header for category 301 redirect',
+  );
+  console.log('✓ SSR serves HTTP 301 + Location for renamed product slugs and moved categories');
 
   // 4. Full client hydration in happy-dom Browser executing the compiled Angular v22 client bundles.
   resolveCalls = 0;

@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use cuppedo_core::{CreateAdminInput, create_admin_user};
+use cuppedo_core::{CreateAdminInput, create_admin_user, reindex_search};
+use cuppedo_search_meilisearch::{MeilisearchConfig, MeilisearchEngine};
 use cuppedo_types::CuppedoError;
 
 #[derive(Debug, Parser)]
@@ -44,6 +45,11 @@ enum Commands {
     Openapi {
         #[command(subcommand)]
         command: OpenapiCommands,
+    },
+    /// Meilisearch Community Edition indexing commands.
+    Search {
+        #[command(subcommand)]
+        command: SearchCommands,
     },
 }
 
@@ -88,6 +94,22 @@ enum OpenapiCommands {
         /// Destination file path (use `-` to print to stdout).
         #[arg(short, long, default_value = "openapi.json")]
         output: PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum SearchCommands {
+    /// Synchronize attribute settings and reindex all active products into Meilisearch CE.
+    Reindex {
+        /// Restrict reindex to a single store code (defaults to all active stores).
+        #[arg(long)]
+        store: Option<String>,
+        /// Override Meilisearch URL (defaults to MEILISEARCH_URL or http://127.0.0.1:7700).
+        #[arg(long, env = "MEILISEARCH_URL", default_value = "http://127.0.0.1:7700")]
+        meilisearch_url: String,
+        /// Optional Meilisearch API / master key (defaults to MEILISEARCH_API_KEY).
+        #[arg(long, env = "MEILISEARCH_API_KEY")]
+        meilisearch_api_key: Option<String>,
     },
 }
 
@@ -200,6 +222,32 @@ async fn run(cli: Cli) -> Result<(), CuppedoError> {
                 })?;
                 println!("OpenAPI 3.1 contract written to {}", output.display());
             }
+            Ok(())
+        }
+        Commands::Search {
+            command:
+                SearchCommands::Reindex {
+                    store,
+                    meilisearch_url,
+                    meilisearch_api_key,
+                },
+        } => {
+            let db_url = resolve_database_url(cli.database_url, false)?;
+            let pool = cuppedo_core::connect_pool(&db_url, 4).await?;
+            let api_key = meilisearch_api_key
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+            let engine = MeilisearchEngine::new(MeilisearchConfig {
+                base_url: meilisearch_url,
+                api_key,
+            })
+            .with_wait_for_tasks(true);
+            let report = reindex_search(&pool, &engine, store.as_deref()).await?;
+            let rendered =
+                serde_json::to_string_pretty(&report).map_err(|err| CuppedoError::Internal {
+                    message: format!("failed to serialize search reindex report: {err}"),
+                })?;
+            println!("{rendered}");
             Ok(())
         }
     }

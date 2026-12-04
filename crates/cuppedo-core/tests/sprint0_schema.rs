@@ -11,21 +11,25 @@ async fn migrations_create_dedicated_core_table_and_exclude_future_sprint_tables
             .fetch_one(&pool)
             .await
             .expect("should query _sqlx_migrations_core");
-    assert_eq!(applied, 2);
+    assert_eq!(applied, 3);
 
-    let sprint2_tables = ["admin_users", "sessions", "config_values"];
-    for table in sprint2_tables {
+    let sprint2_and_3_tables = [
+        "admin_users",
+        "sessions",
+        "config_values",
+        "product_categories",
+        "product_media",
+    ];
+    for table in sprint2_and_3_tables {
         let exists: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
             .bind(format!("public.{table}"))
             .fetch_one(&pool)
             .await
             .expect("to_regclass query failed");
-        assert!(exists, "Sprint 2 table `{table}` must exist");
+        assert!(exists, "Sprint 2/3 table `{table}` must exist");
     }
 
     let forbidden_tables = [
-        "product_categories",
-        "product_media",
         "webhook_events",
         "payment_refunds",
         "invoices",
@@ -44,7 +48,7 @@ async fn migrations_create_dedicated_core_table_and_exclude_future_sprint_tables
             .expect("to_regclass query failed");
         assert!(
             !exists,
-            "table `{table}` must NOT exist in Sprint 0-2 migrations"
+            "table `{table}` must NOT exist in Sprint 0-3 migrations"
         );
     }
 }
@@ -150,7 +154,7 @@ async fn cuppedo_app_role_has_least_privilege_and_can_read_migrations_table(pool
         .fetch_one(&mut *tx)
         .await
         .expect("cuppedo_app must be allowed to SELECT from _sqlx_migrations_core");
-    assert_eq!(migration_count, 2);
+    assert_eq!(migration_count, 3);
 
     // 2. cuppedo_app CAN insert into append-only price_history...
     let history_id: Uuid = sqlx::query_scalar(
@@ -864,7 +868,7 @@ async fn demo_install_succeeds_on_empty_db_and_refuses_non_empty_db(pool: PgPool
     let report = install_demo_data(&pool)
         .await
         .expect("demo install must succeed on an empty database");
-    assert_eq!(report.demo_stage, "sprint1_vertical_slice");
+    assert_eq!(report.demo_stage, "sprint3_catalog_omnibus_search");
     assert_eq!(report.demo_product_sku, cuppedo_core::DEMO_PRODUCT_SKU);
     assert_eq!(report.demo_product_path, cuppedo_core::DEMO_PRODUCT_SLUG);
 

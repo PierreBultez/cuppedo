@@ -1,0 +1,62 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO product_prices (\n            product_id, channel_id, customer_group_id, min_qty,\n            currency_code, tax_included, price, valid_period\n        )\n        VALUES (\n            $1, $2, $3, $4,\n            $5, $6, $7, tstzrange($8, $9, '[)')\n        )\n        RETURNING\n            id,\n            lower(valid_period) AS \"valid_from!\",\n            CASE WHEN upper_inf(valid_period) THEN NULL ELSE upper(valid_period) END AS \"valid_to?\",\n            updated_at\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "product_prices",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "valid_from!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "valid_to?",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "product_prices",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Numeric",
+        "Bpchar",
+        "Bool",
+        "Numeric",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      false
+    ]
+  },
+  "hash": "312b0edfc141ab4a02856902ed8e5b745fe0bc23006dc3b86dfcced07101d183"
+}

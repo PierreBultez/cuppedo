@@ -21,6 +21,11 @@ export class AdminAuthService {
   readonly sessionExpiresAt = this._sessionExpiresAt.asReadonly();
   readonly initialized = this._initialized.asReadonly();
   readonly isAuthenticated = computed(() => this._admin() !== null);
+  /** Option A: `super_admin` and `admin` may mutate catalog schema (attributes, attribute sets, store root category). */
+  readonly canWriteCatalogSchema = computed(() => {
+    const role = this._admin()?.role_code;
+    return role === 'super_admin' || role === 'admin';
+  });
 
   /**
    * Verify whether the browser already holds a valid `HttpOnly` Admin session cookie.

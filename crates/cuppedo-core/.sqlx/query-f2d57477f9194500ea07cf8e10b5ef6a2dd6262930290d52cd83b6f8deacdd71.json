@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO route_aliases (store_id, path, target_type, target_id, http_status, is_system_managed)\n            VALUES ($1, $2, 'category', $3, 200, TRUE)\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f2d57477f9194500ea07cf8e10b5ef6a2dd6262930290d52cd83b6f8deacdd71"
+}

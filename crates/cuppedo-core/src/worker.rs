@@ -14,7 +14,10 @@ use sqlx::PgPool;
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use crate::attributes::JOB_TYPE_SEARCH_SYNC_SETTINGS;
 use crate::orders::{ExpireOrderOutcome, expire_unpaid_order};
+use crate::pricing::{JOB_TYPE_SEARCH_DELETE_PRODUCT, JOB_TYPE_SEARCH_UPSERT_PRODUCT};
+use crate::search::SearchAsyncJobHandler;
 
 /// Canonical job type for a queued unpaid-order expiration sweep.
 pub const JOB_TYPE_EXPIRE_UNPAID_SWEEP: &str = "orders.expire_unpaid_sweep";
@@ -404,13 +407,28 @@ pub struct AsyncWorker {
 }
 
 impl AsyncWorker {
-    /// Construct an [`AsyncWorker`] wired to registered [`OrderEventSubscriber`]s from [`CuppedoRegistry`].
+    /// Construct an [`AsyncWorker`] wired to registered [`OrderEventSubscriber`]s and
+    /// optional [`cuppedo_ext::SearchEngine`] from [`CuppedoRegistry`].
     #[must_use]
     pub fn new(pool: PgPool, config: WorkerConfig, registry: &CuppedoRegistry) -> Self {
+        let mut handlers: HashMap<String, Arc<dyn AsyncJobHandler>> = HashMap::new();
+        if let Some(engine) = registry.search_engine() {
+            let search_handler: Arc<dyn AsyncJobHandler> =
+                Arc::new(SearchAsyncJobHandler::new(pool.clone(), engine));
+            handlers.insert(
+                JOB_TYPE_SEARCH_UPSERT_PRODUCT.to_owned(),
+                search_handler.clone(),
+            );
+            handlers.insert(
+                JOB_TYPE_SEARCH_DELETE_PRODUCT.to_owned(),
+                search_handler.clone(),
+            );
+            handlers.insert(JOB_TYPE_SEARCH_SYNC_SETTINGS.to_owned(), search_handler);
+        }
         Self {
             pool,
             config,
-            handlers: HashMap::new(),
+            handlers,
             order_subscribers: registry.order_event_subscribers().to_vec(),
         }
     }

@@ -3,6 +3,7 @@ import { Router, RouterLink } from '@angular/router';
 import { resolveStorefrontPathResource } from '@cuppedo/sdk-angular';
 
 import { CartStateService } from '../core/cart-state.service';
+import { bindStorefrontRouteStatus } from '../core/storefront-route';
 
 @Component({
   selector: 'cup-product-page',
@@ -11,7 +12,7 @@ import { CartStateService } from '../core/cart-state.service';
     <nav aria-label="Fil d'Ariane" class="mb-6 text-sm text-stone-600">
       <a routerLink="/" class="hover:underline">Accueil</a>
       <span aria-hidden="true" class="mx-2">/</span>
-      <span class="text-stone-900">{{ resolved.value()?.product?.name ?? path() }}</span>
+      <span class="text-stone-900">{{ (resolved.hasValue() ? resolved.value()?.product?.name : null) ?? path() }}</span>
     </nav>
 
     @if (resolved.isLoading()) {
@@ -25,8 +26,20 @@ import { CartStateService } from '../core/cart-state.service';
       </div>
     } @else if (resolved.value()?.product; as product) {
       <article class="rounded-2xl border border-stone-200 bg-white p-8 shadow-xs">
-        <div class="flex flex-col gap-6 md:flex-row md:justify-between">
-          <div class="max-w-2xl">
+        <div class="flex flex-col gap-8 md:flex-row md:justify-between">
+          <div class="max-w-2xl flex-1">
+            @if (product.media && product.media.length > 0) {
+              <div class="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                @for (item of product.media; track item.id) {
+                  <img
+                    [src]="item.url"
+                    [alt]="altTextFor(item.alt_i18n, product.name)"
+                    class="max-h-80 w-full rounded-xl border border-stone-200 object-cover"
+                  />
+                }
+              </div>
+            }
+
             <p class="text-xs font-semibold uppercase tracking-wider text-stone-500">
               SKU {{ product.sku }}
             </p>
@@ -48,15 +61,90 @@ import { CartStateService } from '../core/cart-state.service';
                 {{ product.withdrawal_exclusion_reason }}
               </p>
             }
+
+            @if (gpsrParty(product.gpsr_manufacturer) || gpsrParty(product.gpsr_eu_responsible)) {
+              <section
+                aria-labelledby="gpsr-heading"
+                class="mt-6 rounded-lg border border-stone-200 bg-stone-50 p-4 text-xs text-stone-700"
+              >
+                <h2 id="gpsr-heading" class="font-semibold text-stone-900">
+                  Sécurité produit (GPSR — Règl. UE 2023/988)
+                </h2>
+                @if (gpsrParty(product.gpsr_manufacturer); as mfr) {
+                  <p class="mt-1" data-testid="gpsr-manufacturer">
+                    Fabricant : {{ mfr.name }} — {{ mfr.address }}
+                    @if (mfr.email) {
+                      — <a class="underline" [href]="'mailto:' + mfr.email">{{ mfr.email }}</a>
+                    }
+                    @if (mfr.url) {
+                      — <a class="underline" [href]="mfr.url" rel="noopener">{{ mfr.url }}</a>
+                    }
+                  </p>
+                }
+                @if (gpsrParty(product.gpsr_eu_responsible); as eu) {
+                  <p class="mt-1" data-testid="gpsr-eu-responsible">
+                    Personne responsable dans l'UE : {{ eu.name }} — {{ eu.address }}
+                    @if (eu.email) {
+                      — <a class="underline" [href]="'mailto:' + eu.email">{{ eu.email }}</a>
+                    }
+                    @if (eu.url) {
+                      — <a class="underline" [href]="eu.url" rel="noopener">{{ eu.url }}</a>
+                    }
+                  </p>
+                }
+                @if (product.gpsr_safety_warnings_i18n && $any(product.gpsr_safety_warnings_i18n).fr) {
+                  <p class="mt-1 text-stone-600">
+                    Consignes : {{ $any(product.gpsr_safety_warnings_i18n).fr }}
+                  </p>
+                }
+              </section>
+            }
           </div>
 
           <aside
             class="flex w-full flex-col gap-4 rounded-xl border border-stone-200 bg-stone-50 p-6 md:w-80"
           >
             <div>
-              <p class="text-2xl font-bold text-stone-950">
-                {{ product.price_display }} {{ product.price.currency }}
-              </p>
+              <div class="flex flex-wrap items-baseline gap-2">
+                <p class="text-2xl font-bold text-stone-950">
+                  {{ product.price_display }} {{ product.price.currency }}
+                </p>
+                @if (
+                  product.omnibus?.show_discount_badge &&
+                  product.omnibus?.reference_price_display
+                ) {
+                  <span
+                    class="text-sm text-stone-500 line-through"
+                    title="Prix le plus bas des 30 derniers jours (directive Omnibus)"
+                  >
+                    {{ product.omnibus?.reference_price_display }} {{ product.price.currency }}
+                  </span>
+                  @if (product.omnibus?.discount_percent) {
+                    <span
+                      class="rounded bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-900"
+                    >
+                      -{{ product.omnibus?.discount_percent }}%
+                    </span>
+                  }
+                }
+              </div>
+
+              @if (
+                product.omnibus?.show_discount_badge &&
+                product.omnibus?.reference_price_display
+              ) {
+                <p class="mt-1 text-xs text-stone-600">
+                  Prix antérieur (30 j.) : {{ product.omnibus?.reference_price_display }}
+                  {{ product.price.currency }}
+                </p>
+              }
+
+              @if (product.unit_price) {
+                <p class="mt-1 text-xs font-medium text-stone-700">
+                  Soit {{ product.unit_price.unit_price_display }}
+                </p>
+              }
+
               <p class="mt-1 text-xs text-stone-600">
                 {{ product.tax_included ? 'Prix TTC' : 'Prix HT' }} (TVA {{ product.tax_rate_percent }} %)
               </p>
@@ -120,6 +208,51 @@ export class ProductPageComponent {
   protected readonly adding = signal(false);
   protected readonly feedback = signal<string | null>(null);
   protected readonly errorMsg = signal<string | null>(null);
+
+  constructor() {
+    // SSR 301/302 + Location (using the TARGET entity prefix), cross-type canonicalization, and
+    // real 404/503 statuses instead of soft-404 `200` pages.
+    bindStorefrontRouteStatus(this.resolved, 'product');
+  }
+
+
+  /** Typed view of a GPSR party JSON (`{ name, address, email?, url? }`), or `null`. */
+  protected gpsrParty(
+    raw: unknown,
+  ): { name: string; address: string; email: string | null; url: string | null } | null {
+    if (!raw || typeof raw !== 'object') {
+      return null;
+    }
+    const obj = raw as Record<string, unknown>;
+    const text = (key: string): string | null =>
+      typeof obj[key] === 'string' && (obj[key] as string).trim() ? (obj[key] as string).trim() : null;
+    const name = text('name');
+    const address = text('address');
+    if (!name || !address) {
+      return null;
+    }
+    const url = text('url');
+    return {
+      name,
+      address,
+      email: text('email'),
+      // Only render http(s) links (never `javascript:` or other schemes from stored JSON).
+      url: url && /^https?:\/\//i.test(url) ? url : null,
+    };
+  }
+
+  protected altTextFor(altI18n: unknown, fallback: string): string {
+    if (altI18n && typeof altI18n === 'object') {
+      const obj = altI18n as Record<string, unknown>;
+      if (typeof obj['fr'] === 'string' && obj['fr'].trim().length > 0) {
+        return obj['fr'];
+      }
+      if (typeof obj['en'] === 'string' && obj['en'].trim().length > 0) {
+        return obj['en'];
+      }
+    }
+    return fallback;
+  }
 
   protected onQtyInput(event: Event): void {
     const raw = (event.target as HTMLInputElement).value;

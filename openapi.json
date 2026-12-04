@@ -2,13 +2,849 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Cuppedo API",
-    "description": "Cuppedo open-source e-commerce engine REST API (Storefront, Admin Auth, Multi-Scope Declarative Config, and Orders).",
+    "description": "Cuppedo open-source e-commerce engine REST API (Storefront, Search, Admin Auth, Multi-Scope Config, Hybrid Catalog, Categories, Omnibus Pricing, Media, and Orders).",
     "license": {
       "name": "MIT OR Apache-2.0"
     },
     "version": "0.1.0"
   },
   "paths": {
+    "/api/admin/v1/attribute-sets": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List all attribute sets and their assigned attributes.",
+        "operationId": "listAdminAttributeSets",
+        "responses": {
+          "200": {
+            "description": "Attribute sets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAttributeSetListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Create a new attribute set (`super_admin` / `admin` only).",
+        "operationId": "createAdminAttributeSet",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAdminAttributeSetRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Attribute set created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAttributeSetDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Insufficient role or missing CSRF header",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Code already exists",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/attribute-sets/{id}": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Fetch a single attribute set by UUID.",
+        "operationId": "getAdminAttributeSet",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Attribute set UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Attribute set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAttributeSetDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Delete an unused attribute set (`super_admin` / `admin` only).",
+        "operationId": "deleteAdminAttributeSet",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Attribute set UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Attribute set deleted"
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Insufficient role or missing CSRF header",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Attribute set still assigned to products",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Update an attribute set's name and/or attribute list (`super_admin` / `admin` only).",
+        "operationId": "updateAdminAttributeSet",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Attribute set UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAdminAttributeSetRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Attribute set updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAttributeSetDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Insufficient role or missing CSRF header",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/attributes": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List all typed attribute definitions with their ordered options.",
+        "operationId": "listAdminAttributes",
+        "responses": {
+          "200": {
+            "description": "Attribute definitions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAttributeListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Create a new typed attribute definition (`super_admin` / `admin` only).",
+        "operationId": "createAdminAttribute",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAdminAttributeRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Attribute definition created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAttributeDefinitionDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Insufficient role or missing CSRF header",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Code already exists",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/attributes/{id}": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Fetch a single attribute definition by UUID.",
+        "operationId": "getAdminAttribute",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Attribute definition UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Attribute definition",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAttributeDefinitionDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Delete an attribute definition (`super_admin` / `admin` only).",
+        "operationId": "deleteAdminAttribute",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Attribute definition UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Attribute definition deleted"
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Insufficient role or missing CSRF header",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Update mutable flags/labels on an attribute definition (`super_admin` / `admin` only).",
+        "operationId": "updateAdminAttribute",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Attribute definition UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAdminAttributeRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Attribute definition updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAttributeDefinitionDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Insufficient role or missing CSRF header",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/attributes/{id}/options": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Create a normalized option on a `select` or `multiselect` attribute (`super_admin` / `admin` only).",
+        "operationId": "createAdminAttributeOption",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Attribute definition UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAdminAttributeOptionRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Attribute option created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAttributeOptionDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Insufficient role or missing CSRF header",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Attribute not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Option code already exists",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/attributes/{id}/options/{option_id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Delete an attribute option (`super_admin` / `admin` only).",
+        "operationId": "deleteAdminAttributeOption",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Attribute definition UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "option_id",
+            "in": "path",
+            "description": "Attribute option UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Attribute option deleted"
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Insufficient role or missing CSRF header",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Option not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Update an existing attribute option (`super_admin` / `admin` only).",
+        "operationId": "updateAdminAttributeOption",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Attribute definition UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "option_id",
+            "in": "path",
+            "description": "Attribute option UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAdminAttributeOptionRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Attribute option updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAttributeOptionDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Insufficient role or missing CSRF header",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Option not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/v1/auth/login": {
       "post": {
         "tags": [
@@ -124,6 +960,330 @@
           },
           "401": {
             "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/categories": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Create a new category under `parent_id` (defaults to store root category).",
+        "operationId": "createAdminCategory",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAdminCategoryRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Category created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminCategoryDetailDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Sibling slug conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/categories/tree": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Fetch the hierarchical `ltree` category tree for a store.",
+        "operationId": "getAdminCategoryTree",
+        "parameters": [
+          {
+            "name": "store_id",
+            "in": "query",
+            "description": "Target store UUID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Hierarchical category tree",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminCategoryTreeResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Store not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/categories/{id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Delete a leaf category (blocked if it has child categories or is a store root).",
+        "operationId": "deleteAdminCategory",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Category UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Category deleted"
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Category not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Category has children or is store root",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Update a category's properties and translation (generates automatic 301s on slug rename).",
+        "operationId": "updateAdminCategory",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Category UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAdminCategoryRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Category updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminCategoryDetailDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Category not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Slug conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/categories/{id}/move": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Move a category under a new parent/position (acquires `a_lock_tree`, updates descendant `ltree`\npaths, and generates automatic 301 redirects for the category and all descendants).",
+        "operationId": "moveAdminCategory",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Category UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveAdminCategoryRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Category moved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminCategoryDetailDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Category not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cycle detected, root category, or sibling slug conflict",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -649,6 +1809,968 @@
         }
       }
     },
+    "/api/admin/v1/products": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List products with optional search (`q`), `status`, and `category_id` filters.",
+        "operationId": "listAdminProducts",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "category_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated products list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProductListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Create a new simple product.",
+        "operationId": "createAdminProduct",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAdminProductRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Product created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProductDetailDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "SKU or slug already exists",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/products/{id}": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Fetch full Admin product detail (attributes, translations, categories, stock, prices,\npromotions, live Omnibus 30-day reference, and media).",
+        "operationId": "getAdminProduct",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Product UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Full product detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProductDetailDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Product not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Physically delete a never-activated `draft` product (freeing its SKU); blocked for active/sold products.",
+        "operationId": "deleteAdminDraftProduct",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Product UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Draft product deleted and SKU freed"
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Product not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Product is active, archived, or has orders/price history",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Partially update an existing product (dirty-only patch; generates 301 redirect on slug rename).",
+        "operationId": "updateAdminProduct",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Product UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAdminProductRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Product updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProductDetailDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Product not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Slug conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/products/{id}/archive": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Soft-archive a product (`status = 'archived'`), preserving accounting/price history.",
+        "operationId": "archiveAdminProduct",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Product UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Product archived",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProductDetailDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Product not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/products/{id}/media": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Upload an image for a product (`multipart/form-data`: `file`, optional `role`, optional `alt_i18n` JSON).\nAutomatically resizes and encodes to **lossy WebP** via [`cuppedo_ext::MediaStorage`].",
+        "operationId": "uploadAdminProductMedia",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Product UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadAdminProductMediaFormDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Media processed to lossy WebP and stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductMediaDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Product not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid image or metadata",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/products/{id}/media/reorder": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Reorder a product's media items atomically (drag-and-drop gallery ordering).",
+        "operationId": "reorderAdminProductMedia",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Product UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReorderAdminProductMediaRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Reordered media list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProductMediaListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid media IDs list",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/products/{id}/media/{media_id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Delete a product media record and remove its binary from [`cuppedo_ext::MediaStorage`].",
+        "operationId": "deleteAdminProductMedia",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Product UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "media_id",
+            "in": "path",
+            "description": "Media UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Media deleted"
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Media not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Update role and/or localized alt text on an existing product media item.",
+        "operationId": "updateAdminProductMedia",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Product UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "media_id",
+            "in": "path",
+            "description": "Media UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAdminProductMediaRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Media updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductMediaDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Media not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/products/{id}/prices": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Add a base/tier price to a product (`product_prices`; open `NULL` upper bound, `'infinity'` rejected).",
+        "operationId": "createAdminProductPrice",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Product UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAdminProductPriceRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Product price created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProductPriceDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Product not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Overlapping validity period",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/products/{id}/prices/{price_id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Delete a base price row.",
+        "operationId": "deleteAdminProductPrice",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Product UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "price_id",
+            "in": "path",
+            "description": "Price UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Price deleted (not started yet or draft product) or ended now (currently in effect)"
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Price not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Past price period kept as Omnibus evidence (`price_period_locked`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/products/{id}/promotions": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Add a dated promotion (`product_promotions` with PostgreSQL 18 `WITHOUT OVERLAPS`).",
+        "operationId": "createAdminProductPromotion",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Product UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAdminProductPromotionRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Promotion created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProductPromotionDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Product not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Overlapping promotion period",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/products/{id}/promotions/{promotion_id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Delete a dated promotion row.",
+        "operationId": "deleteAdminProductPromotion",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Product UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "promotion_id",
+            "in": "path",
+            "description": "Promotion UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Promotion deleted (not started yet or draft product) or ended now (currently in effect)"
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Promotion not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Past promotion period kept as Omnibus evidence (`promotion_period_locked`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/v1/scopes": {
       "get": {
         "tags": [
@@ -663,6 +2785,117 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminScopesResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/stores/{store_id}/root-category": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Assign `stores.root_category_id` (`super_admin` / `admin` only).",
+        "operationId": "setAdminStoreRootCategory",
+        "parameters": [
+          {
+            "name": "store_id",
+            "in": "path",
+            "description": "Store UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetStoreRootCategoryRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Store root category updated"
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Insufficient role or missing CSRF header",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Store or category not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/v1/tax-classes": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List tax classes for product/customer forms.",
+        "operationId": "listAdminTaxClasses",
+        "parameters": [
+          {
+            "name": "class_type",
+            "in": "query",
+            "description": "Optional filter (`product` or `customer`).",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tax classes list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminTaxClassesResponseDto"
                 }
               }
             }
@@ -1082,6 +3315,86 @@
         }
       }
     },
+    "/api/store/v1/search": {
+      "get": {
+        "tags": [
+          "storefront"
+        ],
+        "summary": "Cookieless storefront product search powered by Meilisearch Community Edition (`cuppedo-search-meilisearch`).",
+        "operationId": "searchStorefrontProducts",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Free-text search query (typo-tolerant via Meilisearch CE).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "store",
+            "in": "query",
+            "description": "Optional store code override.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum hits to return (1..=50, default 10).",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Pagination offset (default 0).",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching storefront products",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorefrontSearchResponseDto"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Search engine unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "tags": [
@@ -1207,6 +3520,213 @@
           }
         }
       },
+      "AdminAttributeDefinitionDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "label_i18n",
+          "data_type",
+          "is_translatable",
+          "is_filterable",
+          "is_searchable",
+          "is_variant_axis",
+          "is_required",
+          "sort_order",
+          "created_at",
+          "options"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "data_type": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_filterable": {
+            "type": "boolean"
+          },
+          "is_required": {
+            "type": "boolean"
+          },
+          "is_searchable": {
+            "type": "boolean"
+          },
+          "is_translatable": {
+            "type": "boolean"
+          },
+          "is_variant_axis": {
+            "type": "boolean"
+          },
+          "label_i18n": {
+            "type": "object"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminAttributeOptionDto"
+            }
+          },
+          "sort_order": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "AdminAttributeListResponseDto": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminAttributeDefinitionDto"
+            }
+          }
+        }
+      },
+      "AdminAttributeOptionDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "attribute_id",
+          "code",
+          "label_i18n",
+          "swatch_type",
+          "sort_order"
+        ],
+        "properties": {
+          "attribute_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "code": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label_i18n": {
+            "type": "object"
+          },
+          "sort_order": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "swatch_type": {
+            "type": "string"
+          },
+          "swatch_value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "AdminAttributeSetDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "name",
+          "created_at",
+          "items"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminAttributeSetItemDto"
+            }
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "AdminAttributeSetItemDto": {
+        "type": "object",
+        "required": [
+          "attribute_id",
+          "attribute_code",
+          "group_name",
+          "sort_order",
+          "attribute"
+        ],
+        "properties": {
+          "attribute": {
+            "$ref": "#/components/schemas/AdminAttributeDefinitionDto"
+          },
+          "attribute_code": {
+            "type": "string"
+          },
+          "attribute_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "group_name": {
+            "type": "string"
+          },
+          "sort_order": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "AdminAttributeSetItemInputDto": {
+        "type": "object",
+        "required": [
+          "attribute_id"
+        ],
+        "properties": {
+          "attribute_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "group_name": {
+            "type": "string"
+          },
+          "sort_order": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "AdminAttributeSetListResponseDto": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminAttributeSetDto"
+            }
+          }
+        }
+      },
       "AdminAuthResponseDto": {
         "type": "object",
         "required": [
@@ -1220,6 +3740,207 @@
           "session_expires_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "AdminCategoryDetailDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "ltree_path",
+          "position",
+          "is_active",
+          "include_in_menu",
+          "store_id",
+          "name",
+          "slug",
+          "created_at",
+          "updated_at",
+          "redirects_generated"
+        ],
+        "properties": {
+          "canonical_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "include_in_menu": {
+            "type": "boolean"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "ltree_path": {
+            "type": "string"
+          },
+          "meta_description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "meta_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "position": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "redirects_generated": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "slug": {
+            "type": "string"
+          },
+          "store_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      },
+      "AdminCategoryTreeNodeDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "ltree_path",
+          "depth",
+          "position",
+          "is_active",
+          "include_in_menu",
+          "is_store_root",
+          "name",
+          "slug",
+          "product_count",
+          "children"
+        ],
+        "properties": {
+          "canonical_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminCategoryTreeNodeDto"
+            }
+          },
+          "depth": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "include_in_menu": {
+            "type": "boolean"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "is_store_root": {
+            "type": "boolean"
+          },
+          "ltree_path": {
+            "type": "string"
+          },
+          "meta_description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "meta_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "position": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "product_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "slug": {
+            "type": "string"
+          }
+        }
+      },
+      "AdminCategoryTreeResponseDto": {
+        "type": "object",
+        "required": [
+          "store_id",
+          "roots"
+        ],
+        "properties": {
+          "root_category_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "roots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminCategoryTreeNodeDto"
+            }
+          },
+          "store_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -1726,6 +4447,666 @@
           }
         }
       },
+      "AdminPriceHistoryDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "product_id",
+          "channel_id",
+          "currency_code",
+          "tax_included",
+          "effective_price",
+          "effective_price_display",
+          "recorded_at"
+        ],
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency_code": {
+            "$ref": "#/components/schemas/CurrencyCode"
+          },
+          "effective_price": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "effective_price_display": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "product_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recorded_at": {
+            "type": "string"
+          },
+          "tax_included": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AdminProductCategoryLinkDto": {
+        "type": "object",
+        "required": [
+          "category_id",
+          "position"
+        ],
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "position": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "AdminProductChannelDto": {
+        "type": "object",
+        "required": [
+          "channel_id",
+          "channel_code",
+          "channel_name",
+          "is_enabled"
+        ],
+        "properties": {
+          "channel_code": {
+            "type": "string"
+          },
+          "channel_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "channel_name": {
+            "type": "string"
+          },
+          "is_enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AdminProductChannelInputDto": {
+        "type": "object",
+        "required": [
+          "channel_id",
+          "is_enabled"
+        ],
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AdminProductDetailDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "sku",
+          "product_type",
+          "attribute_set_id",
+          "tax_class_id",
+          "status",
+          "visibility",
+          "is_withdrawal_excluded",
+          "attributes",
+          "channels",
+          "translations",
+          "categories",
+          "inventory",
+          "prices",
+          "promotions",
+          "price_history",
+          "media",
+          "can_delete",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "attribute_set_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "attributes": {
+            "type": "object"
+          },
+          "can_delete": {
+            "type": "boolean"
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminProductCategoryLinkDto"
+            }
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminProductChannelDto"
+            }
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "gpsr_eu_responsible": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "gpsr_manufacturer": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "gpsr_safety_warnings_i18n": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "inventory": {
+            "$ref": "#/components/schemas/AdminProductInventoryDto"
+          },
+          "is_withdrawal_excluded": {
+            "type": "boolean"
+          },
+          "media": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProductMediaDto"
+            }
+          },
+          "omnibus": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OmnibusReferenceDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "price_history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminPriceHistoryDto"
+            }
+          },
+          "prices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminProductPriceDto"
+            }
+          },
+          "product_type": {
+            "type": "string"
+          },
+          "promotions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminProductPromotionDto"
+            }
+          },
+          "sku": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "tax_class_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "translations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminProductTranslationDto"
+            }
+          },
+          "unit_measure": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit_price": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UnitPriceDisplayDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unit_quantity": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "visibility": {
+            "type": "string"
+          },
+          "weight_grams": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "withdrawal_exclusion_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "AdminProductInventoryDto": {
+        "type": "object",
+        "required": [
+          "source_code",
+          "quantity",
+          "reserved_qty",
+          "available_qty",
+          "manage_stock",
+          "allow_backorder"
+        ],
+        "properties": {
+          "allow_backorder": {
+            "type": "boolean"
+          },
+          "available_qty": {
+            "type": "string"
+          },
+          "low_stock_threshold": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "manage_stock": {
+            "type": "boolean"
+          },
+          "quantity": {
+            "type": "string"
+          },
+          "reserved_qty": {
+            "type": "string"
+          },
+          "source_code": {
+            "type": "string"
+          }
+        }
+      },
+      "AdminProductInventoryInputDto": {
+        "type": "object",
+        "required": [
+          "quantity"
+        ],
+        "properties": {
+          "allow_backorder": {
+            "type": "boolean"
+          },
+          "low_stock_threshold": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "manage_stock": {
+            "type": "boolean"
+          },
+          "quantity": {
+            "type": "string",
+            "description": "Decimal string (e.g. `\"25\"`)."
+          }
+        }
+      },
+      "AdminProductListResponseDto": {
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminProductSummaryDto"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "AdminProductMediaListResponseDto": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProductMediaDto"
+            }
+          }
+        }
+      },
+      "AdminProductPriceDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "product_id",
+          "channel_id",
+          "min_qty",
+          "currency_code",
+          "tax_included",
+          "price",
+          "price_display",
+          "valid_from",
+          "updated_at"
+        ],
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency_code": {
+            "$ref": "#/components/schemas/CurrencyCode"
+          },
+          "customer_group_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "min_qty": {
+            "type": "string"
+          },
+          "price": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "price_display": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tax_included": {
+            "type": "boolean"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "valid_from": {
+            "type": "string"
+          },
+          "valid_to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "AdminProductPromotionDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "product_id",
+          "channel_id",
+          "currency_code",
+          "tax_included",
+          "promotional_price",
+          "promotional_price_display",
+          "valid_from",
+          "created_at"
+        ],
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "currency_code": {
+            "$ref": "#/components/schemas/CurrencyCode"
+          },
+          "customer_group_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "product_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "promotional_price": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "promotional_price_display": {
+            "type": "string"
+          },
+          "tax_included": {
+            "type": "boolean"
+          },
+          "valid_from": {
+            "type": "string"
+          },
+          "valid_to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "AdminProductSummaryDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "sku",
+          "product_type",
+          "status",
+          "visibility",
+          "name",
+          "is_on_sale",
+          "manage_stock",
+          "can_delete",
+          "updated_at"
+        ],
+        "properties": {
+          "available_qty": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "can_delete": {
+            "type": "boolean"
+          },
+          "currency_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_on_sale": {
+            "type": "boolean"
+          },
+          "manage_stock": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "price_display": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "product_type": {
+            "type": "string"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "visibility": {
+            "type": "string"
+          }
+        }
+      },
+      "AdminProductTranslationDto": {
+        "type": "object",
+        "required": [
+          "store_id",
+          "store_code",
+          "name",
+          "slug",
+          "attributes_i18n"
+        ],
+        "properties": {
+          "attributes_i18n": {
+            "type": "object"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "meta_description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "meta_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "short_description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "slug": {
+            "type": "string"
+          },
+          "store_code": {
+            "type": "string"
+          },
+          "store_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "AdminProductTranslationInputDto": {
+        "type": "object",
+        "required": [
+          "store_id",
+          "name",
+          "slug"
+        ],
+        "properties": {
+          "attributes_i18n": {
+            "type": "object"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "meta_description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "meta_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "short_description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "slug": {
+            "type": "string"
+          },
+          "store_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "AdminScopeChannelDto": {
         "type": "object",
         "required": [
@@ -1812,6 +5193,44 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AdminScopeChannelDto"
+            }
+          }
+        }
+      },
+      "AdminTaxClassDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "name",
+          "class_type"
+        ],
+        "properties": {
+          "class_type": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "AdminTaxClassesResponseDto": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminTaxClassDto"
             }
           }
         }
@@ -2310,6 +5729,362 @@
           }
         }
       },
+      "CreateAdminAttributeOptionRequestDto": {
+        "type": "object",
+        "required": [
+          "code",
+          "label_i18n"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "label_i18n": {
+            "type": "object"
+          },
+          "sort_order": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "swatch_type": {
+            "type": "string"
+          },
+          "swatch_value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CreateAdminAttributeRequestDto": {
+        "type": "object",
+        "required": [
+          "code",
+          "label_i18n",
+          "data_type"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "data_type": {
+            "type": "string"
+          },
+          "is_filterable": {
+            "type": "boolean"
+          },
+          "is_required": {
+            "type": "boolean"
+          },
+          "is_searchable": {
+            "type": "boolean"
+          },
+          "is_translatable": {
+            "type": "boolean"
+          },
+          "is_variant_axis": {
+            "type": "boolean"
+          },
+          "label_i18n": {
+            "type": "object"
+          },
+          "sort_order": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "CreateAdminAttributeSetRequestDto": {
+        "type": "object",
+        "required": [
+          "code",
+          "name"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminAttributeSetItemInputDto"
+            }
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "CreateAdminCategoryRequestDto": {
+        "type": "object",
+        "required": [
+          "store_id",
+          "name",
+          "slug"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "include_in_menu": {
+            "type": "boolean"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "meta_description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "meta_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "position": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "store_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "CreateAdminProductPriceRequestDto": {
+        "type": "object",
+        "required": [
+          "channel_id",
+          "currency_code",
+          "price"
+        ],
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "close_overlapping_open": {
+            "type": "boolean"
+          },
+          "currency_code": {
+            "$ref": "#/components/schemas/CurrencyCode"
+          },
+          "customer_group_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "min_qty": {
+            "type": "string"
+          },
+          "price": {
+            "type": "string",
+            "description": "Decimal price string (e.g. `\"89.90\"` — never a JSON float)."
+          },
+          "tax_included": {
+            "type": "boolean"
+          },
+          "valid_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339 start timestamp (defaults to `now()` when omitted). On a published product it\nmust not be in the past (`422 period_starts_in_past`, 5-minute clock-skew tolerance)."
+          },
+          "valid_to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional RFC 3339 end timestamp (`null` = open-ended; `'infinity'` is forbidden)."
+          }
+        }
+      },
+      "CreateAdminProductPromotionRequestDto": {
+        "type": "object",
+        "required": [
+          "channel_id",
+          "currency_code",
+          "promotional_price"
+        ],
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency_code": {
+            "$ref": "#/components/schemas/CurrencyCode"
+          },
+          "customer_group_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "promotional_price": {
+            "type": "string",
+            "description": "Decimal promotional price string (e.g. `\"69.90\"`)."
+          },
+          "tax_included": {
+            "type": "boolean"
+          },
+          "valid_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339 start timestamp (defaults to `now()` when omitted). On a published product it\nmust not be in the past (`422 period_starts_in_past`, 5-minute clock-skew tolerance)."
+          },
+          "valid_to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional RFC 3339 end timestamp (`null` = open-ended)."
+          }
+        }
+      },
+      "CreateAdminProductRequestDto": {
+        "type": "object",
+        "required": [
+          "sku",
+          "attribute_set_id",
+          "tax_class_id"
+        ],
+        "properties": {
+          "attribute_set_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "attributes": {
+            "type": "object"
+          },
+          "category_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminProductChannelInputDto"
+            }
+          },
+          "gpsr_eu_responsible": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "gpsr_manufacturer": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "gpsr_safety_warnings_i18n": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "initial_price": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CreateAdminProductPriceRequestDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inventory": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AdminProductInventoryInputDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "is_withdrawal_excluded": {
+            "type": "boolean"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "tax_class_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "translations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminProductTranslationInputDto"
+            }
+          },
+          "unit_measure": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit_quantity": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "visibility": {
+            "type": "string"
+          },
+          "weight_grams": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "withdrawal_exclusion_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "CurrencyCode": {
         "type": "string",
         "description": "Validated ISO 4217 3-letter uppercase currency code (e.g. `EUR`, `USD`).",
@@ -2381,6 +6156,92 @@
           "currency": {
             "$ref": "#/components/schemas/CurrencyCode",
             "description": "ISO 4217 3-letter currency code."
+          }
+        }
+      },
+      "MoveAdminCategoryRequestDto": {
+        "type": "object",
+        "required": [
+          "store_id",
+          "new_parent_id"
+        ],
+        "properties": {
+          "new_parent_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "new_position": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "store_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "OmnibusReferenceDto": {
+        "type": "object",
+        "required": [
+          "is_on_sale",
+          "current_price",
+          "current_price_display",
+          "show_discount_badge"
+        ],
+        "properties": {
+          "compliance_warning": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "current_price": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "current_price_display": {
+            "type": "string"
+          },
+          "discount_percent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "is_on_sale": {
+            "type": "boolean"
+          },
+          "promo_chain_start": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reference_price": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reference_price_display": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "show_discount_badge": {
+            "type": "boolean"
+          },
+          "window_start": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -2606,6 +6467,67 @@
         ],
         "description": "RFC 9457 Problem Details payload (`application/problem+json`).\n\nAll Cuppedo error types use the neutral URN namespace `urn:cuppedo:error:<code>`."
       },
+      "ProductMediaDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "product_id",
+          "storage_key",
+          "url",
+          "mime_type",
+          "alt_i18n",
+          "role",
+          "position",
+          "created_at"
+        ],
+        "properties": {
+          "alt_i18n": {
+            "type": "object"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mime_type": {
+            "type": "string"
+          },
+          "position": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "product_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role": {
+            "type": "string"
+          },
+          "storage_key": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "ReorderAdminProductMediaRequestDto": {
+        "type": "object",
+        "required": [
+          "media_ids"
+        ],
+        "properties": {
+          "media_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
       "ResolveRouteResponseDto": {
         "type": "object",
         "required": [
@@ -2619,6 +6541,16 @@
               "null"
             ]
           },
+          "category": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StorefrontCategoryDetailDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "http_status": {
             "type": "integer",
             "format": "int32",
@@ -2626,7 +6558,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "Route resolution kind: `\"product\"` or `\"redirect\"`.",
+            "description": "Route resolution kind: `\"product\"`, `\"category\"`, or `\"redirect\"`.",
             "example": "product"
           },
           "product": {
@@ -2638,6 +6570,14 @@
                 "type": "null"
               }
             ]
+          },
+          "redirect_target_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `kind = \"redirect\"`: entity type of the redirect target (`\"product\"`, `\"category\"`),\nused by storefronts to build the target URL prefix.",
+            "example": "product"
           },
           "redirect_to": {
             "type": [
@@ -2759,6 +6699,18 @@
           "store"
         ]
       },
+      "SetStoreRootCategoryRequestDto": {
+        "type": "object",
+        "required": [
+          "root_category_id"
+        ],
+        "properties": {
+          "root_category_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "StorefrontBootstrapDto": {
         "type": "object",
         "required": [
@@ -2846,6 +6798,55 @@
           }
         }
       },
+      "StorefrontCategoryDetailDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "slug",
+          "canonical_path",
+          "products"
+        ],
+        "properties": {
+          "canonical_path": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "meta_description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "meta_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "products": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorefrontProductSummaryDto"
+            }
+          },
+          "slug": {
+            "type": "string"
+          }
+        }
+      },
       "StorefrontCountryDto": {
         "type": "object",
         "required": [
@@ -2891,6 +6892,12 @@
           "allow_backorder": {
             "type": "boolean"
           },
+          "attributes": {
+            "type": "object"
+          },
+          "attributes_i18n": {
+            "type": "object"
+          },
           "description": {
             "type": [
               "string",
@@ -2928,6 +6935,12 @@
           "manage_stock": {
             "type": "boolean"
           },
+          "media": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProductMediaDto"
+            }
+          },
           "meta_description": {
             "type": [
               "string",
@@ -2942,6 +6955,16 @@
           },
           "name": {
             "type": "string"
+          },
+          "omnibus": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OmnibusReferenceDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "path": {
             "type": "string"
@@ -2977,6 +7000,16 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "unit_price": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UnitPriceDisplayDto"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "unit_quantity": {
@@ -3018,11 +7051,27 @@
             "type": "string",
             "format": "uuid"
           },
+          "image_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "in_stock": {
             "type": "boolean"
           },
           "name": {
             "type": "string"
+          },
+          "omnibus": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OmnibusReferenceDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "path": {
             "type": "string"
@@ -3047,6 +7096,107 @@
           },
           "tax_included": {
             "type": "boolean"
+          }
+        }
+      },
+      "StorefrontSearchHitDto": {
+        "type": "object",
+        "required": [
+          "product_id",
+          "sku",
+          "name",
+          "slug",
+          "path",
+          "price_minor",
+          "price_display",
+          "currency",
+          "in_stock",
+          "category_ids",
+          "category_names",
+          "attributes"
+        ],
+        "properties": {
+          "attributes": {
+            "type": "object"
+          },
+          "category_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "category_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "currency": {
+            "type": "string"
+          },
+          "image_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "in_stock": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "price_display": {
+            "type": "string",
+            "description": "Pre-formatted commercial price string produced by `Money::display()`."
+          },
+          "price_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Integer minor units for deterministic range filtering and sorting."
+          },
+          "product_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "short_description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sku": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          }
+        }
+      },
+      "StorefrontSearchResponseDto": {
+        "type": "object",
+        "required": [
+          "query",
+          "hits",
+          "estimated_total_hits"
+        ],
+        "properties": {
+          "estimated_total_hits": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "hits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorefrontSearchHitDto"
+            }
+          },
+          "query": {
+            "type": "string"
           }
         }
       },
@@ -3097,6 +7247,190 @@
           }
         }
       },
+      "UnitPriceDisplayDto": {
+        "type": "object",
+        "required": [
+          "unit_price",
+          "unit_price_display",
+          "reference_unit"
+        ],
+        "properties": {
+          "reference_unit": {
+            "type": "string"
+          },
+          "unit_price": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "unit_price_display": {
+            "type": "string"
+          }
+        }
+      },
+      "UpdateAdminAttributeOptionRequestDto": {
+        "type": "object",
+        "properties": {
+          "clear_swatch_value": {
+            "type": "boolean"
+          },
+          "label_i18n": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "sort_order": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "swatch_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "swatch_value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "UpdateAdminAttributeRequestDto": {
+        "type": "object",
+        "properties": {
+          "is_filterable": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "is_required": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "is_searchable": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "is_variant_axis": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "label_i18n": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "sort_order": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "UpdateAdminAttributeSetRequestDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/AdminAttributeSetItemInputDto"
+            }
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "UpdateAdminCategoryRequestDto": {
+        "type": "object",
+        "required": [
+          "store_id"
+        ],
+        "properties": {
+          "clear_description": {
+            "type": "boolean"
+          },
+          "clear_meta_description": {
+            "type": "boolean"
+          },
+          "clear_meta_title": {
+            "type": "boolean"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "include_in_menu": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "is_active": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "meta_description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "meta_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "position": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "store_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "UpdateAdminConfigValuesRequestDto": {
         "type": "object",
         "required": [
@@ -3119,6 +7453,165 @@
             "items": {
               "$ref": "#/components/schemas/ConfigValueUpdateDto"
             }
+          }
+        }
+      },
+      "UpdateAdminProductMediaRequestDto": {
+        "type": "object",
+        "properties": {
+          "alt_i18n": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "UpdateAdminProductRequestDto": {
+        "type": "object",
+        "properties": {
+          "attribute_set_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "attributes": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "category_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "channels": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/AdminProductChannelInputDto"
+            }
+          },
+          "clear_gpsr_eu_responsible": {
+            "type": "boolean"
+          },
+          "clear_gpsr_manufacturer": {
+            "type": "boolean"
+          },
+          "clear_gpsr_safety_warnings_i18n": {
+            "type": "boolean"
+          },
+          "clear_unit_pricing": {
+            "type": "boolean"
+          },
+          "clear_weight_grams": {
+            "type": "boolean"
+          },
+          "clear_withdrawal_exclusion_reason": {
+            "type": "boolean"
+          },
+          "gpsr_eu_responsible": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "gpsr_manufacturer": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "gpsr_safety_warnings_i18n": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "inventory": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AdminProductInventoryInputDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "is_withdrawal_excluded": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tax_class_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "translations": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/AdminProductTranslationInputDto"
+            }
+          },
+          "unit_measure": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit_quantity": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "visibility": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "weight_grams": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "withdrawal_exclusion_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -3161,6 +7654,40 @@
           }
         }
       },
+      "UploadAdminProductMediaFormDto": {
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "properties": {
+          "alt_fr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional French alt text shortcut."
+          },
+          "alt_i18n": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional JSON-encoded localized alt text object (e.g. `{\"fr\":\"Vue face\"}`)."
+          },
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "description": "Image binary (PNG, JPEG, WebP, or GIF; automatically resized and encoded to lossy WebP)."
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional media role (`main`, `gallery`, `thumbnail`, `swatch`)."
+          }
+        }
+      },
       "VatCategoryCode": {
         "type": "string",
         "description": "EN 16931 / UNCL5305 VAT category codes used by Cuppedo.",
@@ -3181,11 +7708,11 @@
     },
     {
       "name": "storefront",
-      "description": "Cookieless storefront discovery, guest cart, and checkout"
+      "description": "Cookieless storefront discovery, search, guest cart, and checkout"
     },
     {
       "name": "admin",
-      "description": "Authenticated back-office API (Argon2id sessions, CSRF guard, multi-scope config, and orders)"
+      "description": "Authenticated back-office API (Argon2id sessions, CSRF guard, multi-scope config, hybrid catalog, categories, Omnibus pricing, media, and orders)"
     }
   ]
 }

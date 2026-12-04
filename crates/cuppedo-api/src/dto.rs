@@ -21,6 +21,10 @@ use time::format_description::well_known::Rfc3339;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::catalog_dto::{
+    OmnibusReferenceDto, ProductMediaDto, StorefrontCategoryDetailDto, UnitPriceDisplayDto,
+};
+
 pub(crate) fn format_rfc3339(ts: OffsetDateTime) -> String {
     ts.format(&Rfc3339).unwrap_or_else(|_| ts.to_string())
 }
@@ -42,6 +46,10 @@ pub struct StorefrontProductSummaryDto {
     pub price_display: String,
     pub tax_included: bool,
     pub in_stock: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub omnibus: Option<OmnibusReferenceDto>,
 }
 
 impl From<StorefrontProductSummary> for StorefrontProductSummaryDto {
@@ -57,6 +65,8 @@ impl From<StorefrontProductSummary> for StorefrontProductSummaryDto {
             price_display: v.price_display,
             tax_included: v.tax_included,
             in_stock: v.in_stock,
+            image_url: v.image_url,
+            omnibus: v.omnibus.map(Into::into),
         }
     }
 }
@@ -156,6 +166,8 @@ pub struct StorefrontProductDetailDto {
     pub unit_measure: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unit_quantity: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit_price: Option<UnitPriceDisplayDto>,
     pub is_withdrawal_excluded: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub withdrawal_exclusion_reason: Option<String>,
@@ -168,6 +180,16 @@ pub struct StorefrontProductDetailDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<Object>)]
     pub gpsr_safety_warnings_i18n: Option<serde_json::Value>,
+    #[serde(default)]
+    #[schema(value_type = Object)]
+    pub attributes: serde_json::Value,
+    #[serde(default)]
+    #[schema(value_type = Object)]
+    pub attributes_i18n: serde_json::Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub omnibus: Option<OmnibusReferenceDto>,
+    #[serde(default)]
+    pub media: Vec<ProductMediaDto>,
 }
 
 impl From<StorefrontProductDetail> for StorefrontProductDetailDto {
@@ -193,18 +215,23 @@ impl From<StorefrontProductDetail> for StorefrontProductDetailDto {
             weight_grams: v.weight_grams,
             unit_measure: v.unit_measure,
             unit_quantity: v.unit_quantity,
+            unit_price: v.unit_price.map(Into::into),
             is_withdrawal_excluded: v.is_withdrawal_excluded,
             withdrawal_exclusion_reason: v.withdrawal_exclusion_reason,
             gpsr_manufacturer: v.gpsr_manufacturer,
             gpsr_eu_responsible: v.gpsr_eu_responsible,
             gpsr_safety_warnings_i18n: v.gpsr_safety_warnings_i18n,
+            attributes: v.attributes,
+            attributes_i18n: v.attributes_i18n,
+            omnibus: v.omnibus.map(Into::into),
+            media: v.media.into_iter().map(Into::into).collect(),
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ResolveRouteResponseDto {
-    /// Route resolution kind: `"product"` or `"redirect"`.
+    /// Route resolution kind: `"product"`, `"category"`, or `"redirect"`.
     #[schema(example = "product")]
     pub kind: String,
     pub http_status: u16,
@@ -212,8 +239,15 @@ pub struct ResolveRouteResponseDto {
     pub canonical_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub redirect_to: Option<String>,
+    /// For `kind = "redirect"`: entity type of the redirect target (`"product"`, `"category"`),
+    /// used by storefronts to build the target URL prefix.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(example = "product")]
+    pub redirect_target_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub product: Option<StorefrontProductDetailDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<StorefrontCategoryDetailDto>,
 }
 
 impl From<ResolvedStorefrontRoute> for ResolveRouteResponseDto {
@@ -228,17 +262,35 @@ impl From<ResolvedStorefrontRoute> for ResolveRouteResponseDto {
                 http_status,
                 canonical_path: Some(canonical_path),
                 redirect_to: None,
+                redirect_target_type: None,
                 product: Some((*product).into()),
+                category: None,
+            },
+            ResolvedStorefrontRoute::Category {
+                http_status,
+                canonical_path,
+                category,
+            } => Self {
+                kind: "category".to_owned(),
+                http_status,
+                canonical_path: Some(canonical_path),
+                redirect_to: None,
+                redirect_target_type: None,
+                product: None,
+                category: Some((*category).into()),
             },
             ResolvedStorefrontRoute::Redirect {
                 http_status,
                 redirect_to,
+                target_type,
             } => Self {
                 kind: "redirect".to_owned(),
                 http_status,
                 canonical_path: None,
                 redirect_to: Some(redirect_to),
+                redirect_target_type: Some(target_type),
                 product: None,
+                category: None,
             },
         }
     }

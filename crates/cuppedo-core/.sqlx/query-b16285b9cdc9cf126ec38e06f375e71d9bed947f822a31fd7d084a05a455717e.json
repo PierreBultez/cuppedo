@@ -1,0 +1,159 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT\n            c.id,\n            c.parent_id,\n            c.path::text AS \"ltree_path!\",\n            nlevel(c.path) AS \"depth!\",\n            c.position,\n            c.is_active,\n            c.include_in_menu,\n            COALESCE(ct.name, '') AS \"name!\",\n            COALESCE(ct.slug, '') AS \"slug!\",\n            ct.description,\n            ct.meta_title,\n            ct.meta_description,\n            ra.path AS \"canonical_path?\",\n            (SELECT COUNT(*) FROM product_categories pc WHERE pc.category_id = c.id) AS \"product_count!\"\n        FROM categories c\n        LEFT JOIN category_translations ct\n          ON ct.category_id = c.id AND ct.store_id = $1\n        LEFT JOIN route_aliases ra\n          ON ra.store_id = $1\n         AND ra.target_type = 'category'\n         AND ra.target_id = c.id\n         AND ra.http_status = 200\n        ORDER BY nlevel(c.path) ASC, c.position ASC, c.created_at ASC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "categories",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "parent_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "categories",
+            "name": "parent_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "ltree_path!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "depth!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "position",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "categories",
+            "name": "position"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "is_active",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "categories",
+            "name": "is_active"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "include_in_menu",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "categories",
+            "name": "include_in_menu"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "slug!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "description",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "category_translations",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "meta_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "category_translations",
+            "name": "meta_title"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "meta_description",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "category_translations",
+            "name": "meta_description"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "canonical_path?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "route_aliases",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "product_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      null,
+      null,
+      false,
+      false,
+      false,
+      null,
+      null,
+      true,
+      true,
+      true,
+      false,
+      null
+    ]
+  },
+  "hash": "b16285b9cdc9cf126ec38e06f375e71d9bed947f822a31fd7d084a05a455717e"
+}

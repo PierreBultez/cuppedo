@@ -16,19 +16,25 @@ Once PostgreSQL is provisioned (§2) and `npm install` has run, a single command
 everything needed to try Cuppedo locally (the equivalent of Laravel's `composer run dev`):
 
 ```bash
-npm run dev               # build, then start API + worker + /admin (8090) and SSR storefront (4200)
-npm run dev -- --fresh    # same, after dropping and recreating the dev database
+npm run dev               # build, then start Meilisearch CE (7700), API + worker + /admin (8090) and SSR storefront (4200)
+npm run dev -- --fresh    # same, after dropping & recreating dev DB, Meilisearch data, and local media
 npm run dev -- --no-build # restart quickly without rebuilding
 ```
 
-- It uses its own database `cuppedo_dev` (created on first run with the demo fixture and two Admin
-  accounts printed at startup: `super_admin` and read-only `operator`); your `cuppedo` database and
-  `.env` are never touched (the dev passwords from `scripts/provision-postgres-dev.sql` are used).
-- Logs from both services are interleaved with `[api]` / `[store]` prefixes; **Ctrl+C stops
-  everything**. Ports, database name and passwords are overridable (`npm run dev -- --help`).
+- It uses its own database `cuppedo_dev` (created on first run with the enriched demo fixture and two
+  Admin accounts printed at startup: `super_admin` and `operator`), local dev media under
+  `.cuppedo-dev/media`, and Meilisearch CE state under `.cuppedo-dev/meilisearch`; your `cuppedo`
+  database and `.env` are never touched.
+- If `meilisearch` is installed (see §2b), `npm run dev` starts Meilisearch CE automatically on
+  `127.0.0.1:7700` with a dev master key, runs `cuppedo-cli search reindex` against `cuppedo_dev`,
+  and prefixes its logs with `[search]`. If missing, it prints a clear warning pointing here and
+  falls back to `NoopSearchEngine`.
+- Logs from all services are interleaved with `[search]` / `[api]` / `[store]` prefixes; **Ctrl+C
+  stops everything** (including Meilisearch CE). Ports, database name and passwords are overridable
+  (`npm run dev -- --help`).
 - The Admin is served by `cuppedo-server` itself at `http://127.0.0.1:8090/admin/`. The hot-reload
-  dev servers (`npm run start:admin` on 4201, `npm run start:storefront`) proxy `/api` to
-  `127.0.0.1:8080` and are only useful while editing Angular code with Cuppedo running on 8080.
+  dev servers (`npm run start:admin` on 4201, `npm run start:storefront`) proxy `/api` (and `/media`
+  on storefront) to `127.0.0.1:8090` / `8080` and are only useful while editing Angular code.
 
 ## 2. Provision Native PostgreSQL 18+
 
@@ -52,6 +58,43 @@ sudo -u postgres psql -f scripts/provision-postgres-dev.sql
 ```
 
 Per-database privileges (`GRANT USAGE`, `GRANT SELECT ON ALL TABLES` including `_sqlx_migrations_core`, `ALTER DEFAULT PRIVILEGES`, and least-privilege `GRANT`/`REVOKE` rules) are applied automatically inside SQL migrations, ensuring production databases and ephemeral `#[sqlx::test]` databases behave identically.
+
+## 2b. Install Native Meilisearch Community Edition (MIT, Zero Docker)
+
+Cuppedo integrates exclusively with **Meilisearch Community Edition** (MIT; `heed` storage engine under OpenLDAP Public License — **never** download `meilisearch-enterprise-*` assets, which are BUSL-1.1 / proprietary).
+
+Tested version: **`v1.59.0`** (Linux `x86_64`).
+
+```bash
+mkdir -p ~/.local/bin
+curl -fL "https://github.com/meilisearch/meilisearch/releases/download/v1.59.0/meilisearch-linux-amd64" \
+  -o ~/.local/bin/meilisearch
+chmod +x ~/.local/bin/meilisearch
+~/.local/bin/meilisearch --version
+# Expected: meilisearch 1.59.0
+```
+
+Make sure `~/.local/bin` is on your `PATH` (note: `scripts/dev.sh` also prepends `~/.local/bin` automatically). To verify standalone operation on `127.0.0.1:7700`:
+
+```bash
+meilisearch \
+  --http-addr 127.0.0.1:7700 \
+  --master-key cuppedo_dev_meilisearch_master_key_32chars \
+  --db-path /tmp/cuppedo-meilisearch-test \
+  --env development \
+  --no-analytics
+# In another terminal:
+curl -s http://127.0.0.1:7700/health
+# Expected: {"status":"available"}
+```
+
+To upgrade later, stop Meilisearch, re-download the newer `meilisearch-linux-amd64` Community Edition release asset into `~/.local/bin/meilisearch`, and run a full reindex:
+
+```bash
+MEILISEARCH_URL=http://127.0.0.1:7700 \
+  MEILISEARCH_API_KEY=cuppedo_dev_meilisearch_master_key_32chars \
+  cargo run -p cuppedo-cli -- search reindex
+```
 
 ## 3. Configure `.env`, Migrate, Create Admin Account & Seed
 
@@ -78,11 +121,10 @@ CUPPEDO_ADMIN_PASSWORD="ChangeMeStrongPassword!2026" \
     --if-not-exists
 ```
 
-> **Roles (until P2 RBAC)**: `super_admin` and `admin` have full access. `operator` handles day-to-day
-> order operations (list, view, confirm bank transfer, cancel) but has **read-only** access to module
-> configuration (`PUT /api/admin/v1/config/values` returns `403 urn:cuppedo:error:insufficient_role`).
-> Logins, configuration changes (fields only, never values), bank-transfer confirmations and
-> cancellations are logged on the `cuppedo::audit` tracing target.
+> **Roles (Option A, until P2 fine-grained RBAC)**:
+> - `super_admin` and `admin`: full access across orders, catalog, catalog schema, and module configuration.
+> - `operator`: **read/write** on day-to-day operations — orders (list, view, confirm bank transfer, cancel) and operational catalog entities (**products, prices, promotions, inventory, media, categories**) — and **read-only** on catalog schema (**`attribute_definitions`, `attribute_options`, `attribute_sets`, `stores.root_category_id`**) and module configuration (`/settings`). Forbidden mutations return `403 urn:cuppedo:error:insufficient_role` and are greyed out in the Admin UI.
+> - Logins, configuration changes (field names only, never secret values), catalog mutations, bank-transfer confirmations, and cancellations are logged on the `cuppedo::audit` tracing target.
 
 ## 4. Run Cuppedo Locally
 

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE route_aliases\n            SET http_status = 301,\n                redirect_to = $2,\n                is_system_managed = TRUE\n            WHERE id = $1\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4f9024cb2f1d4149744f9a5cc4df33885bf5037a285dc02f050e6df335fc5f6f"
+}

@@ -234,8 +234,12 @@ async function handleNodeRequest(req: IncomingMessage, res: ServerResponse): Pro
     return;
   }
 
-  // Same-origin proxy strictly for normalized Storefront API paths and `/health`.
-  if (normalizedPathname.startsWith('/api/store/v1/') || normalizedPathname === '/health') {
+  // Same-origin proxy strictly for normalized Storefront API paths, public `/media/*`, and `/health`.
+  if (
+    normalizedPathname.startsWith('/api/store/v1/') ||
+    normalizedPathname === '/health' ||
+    ((req.method === 'GET' || req.method === 'HEAD') && normalizedPathname.startsWith('/media/'))
+  ) {
     await proxyApiRequest(req, res, `${normalizedPathname}${parsedUrl.search}`);
     return;
   }

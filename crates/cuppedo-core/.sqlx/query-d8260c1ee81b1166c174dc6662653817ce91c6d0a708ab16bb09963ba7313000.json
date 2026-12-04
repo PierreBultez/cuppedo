@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO price_history (product_id, channel_id, currency_code, tax_included, effective_price, recorded_at)\n        VALUES\n            ($1, $2, 'EUR', TRUE, $3, now() - interval '50 days'),\n            ($1, $2, 'EUR', TRUE, $4, now() - interval '1 day')\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Numeric",
+        "Numeric"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d8260c1ee81b1166c174dc6662653817ce91c6d0a708ab16bb09963ba7313000"
+}

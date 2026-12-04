@@ -11,6 +11,16 @@ export const routes: Routes = [
       import('./pages/product-page.component').then((m) => m.ProductPageComponent),
   },
   {
+    path: 'c',
+    children: [
+      {
+        path: '**',
+        loadComponent: () =>
+          import('./pages/category-page.component').then((m) => m.CategoryPageComponent),
+      },
+    ],
+  },
+  {
     path: 'cart',
     loadComponent: () => import('./pages/cart-page.component').then((m) => m.CartPageComponent),
   },

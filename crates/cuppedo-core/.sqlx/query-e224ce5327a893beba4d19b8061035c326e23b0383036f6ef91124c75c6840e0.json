@@ -1,0 +1,62 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT attribute_set_id, attribute_id, group_name, sort_order\n        FROM attribute_set_items\n        ORDER BY group_name ASC, sort_order ASC, attribute_id ASC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "attribute_set_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "attribute_set_items",
+            "name": "attribute_set_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "attribute_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "attribute_set_items",
+            "name": "attribute_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "group_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "attribute_set_items",
+            "name": "group_name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "sort_order",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "attribute_set_items",
+            "name": "sort_order"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "e224ce5327a893beba4d19b8061035c326e23b0383036f6ef91124c75c6840e0"
+}

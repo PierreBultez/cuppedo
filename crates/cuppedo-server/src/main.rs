@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cuppedo_api::{AppState, AppStateConfig, DEFAULT_TRUSTED_PROXIES, TrustedProxies};
-use cuppedo_core::{AsyncWorker, ConfigService, MasterKey, WorkerConfig};
+use cuppedo_core::{AsyncWorker, ConfigService, LocalMediaStorage, MasterKey, WorkerConfig};
 use cuppedo_ext::{CuppedoBuilder, CuppedoModule};
 use cuppedo_payment_bank_transfer::{BankTransferConfig, BankTransferProvider};
 use cuppedo_search_meilisearch::{MeilisearchConfig, MeilisearchEngine};
@@ -201,12 +201,20 @@ async fn serve() -> Result<(), CuppedoError> {
     // Wire Bank Transfer provider to the live multi-scope ConfigService.
     let bank_transfer = Arc::new(bank_transfer_base.with_config_resolver(config_service.clone()));
 
+    let media_dir = std::env::var("CUPPEDO_MEDIA_DIR")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| PathBuf::from("var/media"), PathBuf::from);
+    let media_storage = Arc::new(LocalMediaStorage::new(media_dir.clone()));
+
     let registry = Arc::new(
         CuppedoBuilder::new()
             .register_module(bank_transfer.clone())
             .register_payment_provider(bank_transfer)
             .register_module(meilisearch.clone())
             .with_search_engine(meilisearch)
+            .with_media_storage(media_storage)
             .build()?,
     );
 

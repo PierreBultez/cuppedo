@@ -27,6 +27,36 @@ export const routes: Routes = [
       import('./pages/order-detail-page.component').then((m) => m.OrderDetailPageComponent),
   },
   {
+    path: 'products',
+    canActivate: [adminAuthGuard],
+    loadComponent: () =>
+      import('./pages/products-list-page.component').then((m) => m.ProductsListPageComponent),
+  },
+  {
+    path: 'products/new',
+    canActivate: [adminAuthGuard],
+    loadComponent: () =>
+      import('./pages/product-edit-page.component').then((m) => m.ProductEditPageComponent),
+  },
+  {
+    path: 'products/:id',
+    canActivate: [adminAuthGuard],
+    loadComponent: () =>
+      import('./pages/product-edit-page.component').then((m) => m.ProductEditPageComponent),
+  },
+  {
+    path: 'categories',
+    canActivate: [adminAuthGuard],
+    loadComponent: () =>
+      import('./pages/categories-page.component').then((m) => m.CategoriesPageComponent),
+  },
+  {
+    path: 'attributes',
+    canActivate: [adminAuthGuard],
+    loadComponent: () =>
+      import('./pages/attributes-page.component').then((m) => m.AttributesPageComponent),
+  },
+  {
     path: 'settings',
     canActivate: [adminAuthGuard],
     loadComponent: () =>
