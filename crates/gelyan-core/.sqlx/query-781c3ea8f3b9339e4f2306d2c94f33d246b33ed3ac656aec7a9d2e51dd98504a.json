@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO product_translations (\n            product_id, store_id, name, slug,\n            short_description, description, meta_title, meta_description, attributes_i18n\n        )\n        VALUES (\n            $1, $2,\n            'Hoodie Essentiel Kopang — Noir',\n            $3,\n            'Coton biologique épais 420 g/m², coupe droite structurée, fabriqué au Portugal.',\n            'Conçu pour durer, le Hoodie Essentiel Kopang associe un molleton 100 % coton biologique non brossé (420 g/m²) à des finitions bords-côtes renforcées. Garantie légale de conformité 2 ans et droit de rétractation légal de 14 jours.',\n            'Hoodie Essentiel Kopang — Noir | Boutique Démo Kopang',\n            'Hoodie en coton biologique 420 g/m², prix TTC EUR avec calcul TVA EN 16931.',\n            '{\"care_instructions\": \"Lavage délicat 30 °C sur l''envers\"}'::jsonb\n        )\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "781c3ea8f3b9339e4f2306d2c94f33d246b33ed3ac656aec7a9d2e51dd98504a"
+}

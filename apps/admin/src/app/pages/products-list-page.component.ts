@@ -47,7 +47,7 @@ import { ConfirmActionService } from '../core/confirm-action.service';
               type="search"
               [value]="searchQuery()"
               (input)="searchQuery.set($any($event.target).value)"
-              placeholder="ex: GLY-HOODIE-001 ou chaussure…"
+              placeholder="ex: KPG-HOODIE-001 ou chaussure…"
               class="mt-1 w-full rounded border border-slate-300 px-3 py-1.5 text-sm"
             />
           </div>

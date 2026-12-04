@@ -8,7 +8,7 @@ import { getStorefrontBootstrapResource } from '@gelyan/sdk-angular';
   template: `
     <section aria-labelledby="home-title">
       <h1 id="home-title" class="text-3xl font-bold tracking-tight text-stone-950">
-        {{ (bootstrap.hasValue() ? bootstrap.value() : undefined)?.store_name ?? 'Boutique Gelyan' }}
+        {{ (bootstrap.hasValue() ? bootstrap.value() : undefined)?.store_name ?? 'Boutique Kopang' }}
       </h1>
       <p class="mt-2 text-stone-600">
         Catalogue hybride, promotions Omnibus 30 jours, recherche instantanée Meilisearch CE et

@@ -19,7 +19,7 @@ const productId = '0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8c99';
 function productDetail(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id: productId,
-    sku: 'GLY-TEST-001',
+    sku: 'KPG-TEST-001',
     product_type: 'simple',
     attribute_set_id: 'set-1',
     tax_class_id: 'tc-1',

@@ -353,7 +353,7 @@ mod tests {
         let provider = build_bank_transfer_provider(true, |_| None)
             .expect("demo mode should supply synthetic bank transfer defaults");
         assert!(provider.config().enabled);
-        assert_eq!(provider.config().bic, "CUPPFR00XXX");
+        assert_eq!(provider.config().bic, "KPNGFR00XXX");
     }
 
     #[test]

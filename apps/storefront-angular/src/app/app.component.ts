@@ -14,14 +14,14 @@ import { CartStateService } from './core/cart-state.service';
         role="status"
         class="bg-amber-950 px-4 py-2 text-center text-sm font-medium text-amber-100"
       >
-        Mode Démonstration Gelyan — Boutique fictive (aucun débit réel, aucun e-mail externe envoyé).
+        Mode Démonstration Kopang — Boutique fictive (aucun débit réel, aucun e-mail externe envoyé).
       </div>
     }
 
     <header class="border-b border-stone-200 bg-white">
       <div class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-4 py-4">
         <a routerLink="/" class="text-xl font-bold tracking-tight text-stone-900">
-          {{ (bootstrap.hasValue() ? bootstrap.value() : undefined)?.store_name ?? 'Gelyan' }}
+          {{ (bootstrap.hasValue() ? bootstrap.value() : undefined)?.store_name ?? 'Kopang' }}
         </a>
 
         <gelyan-search-bar class="order-3 w-full md:order-2 md:w-80" />
@@ -55,7 +55,7 @@ import { CartStateService } from './core/cart-state.service';
     <footer class="mt-16 border-t border-stone-200 bg-white">
       <div class="mx-auto max-w-5xl px-4 py-6 text-xs text-stone-600">
         <p class="font-medium text-stone-800">
-          {{ (bootstrap.hasValue() ? bootstrap.value() : undefined)?.legal_entity_name ?? 'Gelyan' }}
+          {{ (bootstrap.hasValue() ? bootstrap.value() : undefined)?.legal_entity_name ?? 'Kopang' }}
         </p>
         <p class="mt-1">
           Garantie légale de conformité de 2 ans (art. L217-3 et suivants du Code de la consommation)

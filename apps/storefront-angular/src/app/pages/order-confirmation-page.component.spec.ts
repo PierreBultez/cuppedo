@@ -22,10 +22,10 @@ describe('OrderConfirmationPageComponent', () => {
           grand_total_display: '89.90',
           tracking_token: 'tok-xyz',
           bank_transfer_instructions: {
-            account_holder: 'Gelyan Demo',
+            account_holder: 'Kopang Demo',
             bank_name: 'Banque Demo',
             iban: 'FR7630006000011234567890189',
-            bic: 'CUPPFR00XXX',
+            bic: 'KPNGFR00XXX',
             reference: 'ORD-2026-000042',
             amount_display: '89.90',
             currency: 'EUR',
@@ -53,7 +53,7 @@ describe('OrderConfirmationPageComponent', () => {
 
     const text = fixture.nativeElement.textContent as string;
     expect(text).toContain('ORD-2026-000042');
-    expect(text).toContain('CUPPFR00XXX');
+    expect(text).toContain('KPNGFR00XXX');
     expect(text).toContain('89.90 EUR');
   });
 });

@@ -25,6 +25,6 @@ describe('HomeComponent', () => {
     await fixture.whenStable();
     // Reading `resource.value()` in an error state throws: the template must guard it.
     expect(() => fixture.detectChanges()).not.toThrow();
-    expect(fixture.nativeElement.textContent).toContain('Boutique Gelyan');
+    expect(fixture.nativeElement.textContent).toContain('Boutique Kopang');
   });
 });

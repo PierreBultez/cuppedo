@@ -63,7 +63,7 @@ async fn meilisearch_ce_live_indexing_and_french_typo_tolerant_search() {
     let docs = vec![
         SearchDocument {
             product_id: shoe_id,
-            sku: "GLY-SHOE-002".to_owned(),
+            sku: "KPG-SHOE-002".to_owned(),
             name: "Chaussure Toile d'Été — Écru".to_owned(),
             slug: "chaussure-toile-ete-ecru".to_owned(),
             path: "chaussure-toile-ete-ecru".to_owned(),
@@ -83,7 +83,7 @@ async fn meilisearch_ce_live_indexing_and_french_typo_tolerant_search() {
         },
         SearchDocument {
             product_id: book_id,
-            sku: "GLY-BOOK-003".to_owned(),
+            sku: "KPG-BOOK-003".to_owned(),
             name: "Lookbook Printemps — Édition Imprimée".to_owned(),
             slug: "lookbook-printemps".to_owned(),
             path: "lookbook-printemps".to_owned(),
@@ -137,11 +137,11 @@ async fn meilisearch_ce_live_indexing_and_french_typo_tolerant_search() {
         "query 'ete' must match 'Chaussure Toile d'Été'"
     );
 
-    // 3. SKU search: `GLY-BOOK-003`
+    // 3. SKU search: `KPG-BOOK-003`
     let sku_res = engine
         .search(&SearchQuery {
             store_code: store_code.clone(),
-            query: "GLY-BOOK-003".to_owned(),
+            query: "KPG-BOOK-003".to_owned(),
             limit: 10,
             offset: 0,
         })
@@ -149,7 +149,7 @@ async fn meilisearch_ce_live_indexing_and_french_typo_tolerant_search() {
         .expect("sku search");
     assert!(!sku_res.hits.is_empty());
     assert_eq!(sku_res.hits[0].product_id, book_id);
-    assert_eq!(sku_res.hits[0].sku, "GLY-BOOK-003");
+    assert_eq!(sku_res.hits[0].sku, "KPG-BOOK-003");
 
     // Cleanup ephemeral index documents
     engine

@@ -3272,7 +3272,7 @@
           {
             "name": "path",
             "in": "query",
-            "description": "Storefront path to resolve (e.g. `hoodie-essentiel-gelyan-noir`).",
+            "description": "Storefront path to resolve (e.g. `hoodie-essentiel-kopang-noir`).",
             "required": true,
             "schema": {
               "type": "string"

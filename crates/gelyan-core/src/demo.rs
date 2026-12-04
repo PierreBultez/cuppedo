@@ -8,21 +8,21 @@ use uuid::Uuid;
 use crate::seed::{SeedSummary, seed_baseline};
 
 /// Canonical demo product SKU seeded in Sprint 1 (preserved for vertical-slice compatibility).
-pub const DEMO_PRODUCT_SKU: &str = "GLY-HOODIE-001";
+pub const DEMO_PRODUCT_SKU: &str = "KPG-HOODIE-001";
 /// Canonical demo product route path resolved via cookieless `GET /api/store/v1/resolve`.
-pub const DEMO_PRODUCT_SLUG: &str = "hoodie-essentiel-gelyan-noir";
+pub const DEMO_PRODUCT_SLUG: &str = "hoodie-essentiel-kopang-noir";
 
 /// Sprint 3 demo shoe SKU (20% VAT, active promo with > 30 days base price history, French search test).
-pub const DEMO_SHOE_SKU: &str = "GLY-SHOE-002";
+pub const DEMO_SHOE_SKU: &str = "KPG-SHOE-002";
 pub const DEMO_SHOE_SLUG: &str = "chaussure-toile-ete-ecru";
 
 /// Sprint 3 demo lookbook SKU (5.5% reduced French VAT book).
-pub const DEMO_LOOKBOOK_SKU: &str = "GLY-BOOK-003";
+pub const DEMO_LOOKBOOK_SKU: &str = "KPG-BOOK-003";
 pub const DEMO_LOOKBOOK_SLUG: &str = "lookbook-printemps-ete-edition-imprimee";
 
 /// Sprint 3 demo liquid detergent SKU (20% VAT, 500 ml unit pricing, Art. L221-28 hygiene exclusion,
 /// isolated past promo demonstrating direct Omnibus 30-day lowest price).
-pub const DEMO_SOAP_SKU: &str = "GLY-CARE-004";
+pub const DEMO_SOAP_SKU: &str = "KPG-CARE-004";
 pub const DEMO_SOAP_SLUG: &str = "lessive-delicate-bio-500ml";
 
 /// Report returned by `gelyan-cli demo install` (Sprint 3 enriched catalog fixture).
@@ -71,7 +71,7 @@ pub async fn ensure_database_empty_for_demo(pool: &PgPool) -> Result<(), GelyanE
     Ok(())
 }
 
-/// Install Gelyan demo store baseline + Sprint 3 enriched catalog fixture:
+/// Install the Kopang demo store (Gelyan reference storefront) baseline + Sprint 3 enriched catalog fixture:
 /// - Typed attributes (`composition`, `color` with swatches, `season`, translatable `care_instructions`)
 ///   linked to the `default` attribute set;
 /// - Hierarchical `ltree` categories (`vetements`, `vetements/hauts-hoodies`, `vetements/chaussures`,
@@ -376,15 +376,15 @@ pub async fn install_demo_data(pool: &PgPool) -> Result<DemoInstallReport, Gelya
 
     // Shared GPSR demo metadata
     let gpsr_manufacturer = json!({
-        "name": "Atelier Gelyan Demo SAS",
+        "name": "Atelier Kopang Demo SAS",
         "address": "12 rue de la République, 69002 Lyon, France",
-        "email": "gpsr@gelyan-demo.invalid",
-        "url": "https://gelyan-demo.invalid/gpsr"
+        "email": "gpsr@kopang-demo.invalid",
+        "url": "https://kopang-demo.invalid/gpsr"
     });
     let gpsr_eu_responsible = json!({
-        "name": "Atelier Gelyan Demo SAS (UE)",
+        "name": "Atelier Kopang Demo SAS (UE)",
         "address": "12 rue de la République, 69002 Lyon, France",
-        "email": "compliance@gelyan-demo.invalid"
+        "email": "compliance@kopang-demo.invalid"
     });
     let gpsr_warnings_textile = json!({
         "fr": "Laver sur l'envers à 30 °C. Ne pas sécher en tambour.",
@@ -443,11 +443,11 @@ pub async fn install_demo_data(pool: &PgPool) -> Result<DemoInstallReport, Gelya
         )
         VALUES (
             $1, $2,
-            'Hoodie Essentiel Gelyan — Noir',
+            'Hoodie Essentiel Kopang — Noir',
             $3,
             'Coton biologique épais 420 g/m², coupe droite structurée, fabriqué au Portugal.',
-            'Conçu pour durer, le Hoodie Essentiel Gelyan associe un molleton 100 % coton biologique non brossé (420 g/m²) à des finitions bords-côtes renforcées. Garantie légale de conformité 2 ans et droit de rétractation légal de 14 jours.',
-            'Hoodie Essentiel Gelyan — Noir | Boutique Démo Gelyan',
+            'Conçu pour durer, le Hoodie Essentiel Kopang associe un molleton 100 % coton biologique non brossé (420 g/m²) à des finitions bords-côtes renforcées. Garantie légale de conformité 2 ans et droit de rétractation légal de 14 jours.',
+            'Hoodie Essentiel Kopang — Noir | Boutique Démo Kopang',
             'Hoodie en coton biologique 420 g/m², prix TTC EUR avec calcul TVA EN 16931.',
             '{"care_instructions": "Lavage délicat 30 °C sur l''envers"}'::jsonb
         )
@@ -574,7 +574,7 @@ pub async fn install_demo_data(pool: &PgPool) -> Result<DemoInstallReport, Gelya
             $3,
             'Toile respirante en coton recyclé, idéale pour l''été, semelle vulcanisée.',
             'Chaussure basse légère pensée pour les beaux jours. Historique de prix > 30 jours à 100,00 € TTC permettant une annonce de réduction conforme à la directive Omnibus.',
-            'Chaussure Toile d''Été — Écru | Boutique Démo Gelyan',
+            'Chaussure Toile d''Été — Écru | Boutique Démo Kopang',
             'Chaussure en toile écru pour l''été, promotion conforme Omnibus 30 jours.',
             '{"care_instructions": "Brossage à sec ou savon de Marseille"}'::jsonb
         )
@@ -720,7 +720,7 @@ pub async fn install_demo_data(pool: &PgPool) -> Result<DemoInstallReport, Gelya
             $3,
             'Livre photographique relié 96 pages (TVA réduite 5,5 % livre).',
             'Édition imprimée en France sur papier FSC, soumise au taux réduit de TVA 5,5 % applicable au livre pour valider les paniers multi-taux EN 16931.',
-            'Lookbook Printemps-Été — Édition Imprimée | Boutique Démo Gelyan',
+            'Lookbook Printemps-Été — Édition Imprimée | Boutique Démo Kopang',
             'Livre photo 96 pages à TVA réduite 5,5 %.',
             '{"care_instructions": "Conserver à l''abri de l''humidité"}'::jsonb
         )
@@ -848,7 +848,7 @@ pub async fn install_demo_data(pool: &PgPool) -> Result<DemoInstallReport, Gelya
             $3,
             'Flacon 500 ml (prix unitaire au litre affiché), formule biodégradable.',
             'Lessive concentrée pour coton biologique et fibres délicates. Démontre le prix à l''unité (€/l), la mention d''exclusion de rétractation art. L221-28 et le calcul Omnibus direct sur une promotion antérieure.',
-            'Lessive Délicate Bio 500 ml | Boutique Démo Gelyan',
+            'Lessive Délicate Bio 500 ml | Boutique Démo Kopang',
             'Lessive bio 500 ml avec affichage prix au litre et conformité Omnibus.',
             '{"care_instructions": "30 ml par lavage en machine à 30 °C"}'::jsonb
         )

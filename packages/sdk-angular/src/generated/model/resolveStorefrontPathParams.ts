@@ -7,7 +7,7 @@
  */
 
 export type ResolveStorefrontPathParams = {
-  /** Storefront path to resolve (e.g. `hoodie-essentiel-gelyan-noir`). */
+  /** Storefront path to resolve (e.g. `hoodie-essentiel-kopang-noir`). */
   path: string;
   /**
    * Optional store code override.

@@ -152,7 +152,7 @@ orders remain fully usable.
 
 ### S6 — Checkout uses the live channel config, admin confirmation is audited (browser)
 
-1. Open `http://127.0.0.1:4200/p/hoodie-essentiel-gelyan-noir`, add to cart, checkout (France),
+1. Open `http://127.0.0.1:4200/p/hoodie-essentiel-kopang-noir`, add to cart, checkout (France),
    accept the terms, submit **« Commande avec obligation de paiement »**.
 2. Confirmation page shows the wire instructions `TEST canal FR — …` (channel override from S4),
    the IBAN/BIC and the reference `ORD-<year>-000001`.

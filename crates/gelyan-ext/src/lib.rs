@@ -197,7 +197,7 @@ pub struct SearchDocument {
     pub sku: String,
     pub name: String,
     pub slug: String,
-    /// Canonical storefront path (e.g. `hoodie-essentiel-gelyan-noir`).
+    /// Canonical storefront path (e.g. `hoodie-essentiel-kopang-noir`).
     #[serde(default)]
     pub path: String,
     /// Short localized product teaser.

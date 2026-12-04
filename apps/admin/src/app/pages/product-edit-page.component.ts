@@ -206,7 +206,7 @@ function stableJson(obj: unknown): string {
                           [disabled]="!isCreateMode()"
                           [value]="sku()"
                           (input)="sku.set($any($event.target).value)"
-                          placeholder="ex: GLY-VESTE-005"
+                          placeholder="ex: KPG-VESTE-005"
                           class="mt-1 w-full rounded border border-slate-300 px-3 py-1.5 font-mono text-sm disabled:bg-slate-100"
                         />
                       </div>
