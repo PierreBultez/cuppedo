@@ -28,7 +28,7 @@ if (!existsSync(SSR_ENTRY)) {
   process.exit(1);
 }
 
-const DEMO_SLUG = 'hoodie-essentiel-gelyan-noir';
+const DEMO_SLUG = 'hoodie-essentiel-kopang-noir';
 
 const BOOTSTRAP_PAYLOAD = {
   store_id: '0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8b01',
@@ -48,8 +48,8 @@ const BOOTSTRAP_PAYLOAD = {
   featured_products: [
     {
       id: '0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8b99',
-      sku: 'GLY-HOODIE-001',
-      name: 'Hoodie Essentiel Gelyan — Noir',
+      sku: 'KPG-HOODIE-001',
+      name: 'Hoodie Essentiel Kopang — Noir',
       slug: DEMO_SLUG,
       path: DEMO_SLUG,
       short_description: 'Coton biologique épais 420 g/m².',
@@ -71,9 +71,9 @@ const RESOLVE_PAYLOAD = {
   canonical_path: DEMO_SLUG,
   product: {
     id: '0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8b99',
-    sku: 'GLY-HOODIE-001',
+    sku: 'KPG-HOODIE-001',
     product_type: 'simple',
-    name: 'Hoodie Essentiel Gelyan — Noir',
+    name: 'Hoodie Essentiel Kopang — Noir',
     slug: DEMO_SLUG,
     path: DEMO_SLUG,
     short_description: 'Coton biologique épais 420 g/m².',
@@ -327,7 +327,7 @@ try {
 
   const html = await ssrRes.text();
   assert.ok(
-    html.includes('Hoodie Essentiel Gelyan — Noir'),
+    html.includes('Hoodie Essentiel Kopang — Noir'),
     'SSR HTML must contain server-rendered product title',
   );
   assert.ok(html.includes('89.90'), 'SSR HTML must contain server-rendered product price');
@@ -404,7 +404,7 @@ try {
 
   const hydratedText = page.mainFrame.document.body?.textContent ?? '';
   assert.ok(
-    hydratedText.includes('Hoodie Essentiel Gelyan — Noir'),
+    hydratedText.includes('Hoodie Essentiel Kopang — Noir'),
     'Hydrated DOM must keep rendered product title',
   );
 

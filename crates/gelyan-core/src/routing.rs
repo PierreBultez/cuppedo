@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn validates_url_slugs_strictly() {
-        assert!(is_valid_slug("hoodie-essentiel-gelyan-noir"));
+        assert!(is_valid_slug("hoodie-essentiel-kopang-noir"));
         assert!(is_valid_slug("vetements"));
         assert!(is_valid_slug("a1-b2"));
         assert!(!is_valid_slug(""));

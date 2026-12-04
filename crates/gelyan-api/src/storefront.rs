@@ -42,7 +42,7 @@ pub struct StoreQuery {
 
 #[derive(Debug, Deserialize, IntoParams)]
 pub struct ResolveQuery {
-    /// Storefront path to resolve (e.g. `hoodie-essentiel-gelyan-noir`).
+    /// Storefront path to resolve (e.g. `hoodie-essentiel-kopang-noir`).
     pub path: String,
     /// Optional store code override.
     pub store: Option<String>,

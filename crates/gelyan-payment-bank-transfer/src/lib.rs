@@ -74,16 +74,16 @@ impl BankTransferConfig {
 
     /// Explicit demo-only fallback configuration (ONLY allowed when `GELYAN_DEMO_MODE=true` or in tests).
     ///
-    /// Uses an explicitly synthetic non-routable BIC (`CUPPFR00XXX`) and placeholder demo details.
+    /// Uses an explicitly synthetic non-routable BIC (`KPNGFR00XXX`) and placeholder demo details.
     #[must_use]
     pub fn demo_defaults() -> Self {
         Self {
             enabled: true,
             title: "Virement bancaire (Démo)".to_owned(),
-            account_holder: "Gelyan Demo SAS (NE PAS PAYER)".to_owned(),
+            account_holder: "Kopang Demo SAS (NE PAS PAYER)".to_owned(),
             bank_name: "Banque Fictive Démo".to_owned(),
             iban: "FR0000000000000000000000000".to_owned(),
-            bic: "CUPPFR00XXX".to_owned(),
+            bic: "KPNGFR00XXX".to_owned(),
             instructions_i18n: "MODE DÉMONSTRATION — Ne réalisez aucun virement réel. Indiquez la référence de commande pour simuler la confirmation en back-office.".to_owned(),
             expiration_days: DEFAULT_EXPIRATION_DAYS,
         }

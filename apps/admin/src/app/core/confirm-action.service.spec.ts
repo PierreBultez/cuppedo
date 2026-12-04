@@ -17,7 +17,7 @@ describe('ConfirmActionService', () => {
   async function answerWith(buttonLabel: string): Promise<boolean> {
     const service = TestBed.inject(ConfirmActionService);
     const answer = service.confirm({
-      title: 'Supprimer le brouillon « GLY-1 » ?',
+      title: 'Supprimer le brouillon « KPG-1 » ?',
       message: 'Action irréversible.',
       confirmLabel: 'Supprimer définitivement',
       destructive: true,
@@ -25,7 +25,7 @@ describe('ConfirmActionService', () => {
     await new Promise((resolve) => setTimeout(resolve));
     TestBed.tick();
     const dialog = document.querySelector('gelyan-confirm-action-dialog') as HTMLElement;
-    expect(dialog.textContent).toContain('Supprimer le brouillon « GLY-1 » ?');
+    expect(dialog.textContent).toContain('Supprimer le brouillon « KPG-1 » ?');
     expect(dialog.textContent).toContain('Action irréversible.');
     const button = Array.from(dialog.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === buttonLabel,

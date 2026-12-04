@@ -83,7 +83,7 @@ enum AdminCommands {
 
 #[derive(Debug, Subcommand)]
 enum DemoCommands {
-    /// Install Gelyan demo store fixtures (strictly refuses any non-empty database).
+    /// Install the Kopang demo store fixtures (strictly refuses any non-empty database).
     Install,
 }
 
