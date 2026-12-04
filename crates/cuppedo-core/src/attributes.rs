@@ -567,8 +567,39 @@ pub async fn update_attribute_definition(
 }
 
 /// Delete an attribute definition (cascades its options and set links; syncs search settings if indexed).
+///
+/// Rejected with `409 attribute_in_use` while any product still stores a value for it (in
+/// `products.attributes` or `product_translations.attributes_i18n`): deleting it would leave orphan
+/// keys that make those products impossible to save (strict validation) and stale in search.
 pub async fn delete_attribute_definition(pool: &PgPool, id: Uuid) -> Result<(), CuppedoError> {
     let mut tx = pool.begin().await.map_err(db_err)?;
+    let code: String = sqlx::query_scalar!(
+        "SELECT code FROM attribute_definitions WHERE id = $1 FOR UPDATE",
+        id,
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db_err)?
+    .ok_or_else(|| CuppedoError::NotFound {
+        resource: format!("attribute definition {id}"),
+    })?;
+    let usage: i64 = sqlx::query_scalar!(
+        r#"
+        SELECT (
+            (SELECT COUNT(*) FROM products WHERE attributes ? $1)
+          + (SELECT COUNT(DISTINCT product_id) FROM product_translations WHERE attributes_i18n ? $1)
+        ) AS "usage!"
+        "#,
+        code,
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db_err)?;
+    if usage > 0 {
+        return Err(attribute_in_use_err(&format!(
+            "attribute '{code}' still has values on {usage} product(s); clear them before deleting it"
+        )));
+    }
     let deleted = sqlx::query!(
         r#"
         DELETE FROM attribute_definitions
@@ -812,27 +843,74 @@ pub async fn update_attribute_option(
 }
 
 /// Delete an attribute option.
+///
+/// Rejected with `409 attribute_in_use` while any product still selects this option code
+/// (`select` value or `multiselect` element, global or translatable).
 pub async fn delete_attribute_option(
     pool: &PgPool,
     attribute_id: Uuid,
     option_id: Uuid,
 ) -> Result<(), CuppedoError> {
-    let deleted = sqlx::query!(
+    let mut tx = pool.begin().await.map_err(db_err)?;
+    let row = sqlx::query!(
+        r#"
+        SELECT ad.code AS attr_code, ao.code AS opt_code
+        FROM attribute_options ao
+        JOIN attribute_definitions ad ON ad.id = ao.attribute_id
+        WHERE ao.id = $1 AND ao.attribute_id = $2
+        FOR UPDATE OF ao
+        "#,
+        option_id,
+        attribute_id,
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db_err)?
+    .ok_or_else(|| CuppedoError::NotFound {
+        resource: format!("attribute option {option_id}"),
+    })?;
+
+    let usage: i64 = sqlx::query_scalar!(
+        r#"
+        SELECT (
+            (SELECT COUNT(*) FROM products
+              WHERE attributes -> $1 = to_jsonb($2::text)
+                 OR attributes -> $1 @> jsonb_build_array($2::text))
+          + (SELECT COUNT(DISTINCT product_id) FROM product_translations
+              WHERE attributes_i18n -> $1 = to_jsonb($2::text)
+                 OR attributes_i18n -> $1 @> jsonb_build_array($2::text))
+        ) AS "usage!"
+        "#,
+        row.attr_code,
+        row.opt_code,
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db_err)?;
+    if usage > 0 {
+        return Err(attribute_in_use_err(&format!(
+            "option '{}' of attribute '{}' is still selected on {usage} product(s)",
+            row.opt_code, row.attr_code
+        )));
+    }
+
+    sqlx::query!(
         "DELETE FROM attribute_options WHERE id = $1 AND attribute_id = $2",
         option_id,
         attribute_id,
     )
-    .execute(pool)
+    .execute(&mut *tx)
     .await
-    .map_err(db_err)?
-    .rows_affected();
-
-    if deleted == 0 {
-        return Err(CuppedoError::NotFound {
-            resource: format!("attribute option {option_id}"),
-        });
-    }
+    .map_err(db_err)?;
+    tx.commit().await.map_err(db_err)?;
     Ok(())
+}
+
+fn attribute_in_use_err(message: &str) -> CuppedoError {
+    CuppedoError::Conflict {
+        code: "attribute_in_use".to_owned(),
+        message: message.to_owned(),
+    }
 }
 
 // ============================================================================
@@ -1122,6 +1200,37 @@ pub async fn update_attribute_set(
     }
 
     if let Some(ref items) = input.items {
+        // Removing an attribute from a set is refused while products of this set still store a
+        // value for it (they would fail strict validation on their next save).
+        let kept: Vec<Uuid> = items.iter().map(|i| i.attribute_id).collect();
+        let still_used: Vec<String> = sqlx::query_scalar!(
+            r#"
+            SELECT ad.code
+            FROM attribute_set_items asi
+            JOIN attribute_definitions ad ON ad.id = asi.attribute_id
+            WHERE asi.attribute_set_id = $1
+              AND NOT (asi.attribute_id = ANY($2::uuid[]))
+              AND (
+                  EXISTS(SELECT 1 FROM products p
+                         WHERE p.attribute_set_id = $1 AND p.attributes ? ad.code)
+               OR EXISTS(SELECT 1 FROM product_translations pt
+                         JOIN products p ON p.id = pt.product_id
+                         WHERE p.attribute_set_id = $1 AND pt.attributes_i18n ? ad.code)
+              )
+            ORDER BY ad.code
+            "#,
+            id,
+            &kept,
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db_err)?;
+        if !still_used.is_empty() {
+            return Err(attribute_in_use_err(&format!(
+                "cannot remove attribute(s) {} from this set: products of this set still store values for them",
+                still_used.join(", ")
+            )));
+        }
         replace_attribute_set_items_tx(&mut tx, id, items).await?;
     }
 

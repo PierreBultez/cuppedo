@@ -129,6 +129,9 @@ pub enum ResolvedStorefrontRoute {
     Redirect {
         http_status: u16,
         redirect_to: String,
+        /// Entity type the redirect leads to (`product`, `category`, …) so storefronts build the
+        /// right URL prefix (e.g. `/p/` vs `/c/`) instead of reusing the requesting page's prefix.
+        target_type: String,
     },
 }
 
@@ -469,6 +472,7 @@ pub async fn resolve_storefront_path(
         return Ok(ResolvedStorefrontRoute::Redirect {
             http_status: alias.http_status as u16,
             redirect_to,
+            target_type: alias.target_type,
         });
     }
 
@@ -697,7 +701,7 @@ async fn resolve_storefront_category(
 
     let product_rows = sqlx::query!(
         r#"
-        SELECT DISTINCT ON (p.id)
+        SELECT
             p.id,
             p.sku,
             pt.name,
@@ -713,9 +717,16 @@ async fn resolve_storefront_category(
             inv.manage_stock AS "manage_stock?",
             inv.allow_backorder AS "allow_backorder?",
             media.storage_key AS "image_key?"
-        FROM product_categories pc_link
-        JOIN categories desc_c ON desc_c.id = pc_link.category_id AND desc_c.is_active = TRUE
-        JOIN products p ON p.id = pc_link.product_id
+        FROM products p
+        -- One row per product (no DISTINCT ON, which forced an ORDER BY p.id): its display rank is
+        -- the lowest merchandising `position` among its links to the category subtree.
+        JOIN LATERAL (
+            SELECT MIN(pc_link.position) AS link_position
+            FROM product_categories pc_link
+            JOIN categories desc_c ON desc_c.id = pc_link.category_id AND desc_c.is_active = TRUE
+            WHERE pc_link.product_id = p.id
+              AND desc_c.path <@ text2ltree($4)
+        ) rank ON rank.link_position IS NOT NULL
         JOIN product_channels pc
           ON pc.product_id = p.id
          AND pc.channel_id = $1
@@ -761,10 +772,9 @@ async fn resolve_storefront_category(
             ORDER BY CASE WHEN role = 'main' THEN 0 ELSE 1 END ASC, position ASC, created_at ASC
             LIMIT 1
         ) media ON TRUE
-        WHERE desc_c.path <@ text2ltree($4)
-          AND p.status = 'active'
+        WHERE p.status = 'active'
           AND p.visibility IN ('catalog_search', 'catalog')
-        ORDER BY p.id ASC, pc_link.position ASC
+        ORDER BY rank.link_position ASC, pt.name ASC, p.id ASC
         LIMIT 48
         "#,
         store.channel_id,

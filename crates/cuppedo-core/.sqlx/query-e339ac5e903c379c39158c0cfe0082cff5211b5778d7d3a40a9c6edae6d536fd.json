@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT\n            (rc.id IS NULL OR p.path <@ rc.path) AS \"inside_store_tree!\"\n        FROM categories p\n        JOIN stores s ON s.id = $2\n        LEFT JOIN categories rc ON rc.id = s.root_category_id\n        WHERE p.id = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "inside_store_tree!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "e339ac5e903c379c39158c0cfe0082cff5211b5778d7d3a40a9c6edae6d536fd"
+}

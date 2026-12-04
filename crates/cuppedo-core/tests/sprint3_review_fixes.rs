@@ -125,6 +125,32 @@ fn promo_input(
     }
 }
 
+/// Test fixture: publish a product "in the past" like `demo install` does (`active` + first
+/// `price_history` row dated `published_at`). Past periods can only be built on a draft.
+async fn publish_in_past(
+    pool: &PgPool,
+    seed: &cuppedo_core::SeedSummary,
+    product_id: Uuid,
+    published_at: OffsetDateTime,
+    price: i64,
+) {
+    sqlx::query("UPDATE products SET status = 'active' WHERE id = $1")
+        .bind(product_id)
+        .execute(pool)
+        .await
+        .expect("activate");
+    sqlx::query(
+        "INSERT INTO price_history (product_id, channel_id, currency_code, tax_included, effective_price, recorded_at) VALUES ($1, $2, 'EUR', TRUE, $3, $4)",
+    )
+    .bind(product_id)
+    .bind(seed.channel_id)
+    .bind(Decimal::from(price))
+    .bind(published_at)
+    .execute(pool)
+    .await
+    .expect("history");
+}
+
 async fn pending_search_jobs(pool: &PgPool, product_id: Uuid) -> Vec<(String, OffsetDateTime)> {
     sqlx::query_as(
         r#"
@@ -144,7 +170,8 @@ async fn pending_search_jobs(pool: &PgPool, product_id: Uuid) -> Vec<(String, Of
 #[sqlx::test(migrator = "cuppedo_core::MIGRATOR")]
 async fn deleting_started_periods_on_published_products_preserves_omnibus_evidence(pool: PgPool) {
     let seed = seed_baseline(&pool).await.expect("seed");
-    let product_id = create_product(&pool, &seed, "SKU-EVIDENCE", "active", vec![]).await;
+    // Built as a draft (past periods are only allowed before publication), then published 90 days ago.
+    let product_id = create_product(&pool, &seed, "SKU-EVIDENCE", "draft", vec![]).await;
     let now = OffsetDateTime::now_utc();
 
     create_product_price(
@@ -192,6 +219,23 @@ async fn deleting_started_periods_on_published_products_preserves_omnibus_eviden
     .await
     .expect("future promo");
 
+    let old_price = create_product_price(
+        &pool,
+        product_id,
+        &CreateProductPriceInput {
+            min_qty: Decimal::from(5),
+            ..price_input(
+                &seed,
+                90,
+                now - Duration::days(40),
+                Some(now - Duration::days(30)),
+            )
+        },
+    )
+    .await
+    .expect("old tier price");
+    publish_in_past(&pool, &seed, product_id, now - Duration::days(90), 100).await;
+
     // Past promotion on a published product: locked as Omnibus evidence.
     let err = delete_product_promotion(&pool, product_id, past.id)
         .await
@@ -227,21 +271,6 @@ async fn deleting_started_periods_on_published_products_preserves_omnibus_eviden
     assert_eq!(future_count, 0);
 
     // Past base price on a published product: locked too.
-    let old_price = create_product_price(
-        &pool,
-        product_id,
-        &CreateProductPriceInput {
-            min_qty: Decimal::from(5),
-            ..price_input(
-                &seed,
-                90,
-                now - Duration::days(40),
-                Some(now - Duration::days(30)),
-            )
-        },
-    )
-    .await
-    .expect("old tier price");
     let err = delete_product_price(&pool, product_id, old_price.id)
         .await
         .expect_err("past price must be locked");
@@ -272,7 +301,7 @@ async fn deleting_started_periods_on_published_products_preserves_omnibus_eviden
 #[sqlx::test(migrator = "cuppedo_core::MIGRATOR")]
 async fn scheduled_periods_enqueue_delayed_search_jobs_at_each_boundary(pool: PgPool) {
     let seed = seed_baseline(&pool).await.expect("seed");
-    let product_id = create_product(&pool, &seed, "SKU-BOUNDARY", "active", vec![]).await;
+    let product_id = create_product(&pool, &seed, "SKU-BOUNDARY", "draft", vec![]).await;
     let now = OffsetDateTime::now_utc();
     create_product_price(
         &pool,
@@ -281,6 +310,7 @@ async fn scheduled_periods_enqueue_delayed_search_jobs_at_each_boundary(pool: Pg
     )
     .await
     .expect("base price");
+    publish_in_past(&pool, &seed, product_id, now - Duration::days(30), 100).await;
     sqlx::query("DELETE FROM async_jobs")
         .execute(&pool)
         .await
@@ -310,7 +340,7 @@ async fn scheduled_periods_enqueue_delayed_search_jobs_at_each_boundary(pool: Pg
 #[sqlx::test(migrator = "cuppedo_core::MIGRATOR")]
 async fn fake_promotion_records_effective_base_price_in_history(pool: PgPool) {
     let seed = seed_baseline(&pool).await.expect("seed");
-    let product_id = create_product(&pool, &seed, "SKU-HISTORY", "active", vec![]).await;
+    let product_id = create_product(&pool, &seed, "SKU-HISTORY", "draft", vec![]).await;
     let now = OffsetDateTime::now_utc();
     create_product_price(
         &pool,
@@ -319,6 +349,7 @@ async fn fake_promotion_records_effective_base_price_in_history(pool: PgPool) {
     )
     .await
     .expect("base price");
+    publish_in_past(&pool, &seed, product_id, now - Duration::days(30), 100).await;
 
     // Promotion priced ABOVE the base price: customers still pay 100.
     create_product_promotion(

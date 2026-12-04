@@ -5914,7 +5914,7 @@
               "string",
               "null"
             ],
-            "description": "RFC 3339 start timestamp (defaults to `now()` when omitted)."
+            "description": "RFC 3339 start timestamp (defaults to `now()` when omitted). On a published product it\nmust not be in the past (`422 period_starts_in_past`, 5-minute clock-skew tolerance)."
           },
           "valid_to": {
             "type": [
@@ -5930,8 +5930,7 @@
         "required": [
           "channel_id",
           "currency_code",
-          "promotional_price",
-          "valid_from"
+          "promotional_price"
         ],
         "properties": {
           "channel_id": {
@@ -5956,8 +5955,11 @@
             "type": "boolean"
           },
           "valid_from": {
-            "type": "string",
-            "description": "RFC 3339 start timestamp."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339 start timestamp (defaults to `now()` when omitted). On a published product it\nmust not be in the past (`422 period_starts_in_past`, 5-minute clock-skew tolerance)."
           },
           "valid_to": {
             "type": [
@@ -6568,6 +6570,14 @@
                 "type": "null"
               }
             ]
+          },
+          "redirect_target_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `kind = \"redirect\"`: entity type of the redirect target (`\"product\"`, `\"category\"`),\nused by storefronts to build the target URL prefix.",
+            "example": "product"
           },
           "redirect_to": {
             "type": [

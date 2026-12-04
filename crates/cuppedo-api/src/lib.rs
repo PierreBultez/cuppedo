@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
+use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderName, Request};
 use axum::middleware::{self, Next};
 use axum::response::Response;
@@ -326,7 +327,11 @@ fn admin_routes(state: &AppState) -> Router<AppState> {
         )
         .route(
             "/products/{id}/media",
-            post(admin_catalog::post_product_media),
+            // Axum's `Multipart` extractor caps bodies at 2 MB by default: raise it for this route
+            // only so real phone photos up to `MAX_MEDIA_UPLOAD_BYTES` reach the WebP pipeline.
+            post(admin_catalog::post_product_media).layer(DefaultBodyLimit::max(
+                admin_catalog::MEDIA_UPLOAD_BODY_LIMIT_BYTES,
+            )),
         )
         .route(
             "/products/{id}/media/reorder",

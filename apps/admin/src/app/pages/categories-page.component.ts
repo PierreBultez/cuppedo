@@ -1,5 +1,5 @@
 import { CdkDrag, type CdkDragDrop, CdkDropList } from '@angular/cdk/drag-drop';
-import { Component, computed, effect, inject, signal } from '@angular/core';
+import { Component, computed, DOCUMENT, effect, inject, signal } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatDividerModule } from '@angular/material/divider';
@@ -14,6 +14,7 @@ import { firstValueFrom } from 'rxjs';
 import { AdminAuthService } from '../core/admin-auth.service';
 import { formatAdminApiError } from '../core/admin-error';
 import { AdminScopeService } from '../core/admin-scope.service';
+import { ConfirmActionService } from '../core/confirm-action.service';
 
 interface CategoryEditSnapshot {
   name: string;
@@ -37,6 +38,19 @@ function flattenNodes(
     }
   }
   return out;
+}
+
+/**
+ * Category under the pointer when a drag ends. Sorting is disabled on the drop list, so the drop
+ * target is the node the category was released ON (never an index whose meaning depends on the
+ * drag direction). The CDK drag preview has `pointer-events: none`, so it is never the hit.
+ */
+export function categoryIdAtPoint(
+  doc: Pick<Document, 'elementFromPoint'>,
+  point: { x: number; y: number },
+): string | null {
+  const hit = doc.elementFromPoint(point.x, point.y);
+  return hit?.closest('[data-category-id]')?.getAttribute('data-category-id') ?? null;
 }
 
 function isDescendant(
@@ -127,6 +141,7 @@ function isDescendant(
               } @else {
                 <div
                   cdkDropList
+                  cdkDropListSortingDisabled
                   [cdkDropListData]="flatCategories()"
                   (cdkDropListDropped)="onDropCategory($event)"
                   class="space-y-1"
@@ -136,6 +151,7 @@ function isDescendant(
                       <div
                         cdkDrag
                         [cdkDragData]="node"
+                        [attr.data-category-id]="node.id"
                         [cdkDragDisabled]="!node.parent_id || busy()"
                         class="my-1 flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm transition-colors"
                         [class.border-slate-900]="selectedCategoryId() === node.id"
@@ -207,7 +223,7 @@ function isDescendant(
                     id="store-root-select"
                     [disabled]="!auth.canWriteCatalogSchema() || busy()"
                     [value]="rootCategoryId() ?? ''"
-                    (change)="onSetStoreRoot($any($event.target).value)"
+                    (change)="onSetStoreRoot($any($event.target).value, $any($event.target))"
                     class="mt-1 w-full rounded border border-slate-300 bg-white px-3 py-1.5 text-sm disabled:bg-slate-100"
                   >
                     @for (cat of flatCategories(); track cat.id) {
@@ -481,6 +497,8 @@ export class CategoriesPageComponent {
   protected readonly auth = inject(AdminAuthService);
   protected readonly scopeService = inject(AdminScopeService);
   private readonly api = inject(CuppedoAPIService);
+  private readonly confirmAction = inject(ConfirmActionService);
+  private readonly document = inject(DOCUMENT);
 
   protected readonly childrenAccessor = (node: AdminCategoryTreeNodeDto) => node.children;
   protected readonly hasChild = (_: number, node: AdminCategoryTreeNodeDto) =>
@@ -587,35 +605,46 @@ export class CategoriesPageComponent {
   }
 
   protected async onDropCategory(
-    event: CdkDragDrop<AdminCategoryTreeNodeDto[]>,
+    event: Pick<CdkDragDrop<AdminCategoryTreeNodeDto[]>, 'item' | 'dropPoint'>,
   ): Promise<void> {
-    if (event.previousIndex === event.currentIndex) return;
     const dragged = event.item.data as AdminCategoryTreeNodeDto | undefined;
-    const target = event.container.data[event.currentIndex];
+    const targetId = categoryIdAtPoint(this.document, event.dropPoint);
+    const target = this.flatCategories().find((c) => c.id === targetId);
     if (!dragged || !target || !dragged.parent_id || dragged.id === target.id) {
+      return;
+    }
+    if (target.id === dragged.parent_id) {
       return;
     }
     if (isDescendant(dragged, target.id)) {
       this.errorMessage.set('Impossible de déplacer une catégorie sous un de ses descendants.');
       return;
     }
-    await this.executeMove(dragged, target.id, target.children.length);
+    await this.executeMove(dragged, target, target.children.length);
   }
 
   protected async moveSelectedCategory(): Promise<void> {
     const cat = this.selectedCategory();
-    const targetParentId = this.moveTargetParentId();
-    if (!cat || !targetParentId || targetParentId === cat.parent_id) return;
-    await this.executeMove(cat, targetParentId, 0);
+    const target = this.flatCategories().find((c) => c.id === this.moveTargetParentId());
+    if (!cat || !target || target.id === cat.parent_id) return;
+    await this.executeMove(cat, target, 0);
   }
 
   private async executeMove(
     cat: AdminCategoryTreeNodeDto,
-    newParentId: string,
+    newParent: AdminCategoryTreeNodeDto,
     newPosition: number,
   ): Promise<void> {
     const storeId = this.selectedStoreId();
     if (!storeId) return;
+    const confirmed = await this.confirmAction.confirm({
+      title: `Déplacer « ${cat.name} » sous « ${newParent.name} » ?`,
+      message:
+        "Les URL de cette catégorie et de toutes ses sous-catégories changent ; des redirections 301 sont créées depuis les anciennes adresses.",
+      confirmLabel: 'Déplacer',
+    });
+    if (!confirmed) return;
+    const newParentId = newParent.id;
     this.busy.set(true);
     this.errorMessage.set(null);
     this.statusMessage.set(null);
@@ -726,6 +755,14 @@ export class CategoriesPageComponent {
     const cat = this.selectedCategory();
     const storeId = this.selectedStoreId();
     if (!cat || !storeId) return;
+    const confirmed = await this.confirmAction.confirm({
+      title: `Supprimer la catégorie « ${cat.name} » ?`,
+      message:
+        'La catégorie, ses URL et ses redirections seront supprimées définitivement ; les produits liés en sont retirés.',
+      confirmLabel: 'Supprimer définitivement',
+      destructive: true,
+    });
+    if (!confirmed) return;
     this.busy.set(true);
     this.errorMessage.set(null);
     this.statusMessage.set(null);
@@ -742,9 +779,21 @@ export class CategoriesPageComponent {
     }
   }
 
-  protected async onSetStoreRoot(categoryId: string): Promise<void> {
+  protected async onSetStoreRoot(categoryId: string, select?: HTMLSelectElement): Promise<void> {
     const storeId = this.selectedStoreId();
     if (!storeId || !categoryId || !this.auth.canWriteCatalogSchema()) return;
+    const target = this.flatCategories().find((c) => c.id === categoryId);
+    const confirmed = await this.confirmAction.confirm({
+      title: `Faire de « ${target?.name ?? categoryId} » la racine de la boutique ?`,
+      message:
+        "Toute l'arborescence visible de la boutique et les URL de ses catégories en dépendent.",
+      confirmLabel: 'Changer la racine',
+    });
+    if (!confirmed) {
+      // Put the select back on the current root (the DOM kept the operator's choice).
+      if (select) select.value = this.rootCategoryId() ?? '';
+      return;
+    }
     this.busy.set(true);
     this.errorMessage.set(null);
     this.statusMessage.set(null);

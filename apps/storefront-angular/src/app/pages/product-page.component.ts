@@ -1,18 +1,9 @@
-import { isPlatformBrowser, isPlatformServer } from '@angular/common';
-import {
-  Component,
-  computed,
-  effect,
-  inject,
-  input,
-  PLATFORM_ID,
-  RESPONSE_INIT,
-  signal,
-} from '@angular/core';
+import { Component, computed, inject, input, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { resolveStorefrontPathResource } from '@cuppedo/sdk-angular';
 
 import { CartStateService } from '../core/cart-state.service';
+import { bindStorefrontRouteStatus } from '../core/storefront-route';
 
 @Component({
   selector: 'cup-product-page',
@@ -21,7 +12,7 @@ import { CartStateService } from '../core/cart-state.service';
     <nav aria-label="Fil d'Ariane" class="mb-6 text-sm text-stone-600">
       <a routerLink="/" class="hover:underline">Accueil</a>
       <span aria-hidden="true" class="mx-2">/</span>
-      <span class="text-stone-900">{{ resolved.value()?.product?.name ?? path() }}</span>
+      <span class="text-stone-900">{{ (resolved.hasValue() ? resolved.value()?.product?.name : null) ?? path() }}</span>
     </nav>
 
     @if (resolved.isLoading()) {
@@ -71,19 +62,42 @@ import { CartStateService } from '../core/cart-state.service';
               </p>
             }
 
-            @if (product.gpsr_manufacturer) {
-              <div class="mt-6 rounded-lg border border-stone-200 bg-stone-50 p-4 text-xs text-stone-700">
-                <p class="font-semibold text-stone-900">Sécurité produit (GPSR — Règl. UE 2023/988)</p>
-                <p class="mt-1">
-                  Fabricant : {{ $any(product.gpsr_manufacturer).name }} —
-                  {{ $any(product.gpsr_manufacturer).address }}
-                </p>
+            @if (gpsrParty(product.gpsr_manufacturer) || gpsrParty(product.gpsr_eu_responsible)) {
+              <section
+                aria-labelledby="gpsr-heading"
+                class="mt-6 rounded-lg border border-stone-200 bg-stone-50 p-4 text-xs text-stone-700"
+              >
+                <h2 id="gpsr-heading" class="font-semibold text-stone-900">
+                  Sécurité produit (GPSR — Règl. UE 2023/988)
+                </h2>
+                @if (gpsrParty(product.gpsr_manufacturer); as mfr) {
+                  <p class="mt-1" data-testid="gpsr-manufacturer">
+                    Fabricant : {{ mfr.name }} — {{ mfr.address }}
+                    @if (mfr.email) {
+                      — <a class="underline" [href]="'mailto:' + mfr.email">{{ mfr.email }}</a>
+                    }
+                    @if (mfr.url) {
+                      — <a class="underline" [href]="mfr.url" rel="noopener">{{ mfr.url }}</a>
+                    }
+                  </p>
+                }
+                @if (gpsrParty(product.gpsr_eu_responsible); as eu) {
+                  <p class="mt-1" data-testid="gpsr-eu-responsible">
+                    Personne responsable dans l'UE : {{ eu.name }} — {{ eu.address }}
+                    @if (eu.email) {
+                      — <a class="underline" [href]="'mailto:' + eu.email">{{ eu.email }}</a>
+                    }
+                    @if (eu.url) {
+                      — <a class="underline" [href]="eu.url" rel="noopener">{{ eu.url }}</a>
+                    }
+                  </p>
+                }
                 @if (product.gpsr_safety_warnings_i18n && $any(product.gpsr_safety_warnings_i18n).fr) {
                   <p class="mt-1 text-stone-600">
                     Consignes : {{ $any(product.gpsr_safety_warnings_i18n).fr }}
                   </p>
                 }
-              </div>
+              </section>
             }
           </div>
 
@@ -186,8 +200,6 @@ export class ProductPageComponent {
 
   private readonly cartState = inject(CartStateService);
   private readonly router = inject(Router);
-  private readonly platformId = inject(PLATFORM_ID);
-  private readonly responseInit = inject(RESPONSE_INIT, { optional: true });
 
   protected readonly resolveParams = computed(() => ({ path: this.path() }));
   protected readonly resolved = resolveStorefrontPathResource(this.resolveParams);
@@ -198,21 +210,35 @@ export class ProductPageComponent {
   protected readonly errorMsg = signal<string | null>(null);
 
   constructor() {
-    effect(() => {
-      const value = this.resolved.value();
-      if (value?.kind === 'redirect' && value.redirect_to) {
-        const target = `/p/${value.redirect_to.replace(/^\/+/, '')}`;
-        if (isPlatformServer(this.platformId) && this.responseInit) {
-          this.responseInit.status = value.http_status === 302 ? 302 : 301;
-          this.responseInit.headers = {
-            ...(this.responseInit.headers as Record<string, string> | undefined),
-            Location: target,
-          };
-        } else if (isPlatformBrowser(this.platformId)) {
-          void this.router.navigateByUrl(target, { replaceUrl: true });
-        }
-      }
-    });
+    // SSR 301/302 + Location (using the TARGET entity prefix), cross-type canonicalization, and
+    // real 404/503 statuses instead of soft-404 `200` pages.
+    bindStorefrontRouteStatus(this.resolved, 'product');
+  }
+
+
+  /** Typed view of a GPSR party JSON (`{ name, address, email?, url? }`), or `null`. */
+  protected gpsrParty(
+    raw: unknown,
+  ): { name: string; address: string; email: string | null; url: string | null } | null {
+    if (!raw || typeof raw !== 'object') {
+      return null;
+    }
+    const obj = raw as Record<string, unknown>;
+    const text = (key: string): string | null =>
+      typeof obj[key] === 'string' && (obj[key] as string).trim() ? (obj[key] as string).trim() : null;
+    const name = text('name');
+    const address = text('address');
+    if (!name || !address) {
+      return null;
+    }
+    const url = text('url');
+    return {
+      name,
+      address,
+      email: text('email'),
+      // Only render http(s) links (never `javascript:` or other schemes from stored JSON).
+      url: url && /^https?:\/\//i.test(url) ? url : null,
+    };
   }
 
   protected altTextFor(altI18n: unknown, fallback: string): string {

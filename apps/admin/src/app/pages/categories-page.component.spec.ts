@@ -6,10 +6,12 @@ import { provideRouter } from '@angular/router';
 
 import { AdminAuthService } from '../core/admin-auth.service';
 import { AdminScopeService } from '../core/admin-scope.service';
-import { CategoriesPageComponent } from './categories-page.component';
+import { ConfirmActionService } from '../core/confirm-action.service';
+import { CategoriesPageComponent, categoryIdAtPoint } from './categories-page.component';
 
 describe('CategoriesPageComponent', () => {
   let httpMock: HttpTestingController;
+  let confirmAnswer = true;
 
   const storeId = '0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8b10';
   const rootId = '0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8b20';
@@ -22,6 +24,7 @@ describe('CategoriesPageComponent', () => {
         provideRouter([]),
         provideHttpClient(),
         provideHttpClientTesting(),
+        { provide: ConfirmActionService, useValue: { confirm: async () => confirmAnswer } },
         {
           provide: AdminAuthService,
           useValue: {
@@ -147,5 +150,114 @@ describe('CategoriesPageComponent', () => {
       roots: [],
     });
     await fixture.whenStable();
+  });
+
+  function treeWithSiblings(): Record<string, unknown> {
+    const node = (id: string, name: string, parent: string | null, children: unknown[] = []) => ({
+      id,
+      parent_id: parent,
+      ltree_path: id,
+      depth: parent ? 1 : 0,
+      position: 0,
+      is_active: true,
+      include_in_menu: true,
+      is_store_root: parent === null,
+      name,
+      slug: name.toLowerCase(),
+      canonical_path: parent ? name.toLowerCase() : null,
+      product_count: 0,
+      children,
+    });
+    return {
+      store_id: storeId,
+      root_category_id: rootId,
+      roots: [
+        node(rootId, 'Catalogue', null, [
+          node(childId, 'Chaussures', rootId),
+          node(siblingId, 'Sacs', rootId),
+          node(thirdId, 'Bijoux', rootId),
+        ]),
+      ],
+    };
+  }
+
+  const siblingId = '0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8b22';
+  const thirdId = '0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8b23';
+
+  it('reads the drop target from the element under the pointer', () => {
+    const host = document.createElement('div');
+    host.setAttribute('data-category-id', 'cat-42');
+    const inner = document.createElement('span');
+    host.appendChild(inner);
+    const doc = { elementFromPoint: () => inner } as unknown as Document;
+    expect(categoryIdAtPoint(doc, { x: 1, y: 2 })).toBe('cat-42');
+    expect(categoryIdAtPoint({ elementFromPoint: () => null } as unknown as Document, { x: 0, y: 0 })).toBeNull();
+  });
+
+  it('moves a dragged category UNDER the category it is dropped on, in both drag directions', async () => {
+    const fixture = TestBed.createComponent(CategoriesPageComponent);
+    fixture.detectChanges();
+    httpMock.expectOne(`/api/admin/v1/categories/tree?store_id=${storeId}`).flush(treeWithSiblings());
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const component = fixture.componentInstance as unknown as {
+      onDropCategory(event: unknown): Promise<void>;
+      flatCategories(): { id: string }[];
+    };
+    const byId = (id: string) => component.flatCategories().find((c) => c.id === id)!;
+    const original = document.elementFromPoint;
+
+    for (const [dragged, target] of [
+      [thirdId, childId], // dragged upwards
+      [childId, thirdId], // dragged downwards
+    ] as const) {
+      const targetEl = (fixture.nativeElement as HTMLElement).querySelector(
+        `[data-category-id="${target}"]`,
+      )!;
+      document.elementFromPoint = () => targetEl;
+      const pending = component.onDropCategory({
+        item: { data: byId(dragged) },
+        dropPoint: { x: 10, y: 10 },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      const req = httpMock.expectOne(`/api/admin/v1/categories/${dragged}/move`);
+      expect(req.request.body).toEqual({ store_id: storeId, new_parent_id: target, new_position: 0 });
+      req.flush({});
+      await Promise.resolve();
+      httpMock
+        .expectOne(`/api/admin/v1/categories/tree?store_id=${storeId}`)
+        .flush(treeWithSiblings());
+      await pending;
+      await fixture.whenStable();
+    }
+    document.elementFromPoint = original;
+  });
+
+  it('does not move anything when the operator cancels the confirmation', async () => {
+    const fixture = TestBed.createComponent(CategoriesPageComponent);
+    fixture.detectChanges();
+    httpMock.expectOne(`/api/admin/v1/categories/tree?store_id=${storeId}`).flush(treeWithSiblings());
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    confirmAnswer = false;
+    const component = fixture.componentInstance as unknown as {
+      onDropCategory(event: unknown): Promise<void>;
+      flatCategories(): { id: string }[];
+    };
+    const targetEl = (fixture.nativeElement as HTMLElement).querySelector(
+      `[data-category-id="${childId}"]`,
+    )!;
+    const original = document.elementFromPoint;
+    document.elementFromPoint = () => targetEl;
+    await component.onDropCategory({
+      item: { data: component.flatCategories().find((c) => c.id === thirdId) },
+      dropPoint: { x: 10, y: 10 },
+    });
+    document.elementFromPoint = original;
+    confirmAnswer = true;
+    httpMock.expectNone(`/api/admin/v1/categories/${thirdId}/move`);
   });
 });

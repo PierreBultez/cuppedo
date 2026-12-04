@@ -1008,7 +1008,8 @@ pub struct CreateAdminProductPriceRequestDto {
     pub tax_included: bool,
     /// Decimal price string (e.g. `"89.90"` — never a JSON float).
     pub price: String,
-    /// RFC 3339 start timestamp (defaults to `now()` when omitted).
+    /// RFC 3339 start timestamp (defaults to `now()` when omitted). On a published product it
+    /// must not be in the past (`422 period_starts_in_past`, 5-minute clock-skew tolerance).
     #[serde(default)]
     pub valid_from: Option<String>,
     /// Optional RFC 3339 end timestamp (`null` = open-ended; `'infinity'` is forbidden).
@@ -1032,8 +1033,10 @@ pub struct CreateAdminProductPromotionRequestDto {
     pub tax_included: bool,
     /// Decimal promotional price string (e.g. `"69.90"`).
     pub promotional_price: String,
-    /// RFC 3339 start timestamp.
-    pub valid_from: String,
+    /// RFC 3339 start timestamp (defaults to `now()` when omitted). On a published product it
+    /// must not be in the past (`422 period_starts_in_past`, 5-minute clock-skew tolerance).
+    #[serde(default)]
+    pub valid_from: Option<String>,
     /// Optional RFC 3339 end timestamp (`null` = open-ended).
     #[serde(default)]
     pub valid_to: Option<String>,

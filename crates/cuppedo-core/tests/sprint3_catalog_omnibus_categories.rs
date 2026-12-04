@@ -27,6 +27,33 @@ use sqlx::PgPool;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
+/// Test fixture: publish a product "in the past" exactly like `demo install` does — the product
+/// becomes `active` and its first `price_history` row is dated `published_at`. Past price periods
+/// can only be built on a never-published draft (published products reject backdated periods).
+async fn publish_in_past(
+    pool: &PgPool,
+    product_id: Uuid,
+    channel_id: Uuid,
+    published_at: OffsetDateTime,
+    price: i64,
+) {
+    sqlx::query("UPDATE products SET status = 'active' WHERE id = $1")
+        .bind(product_id)
+        .execute(pool)
+        .await
+        .expect("activate");
+    sqlx::query(
+        "INSERT INTO price_history (product_id, channel_id, currency_code, tax_included, effective_price, recorded_at) VALUES ($1, $2, 'EUR', TRUE, $3, $4)",
+    )
+    .bind(product_id)
+    .bind(channel_id)
+    .bind(Decimal::from(price))
+    .bind(published_at)
+    .execute(pool)
+    .await
+    .expect("history");
+}
+
 fn eur() -> CurrencyCode {
     CurrencyCode::parse("EUR").expect("EUR")
 }
@@ -284,7 +311,9 @@ async fn hybrid_attributes_validation_draft_deletion_and_slug_301(pool: PgPool) 
             unit_quantity: Some(Decimal::ONE),
             is_withdrawal_excluded: false,
             withdrawal_exclusion_reason: None,
-            gpsr_manufacturer: Some(json!({"name": "Atelier", "address": "Lyon, FR"})),
+            gpsr_manufacturer: Some(
+                json!({"name": "Atelier", "address": "Lyon, FR", "email": "contact@atelier.test"}),
+            ),
             gpsr_eu_responsible: None,
             gpsr_safety_warnings_i18n: None,
             attributes: json!({ "fabric_color": "indigo" }),
@@ -316,7 +345,8 @@ async fn hybrid_attributes_validation_draft_deletion_and_slug_301(pool: PgPool) 
                 currency_code: eur(),
                 tax_included: true,
                 price: Decimal::new(9500, 2),
-                valid_from: OffsetDateTime::now_utc() - Duration::hours(1),
+                // Published product: a new period may not start in the past (Omnibus evidence guard).
+                valid_from: OffsetDateTime::now_utc(),
                 valid_to: None,
                 close_overlapping_open: false,
             }),
@@ -350,7 +380,9 @@ async fn hybrid_attributes_validation_draft_deletion_and_slug_301(pool: PgPool) 
             unit_quantity: Some(Decimal::ONE),
             is_withdrawal_excluded: false,
             withdrawal_exclusion_reason: None,
-            gpsr_manufacturer: Some(json!({"name": "Atelier", "address": "Lyon, FR"})),
+            gpsr_manufacturer: Some(
+                json!({"name": "Atelier", "address": "Lyon, FR", "email": "contact@atelier.test"}),
+            ),
             gpsr_eu_responsible: None,
             gpsr_safety_warnings_i18n: None,
             attributes: json!({ "fabric_color": "indigo" }),
@@ -382,7 +414,8 @@ async fn hybrid_attributes_validation_draft_deletion_and_slug_301(pool: PgPool) 
                 currency_code: eur(),
                 tax_included: true,
                 price: Decimal::new(9500, 2),
-                valid_from: OffsetDateTime::now_utc() - Duration::hours(1),
+                // Published product: a new period may not start in the past (Omnibus evidence guard).
+                valid_from: OffsetDateTime::now_utc(),
                 valid_to: None,
                 close_overlapping_open: false,
             }),
@@ -435,6 +468,7 @@ async fn hybrid_attributes_validation_draft_deletion_and_slug_301(pool: PgPool) 
         ResolvedStorefrontRoute::Redirect {
             http_status: 301,
             redirect_to: "veste-indigo-v2".to_owned(),
+            target_type: "product".to_owned(),
         }
     );
 
@@ -471,7 +505,7 @@ async fn omnibus_direct_db_isolated_vs_chained_and_infinity_rejected(pool: PgPoo
             sku: "SKU-OMNIBUS-1".to_owned(),
             attribute_set_id: seed.default_attribute_set_id,
             tax_class_id,
-            status: "active".to_owned(),
+            status: "draft".to_owned(),
             visibility: "catalog_search".to_owned(),
             weight_grams: Some(200),
             unit_measure: None,
@@ -604,6 +638,8 @@ async fn omnibus_direct_db_isolated_vs_chained_and_infinity_rejected(pool: PgPoo
     .await
     .expect("promo 2");
 
+    publish_in_past(&pool, prod.id, seed.channel_id, t0, 100).await;
+
     // Evaluate at t0+26d: MUST return P_ref = 80.00 EUR even without a worker tick!
     let isolated = compute_omnibus_reference(
         &pool,
@@ -629,7 +665,7 @@ async fn omnibus_direct_db_isolated_vs_chained_and_infinity_rejected(pool: PgPoo
             sku: "SKU-OMNIBUS-2".to_owned(),
             attribute_set_id: seed.default_attribute_set_id,
             tax_class_id,
-            status: "active".to_owned(),
+            status: "draft".to_owned(),
             visibility: "catalog_search".to_owned(),
             weight_grams: None,
             unit_measure: None,
@@ -711,6 +747,8 @@ async fn omnibus_direct_db_isolated_vs_chained_and_infinity_rejected(pool: PgPoo
     )
     .await
     .expect("chain step 2");
+
+    publish_in_past(&pool, prod2.id, seed.channel_id, t0, 100).await;
 
     // Evaluate at t0+46d: MUST preserve P_ref = 100.00 EUR (-30%)!
     let chained = compute_omnibus_reference(
@@ -848,6 +886,7 @@ async fn categories_500_rapid_creates_concurrent_move_cycle_safety_and_descendan
             ResolvedStorefrontRoute::Redirect {
                 http_status: 301,
                 redirect_to: "archive/mode/hauts".to_owned(),
+                target_type: "category".to_owned(),
             }
         );
 
@@ -872,6 +911,7 @@ async fn categories_500_rapid_creates_concurrent_move_cycle_safety_and_descendan
             ResolvedStorefrontRoute::Redirect {
                 http_status: 301,
                 redirect_to: "mode/archive".to_owned(),
+                target_type: "category".to_owned(),
             }
         );
     }

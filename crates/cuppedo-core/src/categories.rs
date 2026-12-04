@@ -570,6 +570,51 @@ pub async fn move_category(
         });
     }
 
+    // The destination parent must exist AND belong to this store's category tree; otherwise the
+    // subtree would silently vanish from the storefront while its old canonical aliases stayed live.
+    let parent_in_store = sqlx::query!(
+        r#"
+        SELECT
+            (rc.id IS NULL OR p.path <@ rc.path) AS "inside_store_tree!"
+        FROM categories p
+        JOIN stores s ON s.id = $2
+        LEFT JOIN categories rc ON rc.id = s.root_category_id
+        WHERE p.id = $1
+        "#,
+        input.new_parent_id,
+        input.store_id,
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db_err)?;
+    match parent_in_store {
+        None => {
+            let mut fields = BTreeMap::new();
+            fields.insert(
+                "new_parent_id".to_owned(),
+                vec!["unknown parent category or store".to_owned()],
+            );
+            return Err(CuppedoError::Validation {
+                code: "validation_failed".to_owned(),
+                message: "destination parent category (or store) does not exist".to_owned(),
+                fields,
+            });
+        }
+        Some(row) if !row.inside_store_tree => {
+            let mut fields = BTreeMap::new();
+            fields.insert(
+                "new_parent_id".to_owned(),
+                vec!["must be the store root category or one of its descendants".to_owned()],
+            );
+            return Err(CuppedoError::Validation {
+                code: "category_outside_store_tree".to_owned(),
+                message: "destination parent is not part of this store's category tree".to_owned(),
+                fields,
+            });
+        }
+        Some(_) => {}
+    }
+
     // Updating `parent_id` fires `a_lock_tree` + cycle check + recursive `path` rebase + translation parent sync!
     let updated = sqlx::query!(
         r#"

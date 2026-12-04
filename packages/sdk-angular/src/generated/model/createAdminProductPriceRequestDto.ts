@@ -18,7 +18,8 @@ export interface CreateAdminProductPriceRequestDto {
   price: string;
   tax_included?: boolean;
   /**
-     * RFC 3339 start timestamp (defaults to `now()` when omitted).
+     * RFC 3339 start timestamp (defaults to `now()` when omitted). On a published product it
+     * must not be in the past (`422 period_starts_in_past`, 5-minute clock-skew tolerance).
      * @nullable
      */
   valid_from?: string | null;

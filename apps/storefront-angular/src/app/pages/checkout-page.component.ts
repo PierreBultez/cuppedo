@@ -335,7 +335,7 @@ export class CheckoutPageComponent implements OnInit {
   private destinationSyncSeq = 0;
 
   protected readonly availableCountries = computed<readonly StorefrontCountryDto[]>(() => {
-    const loaded = this.bootstrap.value()?.countries;
+    const loaded = this.bootstrap.hasValue() ? this.bootstrap.value()?.countries : undefined;
     return loaded && loaded.length > 0 ? loaded : FALLBACK_COUNTRIES;
   });
 

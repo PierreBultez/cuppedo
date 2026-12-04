@@ -184,7 +184,7 @@ if $HAS_MEILISEARCH; then
     "MEILISEARCH_API_KEY=${DEV_SEARCH_KEY}"
   )
 else
-  warn "meilisearch binary not found in PATH — running with NoopSearchEngine (instant search disabled)."
+  warn "meilisearch binary not found in PATH — the API still targets Meilisearch at MEILISEARCH_URL: storefront search answers 503 and search.* jobs retry then dead-letter."
   warn "Install native Meilisearch CE (MIT, zero Docker): see docs/development-setup.md"
 fi
 

@@ -557,7 +557,23 @@ impl AsyncJobHandler for SearchAsyncJobHandler {
             }
             JOB_TYPE_SEARCH_DELETE_PRODUCT => {
                 let product_id = parse_product_id_payload(&job.payload, &job.job_type)?;
-                delete_product_from_search(&self.pool, self.engine.as_ref(), product_id).await
+                // State-based, never blind: retried or out-of-order delete jobs (e.g. an
+                // `archive` job retried after a later re-activation was already indexed) must
+                // not remove a product that is indexable *now*. A product that still exists is
+                // re-synchronized from its current state (upsert or delete per store); only a
+                // physically deleted product is removed unconditionally.
+                let still_exists: bool = sqlx::query_scalar!(
+                    r#"SELECT EXISTS(SELECT 1 FROM products WHERE id = $1) AS "exists!""#,
+                    product_id,
+                )
+                .fetch_one(&self.pool)
+                .await
+                .map_err(db_err)?;
+                if still_exists {
+                    sync_product_in_search(&self.pool, self.engine.as_ref(), product_id).await
+                } else {
+                    delete_product_from_search(&self.pool, self.engine.as_ref(), product_id).await
+                }
             }
             JOB_TYPE_SEARCH_SYNC_SETTINGS => {
                 let _ = sync_search_settings_all_stores(&self.pool, self.engine.as_ref()).await?;

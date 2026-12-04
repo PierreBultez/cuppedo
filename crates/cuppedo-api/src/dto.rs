@@ -239,6 +239,11 @@ pub struct ResolveRouteResponseDto {
     pub canonical_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub redirect_to: Option<String>,
+    /// For `kind = "redirect"`: entity type of the redirect target (`"product"`, `"category"`),
+    /// used by storefronts to build the target URL prefix.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(example = "product")]
+    pub redirect_target_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub product: Option<StorefrontProductDetailDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -257,6 +262,7 @@ impl From<ResolvedStorefrontRoute> for ResolveRouteResponseDto {
                 http_status,
                 canonical_path: Some(canonical_path),
                 redirect_to: None,
+                redirect_target_type: None,
                 product: Some((*product).into()),
                 category: None,
             },
@@ -269,17 +275,20 @@ impl From<ResolvedStorefrontRoute> for ResolveRouteResponseDto {
                 http_status,
                 canonical_path: Some(canonical_path),
                 redirect_to: None,
+                redirect_target_type: None,
                 product: None,
                 category: Some((*category).into()),
             },
             ResolvedStorefrontRoute::Redirect {
                 http_status,
                 redirect_to,
+                target_type,
             } => Self {
                 kind: "redirect".to_owned(),
                 http_status,
                 canonical_path: None,
                 redirect_to: Some(redirect_to),
+                redirect_target_type: Some(target_type),
                 product: None,
                 category: None,
             },

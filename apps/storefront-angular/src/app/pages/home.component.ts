@@ -8,7 +8,7 @@ import { getStorefrontBootstrapResource } from '@cuppedo/sdk-angular';
   template: `
     <section aria-labelledby="home-title">
       <h1 id="home-title" class="text-3xl font-bold tracking-tight text-stone-950">
-        {{ bootstrap.value()?.store_name ?? 'Boutique Cuppedo' }}
+        {{ (bootstrap.hasValue() ? bootstrap.value() : undefined)?.store_name ?? 'Boutique Cuppedo' }}
       </h1>
       <p class="mt-2 text-stone-600">
         Catalogue hybride, promotions Omnibus 30 jours, recherche instantanée Meilisearch CE et
@@ -25,7 +25,7 @@ import { getStorefrontBootstrapResource } from '@cuppedo/sdk-angular';
           Impossible de charger les produits. Vérifiez que le serveur API Cuppedo est démarré.
         </div>
       } @else {
-        @let products = bootstrap.value()?.featured_products ?? [];
+        @let products = (bootstrap.hasValue() ? bootstrap.value() : undefined)?.featured_products ?? [];
         @if (products.length === 0) {
           <p class="mt-8 rounded-lg border border-stone-200 bg-white p-6 text-sm text-stone-600">
             Aucun produit actif n'est encore publié. Exécutez

@@ -1,9 +1,10 @@
-import { isPlatformBrowser, isPlatformServer } from '@angular/common';
-import { Component, computed, effect, inject, PLATFORM_ID, RESPONSE_INIT } from '@angular/core';
+import { Component, computed, inject } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { resolveStorefrontPathResource } from '@cuppedo/sdk-angular';
 import { map } from 'rxjs';
+
+import { bindStorefrontRouteStatus } from '../core/storefront-route';
 
 @Component({
   selector: 'cup-category-page',
@@ -12,7 +13,7 @@ import { map } from 'rxjs';
     <nav aria-label="Fil d'Ariane" class="mb-6 text-sm text-stone-600">
       <a routerLink="/" class="hover:underline">Accueil</a>
       <span aria-hidden="true" class="mx-2">/</span>
-      <span class="text-stone-900">{{ resolved.value()?.category?.name ?? categoryPath() }}</span>
+      <span class="text-stone-900">{{ (resolved.hasValue() ? resolved.value()?.category?.name : null) ?? categoryPath() }}</span>
     </nav>
 
     @if (resolved.isLoading()) {
@@ -109,9 +110,6 @@ import { map } from 'rxjs';
 })
 export class CategoryPageComponent {
   private readonly route = inject(ActivatedRoute);
-  private readonly router = inject(Router);
-  private readonly platformId = inject(PLATFORM_ID);
-  private readonly responseInit = inject(RESPONSE_INIT, { optional: true });
 
   protected readonly categoryPath = toSignal(
     this.route.url.pipe(map((segments) => segments.map((s) => s.path).join('/'))),
@@ -122,20 +120,9 @@ export class CategoryPageComponent {
   protected readonly resolved = resolveStorefrontPathResource(this.resolveParams);
 
   constructor() {
-    effect(() => {
-      const value = this.resolved.value();
-      if (value?.kind === 'redirect' && value.redirect_to) {
-        const target = `/c/${value.redirect_to.replace(/^\/+/, '')}`;
-        if (isPlatformServer(this.platformId) && this.responseInit) {
-          this.responseInit.status = value.http_status === 302 ? 302 : 301;
-          this.responseInit.headers = {
-            ...(this.responseInit.headers as Record<string, string> | undefined),
-            Location: target,
-          };
-        } else if (isPlatformBrowser(this.platformId)) {
-          void this.router.navigateByUrl(target, { replaceUrl: true });
-        }
-      }
-    });
+    // SSR 301/302 + Location (using the TARGET entity prefix), cross-type canonicalization, and
+    // real 404/503 statuses instead of soft-404 `200` pages.
+    bindStorefrontRouteStatus(this.resolved, 'category');
   }
+
 }

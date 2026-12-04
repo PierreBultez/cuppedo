@@ -69,7 +69,7 @@ Covers the Sprint 3 engineering deliverables on branch `sprint/3-catalog-search`
      -d "$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT json_build_object('channel_id',(SELECT id FROM channels WHERE code='default'),'currency_code','EUR','price','79.00','valid_to','infinity')")" \
      "http://127.0.0.1:8090/api/admin/v1/products/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT id FROM products WHERE sku='CUP-HOODIE-001'")/prices"
    curl -s -w '\noverlap promo: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-owner.cookies -X POST -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' \
-     -d "$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT json_build_object('channel_id',(SELECT id FROM channels WHERE code='default'),'currency_code','EUR','promotional_price','69.00','valid_from',(SELECT valid_from FROM product_promotions WHERE product_id=(SELECT id FROM products WHERE sku='CUP-SHOE-002') ORDER BY valid_from DESC LIMIT 1),'valid_to',(SELECT valid_to FROM product_promotions WHERE product_id=(SELECT id FROM products WHERE sku='CUP-SHOE-002') ORDER BY valid_from DESC LIMIT 1))")" \
+     -d "$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT json_build_object('channel_id',(SELECT id FROM channels WHERE code='default'),'currency_code','EUR','promotional_price','69.00','valid_to',(SELECT to_char(upper(valid_period) AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM product_promotions WHERE product_id=(SELECT id FROM products WHERE sku='CUP-SHOE-002') ORDER BY lower(valid_period) DESC LIMIT 1))")" \
      "http://127.0.0.1:8090/api/admin/v1/products/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT id FROM products WHERE sku='CUP-SHOE-002'")/promotions"
    ```
    ✅ `'infinity'` returns `422` (`urn:cuppedo:error:invalid_valid_period`), and overlapping a dated promotion on `CUP-SHOE-002` returns `409` (`urn:cuppedo:error:promotion_overlap`).
@@ -187,5 +187,100 @@ R8. **Admin UI shows the evidence rule** (browser):
 R9. **Stop and clean up**: press `Ctrl+C` in Terminal A, then run:
    ```bash
    rm -f /tmp/cuppedo-s3-owner.cookies /tmp/cuppedo-s3-test.png
+   ```
+   ✅ All processes exit and the temporary files are removed.
+
+## Retest after fix — round 2 (full-branch review: Omnibus backdating, checkout deadlock, uploads, storefront routing, admin)
+
+Fixes covered: published products reject price/promotion periods starting in the past (`422 period_starts_in_past`, promotions default to "now"); Admin product saves use `FOR NO KEY UPDATE` (no deadlock with PlaceOrder); media uploads accept real photos up to 10 MiB (Axum's 2 MB default lifted on that route, `422 media_too_large` above); `search.delete_product` jobs are state-based; category moves reject unknown parents / parents outside the store tree (`422`); attribute definitions, options and set items still used by products cannot be removed (`409 attribute_in_use`); GPSR parties require an e-mail or URL and the storefront shows the EU responsible person; `/resolve` redirects carry `redirect_target_type`, the SSR storefront answers real `404`s and `301`s cross-type URLs to their canonical page; category pages are sorted by merchandising position; Admin: channel checkboxes reflect `is_enabled` and can be unchecked, category drag & drop targets the node under the pointer, destructive actions ask for confirmation, no `swatch` media role. The deadlock, the stale delete job and the category ordering are covered by the automated tests of step R10 (`crates/cuppedo-core/tests/sprint3_review_round2.rs`, `crates/cuppedo-api/tests/sprint3_http_review_round2.rs`, Vitest specs).
+
+R10. **Rerun the full gate** (Terminal B):
+   ```bash
+   git checkout sprint/3-catalog-search && git pull --ff-only && DATABASE_URL="postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo" ./scripts/check-all.sh
+   ```
+   ✅ Ends with `ALL DEFINITION-OF-DONE CHECKS PASSED.` (includes `sprint3_review_round2` — 9 tests, among them the PlaceOrder/Admin lock test that reproduced `deadlock detected` before the fix — `sprint3_http_review_round2` — 3 tests — and the new Vitest specs).
+
+R11. **Start a fresh stack** (Terminal A — keep open):
+   ```bash
+   npm run dev -- --fresh
+   ```
+   ✅ Same summary as step 2.
+
+R12. **Log in as `super_admin`** (Terminal B):
+   ```bash
+   curl -s -o /dev/null -w 'owner login: %{http_code}\n' -c /tmp/cuppedo-s3-owner.cookies -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' -d '{"email":"owner@cuppedo.local","password":"OwnerPassword!2026"}' http://127.0.0.1:8090/api/admin/v1/auth/login
+   ```
+   ✅ `owner login: 200`.
+
+R13. **A published product refuses a promotion and a price that "already started"** (Terminal B):
+   ```bash
+   curl -s -w '\nbackdated promo: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-owner.cookies -X POST -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' -d "$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT json_build_object('channel_id',(SELECT id FROM channels WHERE code='default'),'currency_code','EUR','promotional_price','69.00','valid_from',to_char((now()-interval '2 days') AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'))")" "http://127.0.0.1:8090/api/admin/v1/products/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT id FROM products WHERE sku='CUP-HOODIE-001'")/promotions"
+   curl -s -w '\nbackdated price: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-owner.cookies -X POST -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' -d "$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT json_build_object('channel_id',(SELECT id FROM channels WHERE code='default'),'currency_code','EUR','price','120.00','valid_from',to_char((now()-interval '40 days') AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'))")" "http://127.0.0.1:8090/api/admin/v1/products/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT id FROM products WHERE sku='CUP-HOODIE-001'")/prices"
+   ```
+   ✅ Both print a problem JSON with `"type":"urn:cuppedo:error:period_starts_in_past"`, then `backdated promo: HTTP 422` and `backdated price: HTTP 422`.
+
+R14. **A promotion without `valid_from` starts now and Omnibus uses the price customers really paid** (Terminal B):
+   ```bash
+   curl -s -o /dev/null -w 'promo starting now: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-owner.cookies -X POST -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' -d "$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT json_build_object('channel_id',(SELECT id FROM channels WHERE code='default'),'currency_code','EUR','promotional_price','79.90','valid_to',to_char((now()+interval '3 days') AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'))")" "http://127.0.0.1:8090/api/admin/v1/products/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT id FROM products WHERE sku='CUP-HOODIE-001'")/promotions"
+   curl -s 'http://127.0.0.1:4200/api/store/v1/resolve?path=hoodie-essentiel-cuppedo-noir' | python3 -c 'import sys,json; p=json.load(sys.stdin)["product"]; o=p["omnibus"]; print(p["price_display"], o["reference_price_display"], o["discount_percent"], o["show_discount_badge"])'
+   ```
+   ✅ `promo starting now: HTTP 201`, then `79.90 89.90 11 True`.
+
+R15. **Real photos above 2 MB upload; files above 10 MiB get a clean 422** (Terminal B):
+   ```bash
+   python3 -c 'import os,zlib,struct; w=h=1100; raw=b"".join(b"\x00"+os.urandom(w*3) for _ in range(h)); chunk=lambda t,d: struct.pack(">I",len(d))+t+d+struct.pack(">I",zlib.crc32(t+d)&0xffffffff); open("/tmp/cuppedo-s3-photo.png","wb").write(b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",w,h,8,2,0,0,0))+chunk(b"IDAT",zlib.compress(raw))+chunk(b"IEND",b"")); open("/tmp/cuppedo-s3-huge.bin","wb").write(b"\x00"*(12*1024*1024))'
+   curl -s -o /dev/null -w 'upload 3.6 MB photo: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-owner.cookies -X POST -H 'X-Cuppedo-Client: manual-test' -F 'file=@/tmp/cuppedo-s3-photo.png' -F 'role=gallery' "http://127.0.0.1:8090/api/admin/v1/products/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT id FROM products WHERE sku='CUP-HOODIE-001'")/media"
+   curl -s -w '\nupload 12 MB file: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-owner.cookies -X POST -H 'X-Cuppedo-Client: manual-test' -F 'file=@/tmp/cuppedo-s3-huge.bin' "http://127.0.0.1:8090/api/admin/v1/products/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT id FROM products WHERE sku='CUP-HOODIE-001'")/media"
+   ```
+   ✅ `upload 3.6 MB photo: HTTP 201`, then a problem JSON with `"type":"urn:cuppedo:error:media_too_large"` and `upload 12 MB file: HTTP 422`.
+
+R16. **GPSR requires an electronic address; the storefront shows the EU responsible person** (Terminal B):
+   ```bash
+   curl -s -w '\ngpsr without e-mail: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-owner.cookies -X PATCH -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' -d '{"gpsr_manufacturer":{"name":"Atelier Nord","address":"1 rue des Tisserands, 59000 Lille"}}' "http://127.0.0.1:8090/api/admin/v1/products/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT id FROM products WHERE sku='CUP-HOODIE-001'")"
+   curl -s 'http://127.0.0.1:4200/p/hoodie-essentiel-cuppedo-noir' | grep -o "Personne responsable dans l'UE[^<]*" | head -1
+   ```
+   ✅ Problem JSON whose `errors.gpsr_manufacturer` mentions `electronic address`, `gpsr without e-mail: HTTP 422`, then `Personne responsable dans l'UE : Atelier Cuppedo Demo SAS (UE) — 12 rue de la République, 69002 Lyon, France`.
+
+R17. **Attributes and options still used by products cannot be deleted** (Terminal B):
+   ```bash
+   curl -s -w '\ndelete used attribute: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-owner.cookies -X DELETE -H 'X-Cuppedo-Client: manual-test' "http://127.0.0.1:8090/api/admin/v1/attributes/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT id FROM attribute_definitions WHERE code='color'")"
+   curl -s -w '\ndelete used option: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-owner.cookies -X DELETE -H 'X-Cuppedo-Client: manual-test' "http://127.0.0.1:8090/api/admin/v1/attributes/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT ad.id || '/options/' || ao.id FROM attribute_options ao JOIN attribute_definitions ad ON ad.id=ao.attribute_id WHERE ad.code='color' AND ao.code='noir'")"
+   ```
+   ✅ Problem JSON `"type":"urn:cuppedo:error:attribute_in_use"` (`attribute 'color' still has values on 2 product(s)…`) with `HTTP 409`, then the same type (`option 'noir' … still selected on 1 product(s)`) with `HTTP 409`.
+
+R18. **Moving a category under an unknown parent is a 422, not a 500** (Terminal B):
+   ```bash
+   curl -s -w '\nmove under unknown parent: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-owner.cookies -X POST -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' -d "$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT json_build_object('store_id',(SELECT id FROM stores WHERE code='default_fr'),'new_parent_id','00000000-0000-7000-8000-000000000000','new_position',0)")" "http://127.0.0.1:8090/api/admin/v1/categories/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT category_id FROM category_translations WHERE slug='chaussures' LIMIT 1")/move"
+   ```
+   ✅ Problem JSON with `"errors":{"new_parent_id":["unknown parent category or store"]}` and `move under unknown parent: HTTP 422`.
+
+R19. **SSR storefront: cross-type URLs 301 to their canonical page, unknown paths are real 404s** (Terminal B):
+   ```bash
+   curl -s -I 'http://127.0.0.1:4200/p/vetements' | grep -i -E '^HTTP|^location:'
+   curl -s -I 'http://127.0.0.1:4200/c/hoodie-essentiel-cuppedo-noir' | grep -i -E '^HTTP|^location:'
+   curl -s -I 'http://127.0.0.1:4200/p/produit-inexistant' | grep -i -E '^HTTP'
+   curl -s -I 'http://127.0.0.1:4200/c/rayon-inexistant' | grep -i -E '^HTTP'
+   ```
+   ✅ `301` + `location: /c/vetements`, `301` + `location: /p/hoodie-essentiel-cuppedo-noir`, then `HTTP/1.1 404 Not Found` twice.
+
+R20. **A moved category reached through an old product-style URL lands on `/c/`** (Terminal B):
+   ```bash
+   curl -s -o /dev/null -w 'move category: HTTP %{http_code}\n' -b /tmp/cuppedo-s3-owner.cookies -X POST -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' -d "$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT json_build_object('store_id',(SELECT id FROM stores WHERE code='default_fr'),'new_parent_id',(SELECT category_id FROM category_translations WHERE slug='editions-livres' LIMIT 1),'new_position',0)")" "http://127.0.0.1:8090/api/admin/v1/categories/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT category_id FROM category_translations WHERE slug='vetements' LIMIT 1")/move"
+   curl -s 'http://127.0.0.1:4200/api/store/v1/resolve?path=vetements' | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d["kind"], d["http_status"], d["redirect_to"], d["redirect_target_type"])'
+   curl -s -I 'http://127.0.0.1:4200/p/vetements' | grep -i -E '^HTTP|^location:'
+   ```
+   ✅ `move category: HTTP 200`, `redirect 301 editions-livres/vetements category`, then `301` + `location: /c/editions-livres/vetements`.
+
+R21. **Admin back-office** (browser): open `http://127.0.0.1:8090/admin/`, log in as `owner@cuppedo.local` / `OwnerPassword!2026`.
+   - **Produits** → `CUP-HOODIE-001`, tab **Général** → card **Canaux de vente**: only the channels the product is enabled on are checked; uncheck one, **Enregistrer** — after reload it stays unchecked.
+   - Tab **Prix, Promos & Omnibus**: the promotion « Début » field is empty (placeholder `maintenant`); **Terminer maintenant** on a running period opens a confirmation dialog — **Annuler** changes nothing.
+   - Tab **Médias**: the role list offers `main`, `gallery`, `thumbnail` only.
+   - **Catégories**: drag « Chaussures » and release it ON another category (upwards or downwards): a dialog « Déplacer « Chaussures » sous « … » ? » names the category under the pointer; **Annuler** changes nothing. Changing the « Racine de la boutique » select also asks for confirmation and snaps back on **Annuler**.
+   - **Attributs**: **Supprimer** on an attribute asks for confirmation; confirming on `color` shows `attribute 'color' still has values on 2 product(s)…`.
+   ✅ Every destructive or URL-rewriting action asks first, and nothing happens on **Annuler**.
+
+R22. **Stop and clean up**: press `Ctrl+C` in Terminal A, then run:
+   ```bash
+   rm -f /tmp/cuppedo-s3-owner.cookies /tmp/cuppedo-s3-photo.png /tmp/cuppedo-s3-huge.bin
    ```
    ✅ All processes exit and the temporary files are removed.

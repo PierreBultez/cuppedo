@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT status FROM products WHERE id = $1 FOR UPDATE",
+  "query": "SELECT status FROM products WHERE id = $1 FOR NO KEY UPDATE",
   "describe": {
     "columns": [
       {
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "b0db31a7d9303044e8695adc0bc2769cc31a3d0bda196f757677768ded356dcb"
+  "hash": "b0a304a9fe03cc3e07f626f4cb3faaeb633f782ba3b46d6275c6290aaf28872c"
 }

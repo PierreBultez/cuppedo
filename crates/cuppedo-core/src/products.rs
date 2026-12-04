@@ -19,8 +19,9 @@ use crate::pricing::{
     ALLOWED_UNIT_MEASURES, CreateProductPriceInput, JOB_TYPE_SEARCH_DELETE_PRODUCT,
     JOB_TYPE_SEARCH_UPSERT_PRODUCT, OmnibusReferenceView, PriceHistoryView, ProductPriceView,
     ProductPromotionView, UnitPriceDisplay, compute_omnibus_reference, compute_unit_price,
-    enqueue_search_product_job_tx, list_product_price_history, list_product_prices,
-    list_product_promotions, snapshot_active_prices_to_history_tx,
+    enqueue_search_product_job_tx, guard_new_period_start, list_product_price_history,
+    list_product_prices, list_product_promotions, map_price_range_err,
+    snapshot_active_prices_to_history_tx, transaction_now_tx,
 };
 use crate::routing::{delete_entity_routes_tx, is_valid_slug, sync_canonical_route_alias_tx};
 
@@ -923,15 +924,58 @@ pub async fn create_admin_product(
     .await
     .map_err(db_err)?;
 
-    // Optional initial base price
+    // Optional initial base price (same validation & Omnibus period guard as `create_product_price`).
     if let Some(ref price_in) = input.initial_price {
+        let mut price_fields = BTreeMap::new();
+        if price_in.price < Decimal::ZERO {
+            price_fields.insert(
+                "initial_price.price".to_owned(),
+                vec!["must be >= 0".to_owned()],
+            );
+        }
+        if price_in.min_qty <= Decimal::ZERO {
+            price_fields.insert(
+                "initial_price.min_qty".to_owned(),
+                vec!["must be > 0".to_owned()],
+            );
+        }
+        if let Some(valid_to) = price_in.valid_to
+            && valid_to <= price_in.valid_from
+        {
+            price_fields.insert(
+                "initial_price.valid_to".to_owned(),
+                vec!["must be strictly greater than valid_from".to_owned()],
+            );
+        }
+        if !price_fields.is_empty() {
+            return Err(CuppedoError::Validation {
+                code: "validation_failed".to_owned(),
+                message: "invalid initial price".to_owned(),
+                fields: price_fields,
+            });
+        }
+        let tx_now = transaction_now_tx(&mut tx).await?;
+        let valid_from =
+            guard_new_period_start(status, price_in.valid_from, price_in.valid_to, tx_now)?;
         let minor_units: i16 = sqlx::query_scalar!(
             "SELECT minor_units FROM currencies WHERE code = $1",
             price_in.currency_code.as_str(),
         )
-        .fetch_one(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await
-        .map_err(db_err)?;
+        .map_err(db_err)?
+        .ok_or_else(|| {
+            let mut f = BTreeMap::new();
+            f.insert(
+                "initial_price.currency_code".to_owned(),
+                vec!["unknown currency".to_owned()],
+            );
+            CuppedoError::Validation {
+                code: "validation_failed".to_owned(),
+                message: "unknown currency code".to_owned(),
+                fields: f,
+            }
+        })?;
         let rounded = round_currency(price_in.price, minor_units as u32);
         sqlx::query!(
             r#"
@@ -948,12 +992,12 @@ pub async fn create_admin_product(
             price_in.currency_code.as_str(),
             price_in.tax_included,
             rounded,
-            price_in.valid_from,
+            valid_from,
             price_in.valid_to,
         )
         .execute(&mut *tx)
         .await
-        .map_err(db_err)?;
+        .map_err(map_price_range_err)?;
     }
 
     // `price_history` is ONLY populated once `status == 'active'`.
@@ -990,7 +1034,10 @@ pub async fn update_admin_product(
             attributes
         FROM products
         WHERE id = $1
-        FOR UPDATE
+        -- NO KEY UPDATE (not UPDATE): never conflicts with the `FOR KEY SHARE` lock that
+        -- PlaceOrder's `order_items` / `inventory_reservations` FKs take on `products` AFTER
+        -- locking `inventory_items` — a plain `FOR UPDATE` here deadlocks with checkout.
+        FOR NO KEY UPDATE
         "#,
         product_id,
     )
@@ -1645,6 +1692,41 @@ fn validate_gpsr_party(
             .entry(field_name.to_owned())
             .or_default()
             .push("GPSR party requires a non-empty 'address'".to_owned());
+    }
+    // Regulation (EU) 2023/988 Art. 19(a)/(b): online offers must show a postal AND an
+    // electronic address for the manufacturer and the EU responsible person.
+    let non_empty = |key: &str| {
+        obj.get(key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+    let email = non_empty("email");
+    let url = non_empty("url");
+    if email.is_none() && url.is_none() {
+        fields
+            .entry(field_name.to_owned())
+            .or_default()
+            .push(
+                "GPSR party requires an electronic address: a non-empty 'email' or 'url' (Reg. (EU) 2023/988 Art. 19)"
+                    .to_owned(),
+            );
+    }
+    if let Some(e) = email
+        && (!e.contains('@') || e.starts_with('@') || e.ends_with('@') || e.contains(' '))
+    {
+        fields
+            .entry(field_name.to_owned())
+            .or_default()
+            .push("GPSR 'email' must be a valid e-mail address".to_owned());
+    }
+    if let Some(u) = url
+        && !(u.starts_with("https://") || u.starts_with("http://"))
+    {
+        fields
+            .entry(field_name.to_owned())
+            .or_default()
+            .push("GPSR 'url' must start with http:// or https://".to_owned());
     }
 }
 

@@ -17,6 +17,12 @@ export interface ResolveRouteResponseDto {
   /** Route resolution kind: `"product"`, `"category"`, or `"redirect"`. */
   kind: string;
   product?: StorefrontProductDetailDto | null;
+  /**
+     * For `kind = "redirect"`: entity type of the redirect target (`"product"`, `"category"`),
+     * used by storefronts to build the target URL prefix.
+     * @nullable
+     */
+  redirect_target_type?: string | null;
   /** @nullable */
   redirect_to?: string | null;
 }

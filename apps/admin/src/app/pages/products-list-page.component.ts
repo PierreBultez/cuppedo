@@ -13,6 +13,7 @@ import {
 import { firstValueFrom } from 'rxjs';
 
 import { formatAdminApiError } from '../core/admin-error';
+import { ConfirmActionService } from '../core/confirm-action.service';
 
 @Component({
   selector: 'cup-admin-products-list',
@@ -209,6 +210,7 @@ import { formatAdminApiError } from '../core/admin-error';
 })
 export class ProductsListPageComponent {
   private readonly api = inject(CuppedoAPIService);
+  private readonly confirmAction = inject(ConfirmActionService);
 
   protected readonly displayedColumns = ['sku', 'name', 'status', 'price', 'stock', 'actions'];
   protected readonly searchQuery = signal('');
@@ -230,6 +232,13 @@ export class ProductsListPageComponent {
   protected readonly productsResource = listAdminProductsResource(this.queryParams);
 
   protected async archiveProduct(product: AdminProductSummaryDto): Promise<void> {
+    const confirmed = await this.confirmAction.confirm({
+      title: `Archiver « ${product.sku} » ?`,
+      message:
+        "Le produit disparaît de la boutique et de la recherche. Son historique de prix et de commandes est conservé ; il pourra être réactivé.",
+      confirmLabel: 'Archiver',
+    });
+    if (!confirmed) return;
     this.busy.set(true);
     this.errorMessage.set(null);
     this.statusMessage.set(null);
@@ -245,6 +254,14 @@ export class ProductsListPageComponent {
   }
 
   protected async deleteDraft(product: AdminProductSummaryDto): Promise<void> {
+    const confirmed = await this.confirmAction.confirm({
+      title: `Supprimer le brouillon « ${product.sku} » ?`,
+      message:
+        'Le brouillon, ses prix, son stock et ses images seront supprimés définitivement (le SKU sera libéré).',
+      confirmLabel: 'Supprimer définitivement',
+      destructive: true,
+    });
+    if (!confirmed) return;
     this.busy.set(true);
     this.errorMessage.set(null);
     this.statusMessage.set(null);

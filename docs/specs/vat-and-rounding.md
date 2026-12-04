@@ -470,6 +470,7 @@ Under **EU Directive 2019/2161 (Omnibus)** and **French Art. L112-1-1 Code de la
   - physically deletes the row when the product is `draft` or the period has not started yet (`lower(valid_period) > now()`);
   - **ends** a currently running period at `now()` (`valid_period = [lower, now())`), keeping the row as evidence;
   - rejects a fully past period with `409 urn:cuppedo:error:price_period_locked` / `promotion_period_locked`.
+- **No Backdated Periods on Published Products**: a NEW `product_prices` / `product_promotions` row on a non-`draft` product MUST NOT start in the past (`422 urn:cuppedo:error:period_starts_in_past`). A start up to 5 minutes in the past (client clock skew) is clamped to the transaction's `now()`. Otherwise an Admin could insert a higher price "since 40 days" (closing the running lower price) and fabricate a reference price customers never paid. `draft` products (never displayed) accept any dates.
 - **Scheduled Boundary Re-indexing**: creating a dated price (`min_qty = 1`, no customer group) or promotion enqueues delayed `search.upsert_product` jobs (`async_jobs.run_at`) at each future `valid_from` / `valid_to` boundary, so search documents switch to the new effective price exactly when a scheduled period starts or ends.
 
 ---

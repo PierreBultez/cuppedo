@@ -25,6 +25,63 @@ pub const JOB_TYPE_SEARCH_DELETE_PRODUCT: &str = "search.delete_product";
 /// Allowed French/EU unit-price measure codes (`docs/04-data-model.md`).
 pub const ALLOWED_UNIT_MEASURES: &[&str] = &["kg", "g", "l", "ml", "m", "piece"];
 
+/// Clock-skew tolerance for the start of a new price/promotion period on a published product.
+///
+/// A `valid_from` up to this far in the past is clamped to `now()`; anything older is rejected,
+/// because inserting a period that "already started" would rewrite the Omnibus 30-day evidence
+/// of prices customers actually saw (`docs/specs/vat-and-rounding.md §6`).
+pub const PERIOD_START_CLOCK_SKEW_TOLERANCE: time::Duration = time::Duration::minutes(5);
+
+/// Omnibus evidence guard for NEW dated periods (`product_prices` / `product_promotions`).
+///
+/// - `draft` products were never published: any dates are accepted (nothing was displayed yet).
+/// - Published (`active` / `archived`) products: a period may not start in the past. A start
+///   within [`PERIOD_START_CLOCK_SKEW_TOLERANCE`] is clamped to `now`; an older one is rejected
+///   with `422 period_starts_in_past`.
+///
+/// Returns the (possibly clamped) `valid_from`.
+pub fn guard_new_period_start(
+    product_status: &str,
+    valid_from: OffsetDateTime,
+    valid_to: Option<OffsetDateTime>,
+    now: OffsetDateTime,
+) -> Result<OffsetDateTime, CuppedoError> {
+    if product_status == "draft" {
+        return Ok(valid_from);
+    }
+    if valid_from < now - PERIOD_START_CLOCK_SKEW_TOLERANCE {
+        let mut fields = BTreeMap::new();
+        fields.insert(
+            "valid_from".to_owned(),
+            vec![
+                "must not be in the past on a published product (Omnibus price evidence cannot be rewritten)"
+                    .to_owned(),
+            ],
+        );
+        return Err(CuppedoError::Validation {
+            code: "period_starts_in_past".to_owned(),
+            message: "a new price or promotion period on a published product must start now or in the future".to_owned(),
+            fields,
+        });
+    }
+    let start = valid_from.max(now);
+    if let Some(end) = valid_to
+        && end <= start
+    {
+        let mut fields = BTreeMap::new();
+        fields.insert(
+            "valid_to".to_owned(),
+            vec!["must be strictly greater than valid_from (and in the future)".to_owned()],
+        );
+        return Err(CuppedoError::Validation {
+            code: "validation_failed".to_owned(),
+            message: "the period would end before it starts".to_owned(),
+            fields,
+        });
+    }
+    Ok(start)
+}
+
 /// Base/tier price row returned in Admin APIs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProductPriceView {
@@ -659,6 +716,16 @@ pub(crate) async fn snapshot_effective_prices_to_history_tx(
     Ok(())
 }
 
+/// The current transaction's `now()` (constant for the whole transaction in PostgreSQL).
+pub(crate) async fn transaction_now_tx(
+    tx: &mut Transaction<'_, Postgres>,
+) -> Result<OffsetDateTime, CuppedoError> {
+    sqlx::query_scalar!(r#"SELECT now() AS "now!""#)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(db_err)
+}
+
 pub(crate) async fn enqueue_search_product_job_tx(
     tx: &mut Transaction<'_, Postgres>,
     job_type: &str,
@@ -805,7 +872,7 @@ pub async fn create_product_price(
 
     let mut tx = pool.begin().await.map_err(db_err)?;
     let product_status: Option<String> = sqlx::query_scalar!(
-        "SELECT status FROM products WHERE id = $1 FOR UPDATE",
+        "SELECT status FROM products WHERE id = $1 FOR NO KEY UPDATE",
         product_id
     )
     .fetch_optional(&mut *tx)
@@ -817,6 +884,10 @@ pub async fn create_product_price(
             resource: format!("product {product_id}"),
         });
     };
+    // Use the transaction's own `now()` so a clamped start is covered by `valid_period @> now()`
+    // in the `price_history` snapshot below (the Rust clock is later than the tx start).
+    let tx_now = transaction_now_tx(&mut tx).await?;
+    let valid_from = guard_new_period_start(&status, input.valid_from, input.valid_to, tx_now)?;
 
     let minor_units: i16 = sqlx::query_scalar!(
         "SELECT minor_units FROM currencies WHERE code = $1",
@@ -858,7 +929,7 @@ pub async fn create_product_price(
             group_scope_key,
             input.currency_code.as_str(),
             input.min_qty,
-            input.valid_from,
+            valid_from,
         )
         .execute(&mut *tx)
         .await
@@ -889,14 +960,14 @@ pub async fn create_product_price(
         input.currency_code.as_str(),
         input.tax_included,
         rounded_price,
-        input.valid_from,
+        valid_from,
         input.valid_to,
     )
     .fetch_one(&mut *tx)
     .await
     .map_err(map_price_range_err)?;
 
-    let now = OffsetDateTime::now_utc();
+    let now = tx_now;
     let covers_now = inserted.valid_from <= now && inserted.valid_to.is_none_or(|end| now < end);
     if status == "active"
         && covers_now
@@ -1060,7 +1131,7 @@ async fn lock_product_status_tx(
     product_id: Uuid,
 ) -> Result<String, CuppedoError> {
     sqlx::query_scalar!(
-        "SELECT status FROM products WHERE id = $1 FOR UPDATE",
+        "SELECT status FROM products WHERE id = $1 FOR NO KEY UPDATE",
         product_id
     )
     .fetch_optional(&mut **tx)
@@ -1157,7 +1228,7 @@ pub async fn create_product_promotion(
 
     let mut tx = pool.begin().await.map_err(db_err)?;
     let product_status: Option<String> = sqlx::query_scalar!(
-        "SELECT status FROM products WHERE id = $1 FOR UPDATE",
+        "SELECT status FROM products WHERE id = $1 FOR NO KEY UPDATE",
         product_id
     )
     .fetch_optional(&mut *tx)
@@ -1169,6 +1240,10 @@ pub async fn create_product_promotion(
             resource: format!("product {product_id}"),
         });
     };
+    // Use the transaction's own `now()` so a clamped start is covered by `valid_period @> now()`
+    // in the `price_history` snapshot below (the Rust clock is later than the tx start).
+    let tx_now = transaction_now_tx(&mut tx).await?;
+    let valid_from = guard_new_period_start(&status, input.valid_from, input.valid_to, tx_now)?;
 
     let minor_units: i16 = sqlx::query_scalar!(
         "SELECT minor_units FROM currencies WHERE code = $1",
@@ -1213,14 +1288,14 @@ pub async fn create_product_promotion(
         input.currency_code.as_str(),
         input.tax_included,
         rounded_promo,
-        input.valid_from,
+        valid_from,
         input.valid_to,
     )
     .fetch_one(&mut *tx)
     .await
     .map_err(map_promo_range_err)?;
 
-    let now = OffsetDateTime::now_utc();
+    let now = tx_now;
     let covers_now = inserted.valid_from <= now && inserted.valid_to.is_none_or(|end| now < end);
     if status == "active" && covers_now && input.customer_group_id.is_none() {
         // Record the *effective* price now in force (a fake promo >= base records the base price).
@@ -1381,7 +1456,7 @@ pub async fn list_product_price_history(
         .collect()
 }
 
-fn map_price_range_err(err: sqlx::Error) -> CuppedoError {
+pub(crate) fn map_price_range_err(err: sqlx::Error) -> CuppedoError {
     if let sqlx::Error::Database(ref db_info) = err {
         let code_owned = db_info.code();
         let code = code_owned.as_deref();
@@ -1667,5 +1742,43 @@ mod tests {
         assert_eq!(up.reference_unit, "l");
         assert_eq!(up.unit_price.amount, Decimal::new(2900, 2));
         assert_eq!(up.unit_price_display, "29.00 EUR / l");
+    }
+
+    #[test]
+    fn published_product_periods_cannot_start_in_the_past() {
+        let now = day(40);
+        // Draft: any date accepted (nothing was ever displayed).
+        assert_eq!(
+            guard_new_period_start("draft", day(0), None, now).unwrap(),
+            day(0)
+        );
+        // Published: backdating beyond the clock-skew tolerance is rejected.
+        for status in ["active", "archived"] {
+            let err =
+                guard_new_period_start(status, now - Duration::days(10), None, now).unwrap_err();
+            assert!(
+                matches!(err, CuppedoError::Validation { ref code, .. } if code == "period_starts_in_past"),
+                "{status}: {err:?}"
+            );
+        }
+        // Within tolerance: clamped to now.
+        assert_eq!(
+            guard_new_period_start("active", now - Duration::minutes(2), None, now).unwrap(),
+            now
+        );
+        // Future start kept as is.
+        assert_eq!(
+            guard_new_period_start("active", now + Duration::days(1), None, now).unwrap(),
+            now + Duration::days(1)
+        );
+        // Clamping must not produce an empty/inverted period.
+        let err = guard_new_period_start(
+            "active",
+            now - Duration::minutes(2),
+            Some(now - Duration::minutes(1)),
+            now,
+        )
+        .unwrap_err();
+        assert!(matches!(err, CuppedoError::Validation { .. }));
     }
 }

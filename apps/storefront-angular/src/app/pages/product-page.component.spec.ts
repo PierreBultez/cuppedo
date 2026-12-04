@@ -1,5 +1,6 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { PLATFORM_ID, RESPONSE_INIT } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
@@ -110,5 +111,167 @@ describe('ProductPageComponent', () => {
     expect(text).toContain('79.90 EUR');
     expect(text).toContain('-25%');
     expect(text).toContain('29.80 €/L');
+  });
+
+  function baseProduct(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      id: '0193c9d1-8f5a-7a32-9b1c-4d5e6f7a8b03',
+      sku: 'CUP-TEST-001',
+      product_type: 'simple',
+      name: 'Produit test',
+      slug: 'produit-test',
+      path: 'produit-test',
+      price: { amount: '85.00', currency: 'EUR' },
+      price_display: '85.00',
+      tax_included: true,
+      tax_rate_percent: '20.00',
+      in_stock: true,
+      manage_stock: true,
+      allow_backorder: false,
+      is_withdrawal_excluded: false,
+      ...overrides,
+    };
+  }
+
+  async function renderProduct(product: Record<string, unknown>): Promise<string> {
+    const fixture = TestBed.createComponent(ProductPageComponent);
+    fixture.componentRef.setInput('path', 'produit-test');
+    fixture.detectChanges();
+    httpMock.expectOne('/api/store/v1/resolve?path=produit-test').flush({
+      kind: 'product',
+      http_status: 200,
+      canonical_path: 'produit-test',
+      product,
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    return fixture.nativeElement.textContent as string;
+  }
+
+  it('suppresses strikethrough and badge when Omnibus flags a fake discount', async () => {
+    const text = await renderProduct(
+      baseProduct({
+        omnibus: {
+          current_price: { amount: '85.00', currency: 'EUR' },
+          current_price_display: '85.00',
+          is_on_sale: true,
+          reference_price: { amount: '80.00', currency: 'EUR' },
+          reference_price_display: '80.00',
+          show_discount_badge: false,
+          discount_percent: null,
+          compliance_warning: 'Badge promotionnel masqué',
+        },
+      }),
+    );
+    expect(text).toContain('85.00 EUR');
+    expect(text).not.toContain('80.00');
+    expect(text).not.toMatch(/-\d+%/);
+    expect(text).not.toContain('Prix antérieur');
+    expect(text).not.toContain('Badge promotionnel masqué');
+  });
+
+  it('shows the GPSR manufacturer and EU responsible person with their electronic addresses', async () => {
+    const fixture = TestBed.createComponent(ProductPageComponent);
+    fixture.componentRef.setInput('path', 'produit-test');
+    fixture.detectChanges();
+    httpMock.expectOne('/api/store/v1/resolve?path=produit-test').flush({
+      kind: 'product',
+      http_status: 200,
+      canonical_path: 'produit-test',
+      product: baseProduct({
+        gpsr_manufacturer: {
+          name: 'Atelier Nord',
+          address: '1 rue des Tisserands, 59000 Lille',
+          email: 'securite@atelier-nord.test',
+        },
+        gpsr_eu_responsible: {
+          name: 'Rep UE SRL',
+          address: 'Rue Haute 1, 1000 Bruxelles',
+          url: 'javascript:alert(1)',
+        },
+      }),
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const root = fixture.nativeElement as HTMLElement;
+    const mfr = root.querySelector('[data-testid="gpsr-manufacturer"]');
+    expect(mfr?.textContent).toContain('Atelier Nord');
+    expect(mfr?.querySelector('a')?.getAttribute('href')).toBe(
+      'mailto:securite@atelier-nord.test',
+    );
+    const eu = root.querySelector('[data-testid="gpsr-eu-responsible"]');
+    expect(eu?.textContent).toContain('Rep UE SRL');
+    expect(eu?.textContent).toContain('Bruxelles');
+    // Never render a non-http(s) URL stored in GPSR JSON as a link.
+    expect(eu?.querySelector('a')).toBeNull();
+  });
+});
+
+describe('ProductPageComponent (SSR statuses)', () => {
+  let httpMock: HttpTestingController;
+  let responseInit: ResponseInit;
+
+  beforeEach(async () => {
+    responseInit = {};
+    await TestBed.configureTestingModule({
+      imports: [ProductPageComponent],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: PLATFORM_ID, useValue: 'server' },
+        { provide: RESPONSE_INIT, useValue: responseInit },
+      ],
+    }).compileComponents();
+    httpMock = TestBed.inject(HttpTestingController);
+  });
+
+  afterEach(() => {
+    httpMock.verify();
+  });
+
+  async function render(path: string, body: object, status = 200): Promise<void> {
+    const fixture = TestBed.createComponent(ProductPageComponent);
+    fixture.componentRef.setInput('path', path);
+    fixture.detectChanges();
+    httpMock
+      .expectOne(`/api/store/v1/resolve?path=${path}`)
+      .flush(body, { status, statusText: status === 200 ? 'OK' : 'Not Found' });
+    await fixture.whenStable();
+    fixture.detectChanges();
+  }
+
+  it('answers a real 404 for an unknown product path', async () => {
+    await render(
+      'inconnu',
+      { type: 'urn:cuppedo:error:not_found', title: 'Not Found', status: 404 },
+      404,
+    );
+    expect(responseInit.status).toBe(404);
+  });
+
+  it('redirects to /c/ when the old slug now points to a category', async () => {
+    await render('ancienne-rubrique', {
+      kind: 'redirect',
+      http_status: 301,
+      redirect_to: 'vetements/nouvelle-rubrique',
+      redirect_target_type: 'category',
+    });
+    expect(responseInit.status).toBe(301);
+    expect((responseInit.headers as Record<string, string>)['Location']).toBe(
+      '/c/vetements/nouvelle-rubrique',
+    );
+  });
+
+  it('sends a category path reached through /p/ to its canonical /c/ page', async () => {
+    await render('vetements', {
+      kind: 'category',
+      http_status: 200,
+      canonical_path: 'vetements',
+      category: null,
+    });
+    expect(responseInit.status).toBe(301);
+    expect((responseInit.headers as Record<string, string>)['Location']).toBe('/c/vetements');
   });
 });

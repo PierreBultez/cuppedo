@@ -57,6 +57,26 @@ use crate::catalog_dto::{
 use crate::security::AuthenticatedAdmin;
 use crate::{ApiError, AppState};
 
+/// Request body limit for `POST /products/{id}/media`: the 10 MiB image cap plus 1 MiB of
+/// multipart overhead (boundaries, `role`, `alt_*` fields).
+pub const MEDIA_UPLOAD_BODY_LIMIT_BYTES: usize = MAX_MEDIA_UPLOAD_BYTES + 1024 * 1024;
+
+fn media_too_large_err(inst: &str) -> ApiError {
+    let mut fields = BTreeMap::new();
+    fields.insert(
+        "file".to_owned(),
+        vec![format!(
+            "image exceeds maximum size of {MAX_MEDIA_UPLOAD_BYTES} bytes"
+        )],
+    );
+    ApiError::from(CuppedoError::Validation {
+        code: "media_too_large".to_owned(),
+        message: "uploaded image exceeds maximum allowed size".to_owned(),
+        fields,
+    })
+    .with_instance(inst)
+}
+
 fn ensure_can_write_catalog_schema(
     auth: &AuthenticatedAdmin,
     instance: &str,
@@ -1464,8 +1484,15 @@ pub async fn post_product_promotion(
     let inst = format!("/api/admin/v1/products/{id}/promotions");
     let promotional_price = parse_decimal_field(&body.promotional_price, "promotional_price")
         .map_err(|e| e.with_instance(&inst))?;
-    let valid_from =
-        parse_rfc3339_field(&body.valid_from, "valid_from").map_err(|e| e.with_instance(&inst))?;
+    let valid_from = match body
+        .valid_from
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => parse_rfc3339_field(raw, "valid_from").map_err(|e| e.with_instance(&inst))?,
+        None => OffsetDateTime::now_utc(),
+    };
     let valid_to = match body
         .valid_to
         .as_deref()
@@ -1571,6 +1598,9 @@ pub async fn post_product_media(
     let mut alt_i18n = serde_json::Value::Object(serde_json::Map::new());
 
     while let Some(field) = multipart.next_field().await.map_err(|err| {
+        if err.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            return media_too_large_err(&inst);
+        }
         ApiError::from(CuppedoError::Validation {
             code: "invalid_multipart".to_owned(),
             message: format!("failed to read multipart upload: {err}"),
@@ -1582,6 +1612,9 @@ pub async fn post_product_media(
         match name.as_str() {
             "file" => {
                 let bytes = field.bytes().await.map_err(|err| {
+                    if err.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                        return media_too_large_err(&inst);
+                    }
                     ApiError::from(CuppedoError::Validation {
                         code: "invalid_multipart".to_owned(),
                         message: format!("failed to read file bytes: {err}"),
@@ -1590,12 +1623,7 @@ pub async fn post_product_media(
                     .with_instance(&inst)
                 })?;
                 if bytes.len() > MAX_MEDIA_UPLOAD_BYTES {
-                    return Err(ApiError::from(CuppedoError::Validation {
-                        code: "media_too_large".to_owned(),
-                        message: "uploaded image exceeds maximum size".to_owned(),
-                        fields: BTreeMap::new(),
-                    })
-                    .with_instance(&inst));
+                    return Err(media_too_large_err(&inst));
                 }
                 file_bytes = Some(bytes.to_vec());
             }

@@ -15,6 +15,7 @@ import { firstValueFrom } from 'rxjs';
 
 import { AdminAuthService } from '../core/admin-auth.service';
 import { formatAdminApiError } from '../core/admin-error';
+import { ConfirmActionService } from '../core/confirm-action.service';
 
 const ATTRIBUTE_DATA_TYPES = [
   'text',
@@ -502,6 +503,7 @@ const ATTRIBUTE_DATA_TYPES = [
 export class AttributesPageComponent {
   protected readonly auth = inject(AdminAuthService);
   private readonly api = inject(CuppedoAPIService);
+  private readonly confirmAction = inject(ConfirmActionService);
 
   protected readonly dataTypes = ATTRIBUTE_DATA_TYPES;
   protected readonly canEditSchema = this.auth.canWriteCatalogSchema;
@@ -641,6 +643,14 @@ export class AttributesPageComponent {
 
   protected async deleteAttribute(attr: AdminAttributeDefinitionDto): Promise<void> {
     if (!this.canEditSchema()) return;
+    const confirmed = await this.confirmAction.confirm({
+      title: `Supprimer l'attribut « ${attr.code} » ?`,
+      message:
+        "L'attribut, ses options et ses liens vers les jeux d'attributs seront supprimés définitivement. Il est refusé tant qu'un produit utilise encore une valeur.",
+      confirmLabel: 'Supprimer définitivement',
+      destructive: true,
+    });
+    if (!confirmed) return;
     this.busy.set(true);
     this.errorMessage.set(null);
     try {
@@ -686,6 +696,14 @@ export class AttributesPageComponent {
 
   protected async deleteOption(attrId: string, optionId: string): Promise<void> {
     if (!this.canEditSchema()) return;
+    const confirmed = await this.confirmAction.confirm({
+      title: 'Supprimer cette option ?',
+      message:
+        "L'option sera supprimée définitivement. La suppression est refusée tant qu'un produit la sélectionne.",
+      confirmLabel: 'Supprimer définitivement',
+      destructive: true,
+    });
+    if (!confirmed) return;
     this.busy.set(true);
     this.errorMessage.set(null);
     try {
@@ -731,6 +749,13 @@ export class AttributesPageComponent {
 
   protected async deleteSet(set: AdminAttributeSetDto): Promise<void> {
     if (!this.canEditSchema()) return;
+    const confirmed = await this.confirmAction.confirm({
+      title: `Supprimer le jeu « ${set.name} » ?`,
+      message: "Le jeu d'attributs sera supprimé définitivement (refusé s'il est encore utilisé).",
+      confirmLabel: 'Supprimer définitivement',
+      destructive: true,
+    });
+    if (!confirmed) return;
     this.busy.set(true);
     this.errorMessage.set(null);
     try {

@@ -19,9 +19,11 @@ import { firstValueFrom } from 'rxjs';
 
 import { formatAdminApiError } from '../core/admin-error';
 import { AdminScopeService } from '../core/admin-scope.service';
+import { ConfirmActionService } from '../core/confirm-action.service';
 
 const UNIT_MEASURES = ['', 'kg', 'g', 'l', 'ml', 'm', 'piece'] as const;
-const MEDIA_ROLES = ['main', 'gallery', 'thumbnail', 'swatch'] as const;
+// Must match the `product_media.role` CHECK constraint (no 'swatch').
+const MEDIA_ROLES = ['main', 'gallery', 'thumbnail'] as const;
 
 interface ProductFormSnapshot {
   status: string;
@@ -668,6 +670,7 @@ function stableJson(obj: unknown): string {
                           <input
                             type="text"
                             required
+                            aria-label="Prix du nouveau tarif (EUR)"
                             placeholder="Prix (ex: 79.90)"
                             [value]="newPriceAmount()"
                             (input)="newPriceAmount.set($any($event.target).value)"
@@ -675,6 +678,7 @@ function stableJson(obj: unknown): string {
                           />
                           <input
                             type="text"
+                            aria-label="Quantité minimale du nouveau tarif"
                             placeholder="Qté min (1)"
                             [value]="newPriceMinQty()"
                             (input)="newPriceMinQty.set($any($event.target).value)"
@@ -743,6 +747,7 @@ function stableJson(obj: unknown): string {
                         <input
                           type="text"
                           required
+                          aria-label="Prix promotionnel (EUR)"
                           placeholder="Prix promo (ex: 59.90)"
                           [value]="newPromoPrice()"
                           (input)="newPromoPrice.set($any($event.target).value)"
@@ -751,12 +756,12 @@ function stableJson(obj: unknown): string {
                         <div class="grid gap-2 sm:grid-cols-2">
                           <div>
                             <label for="promo-from" class="block text-[11px] text-slate-600">
-                              Début (RFC 3339)
+                              Début (RFC 3339, vide = maintenant)
                             </label>
                             <input
                               id="promo-from"
                               type="text"
-                              required
+                              placeholder="maintenant"
                               [value]="newPromoFrom()"
                               (input)="newPromoFrom.set($any($event.target).value)"
                               class="mt-0.5 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
@@ -778,7 +783,7 @@ function stableJson(obj: unknown): string {
                         <button
                           mat-stroked-button
                           type="submit"
-                          [disabled]="busy() || !newPromoPrice().trim() || !newPromoFrom().trim()"
+                          [disabled]="busy() || !newPromoPrice().trim()"
                         >
                           Ajouter cette promotion
                         </button>
@@ -1103,6 +1108,7 @@ export class ProductEditPageComponent {
 
   private readonly api = inject(CuppedoAPIService);
   private readonly router = inject(Router);
+  private readonly confirmAction = inject(ConfirmActionService);
   protected readonly scopeService = inject(AdminScopeService);
 
   protected readonly unitMeasures = UNIT_MEASURES;
@@ -1168,7 +1174,8 @@ export class ProductEditPageComponent {
   protected readonly newPriceAmount = signal('');
   protected readonly newPriceMinQty = signal('1');
   protected readonly newPromoPrice = signal('');
-  protected readonly newPromoFrom = signal(new Date().toISOString());
+  /** Empty = the promotion starts now (server clock); a past start is refused on published products. */
+  protected readonly newPromoFrom = signal('');
   protected readonly newPromoTo = signal('');
 
   // Media upload
@@ -1322,7 +1329,10 @@ export class ProductEditPageComponent {
       ...((tr?.attributes_i18n ?? {}) as Record<string, unknown>),
     });
     this.selectedCategoryIds.set(new Set(detail.categories.map((c) => c.category_id)));
-    this.selectedChannelIds.set(new Set(detail.channels.map((c) => c.channel_id)));
+    // The API lists EVERY channel with its `is_enabled` flag: only enabled ones are checked.
+    this.selectedChannelIds.set(
+      new Set(detail.channels.filter((c) => c.is_enabled).map((c) => c.channel_id)),
+    );
 
     this.inventoryQty.set(detail.inventory.quantity);
     this.manageStock.set(detail.inventory.manage_stock);
@@ -1412,6 +1422,23 @@ export class ProductEditPageComponent {
     this.selectedCategoryIds.set(next);
   }
 
+  /**
+   * Explicit state for EVERY known channel: unchecked channels are sent with
+   * `is_enabled: false` (the API upserts the given rows and never infers removals).
+   */
+  private channelAssignments(): { channel_id: string; is_enabled: boolean }[] {
+    const selected = this.selectedChannelIds();
+    const known = new Set<string>([
+      ...this.scopeService.channels().map((c) => c.id),
+      ...(this.product()?.channels ?? []).map((c) => c.channel_id),
+      ...selected,
+    ]);
+    return Array.from(known).map((channel_id) => ({
+      channel_id,
+      is_enabled: selected.has(channel_id),
+    }));
+  }
+
   protected toggleChannel(chId: string, checked: boolean): void {
     const next = new Set(this.selectedChannelIds());
     if (checked) next.add(chId);
@@ -1475,10 +1502,7 @@ export class ProductEditPageComponent {
               ? { fr: this.gpsrWarningFr().trim() }
               : null,
             attributes: this.globalAttributes(),
-            channels: Array.from(this.selectedChannelIds()).map((channel_id) => ({
-              channel_id,
-              is_enabled: true,
-            })),
+            channels: this.channelAssignments(),
             category_ids: Array.from(this.selectedCategoryIds()),
             translations: [
               {
@@ -1600,10 +1624,7 @@ export class ProductEditPageComponent {
         patch.category_ids = Array.from(this.selectedCategoryIds());
       }
       if (cur.channelIdsJson !== snap.channelIdsJson) {
-        patch.channels = Array.from(this.selectedChannelIds()).map((channel_id) => ({
-          channel_id,
-          is_enabled: true,
-        }));
+        patch.channels = this.channelAssignments();
       }
       if (
         cur.inventoryQty !== snap.inventoryQty ||
@@ -1677,6 +1698,18 @@ export class ProductEditPageComponent {
   protected async deletePrice(priceId: string): Promise<void> {
     const prod = this.product();
     if (!prod) return;
+    const pr = prod.prices.find((p) => p.id === priceId);
+    const label = pr ? this.periodRemovalLabel(pr.valid_from, pr.valid_to) : null;
+    const confirmed = await this.confirmAction.confirm({
+      title: label === 'Terminer maintenant' ? 'Terminer ce tarif maintenant ?' : 'Supprimer ce tarif ?',
+      message:
+        label === 'Terminer maintenant'
+          ? "Le tarif s'arrête immédiatement et reste conservé comme preuve Omnibus. Cette action est irréversible."
+          : 'Le tarif sera supprimé définitivement.',
+      confirmLabel: label ?? 'Supprimer',
+      destructive: true,
+    });
+    if (!confirmed) return;
     this.busy.set(true);
     this.errorMessage.set(null);
     try {
@@ -1705,11 +1738,12 @@ export class ProductEditPageComponent {
           currency_code: 'EUR',
           tax_included: true,
           promotional_price: this.newPromoPrice().trim(),
-          valid_from: this.newPromoFrom().trim(),
+          valid_from: this.newPromoFrom().trim() || undefined,
           valid_to: this.newPromoTo().trim() || null,
         }),
       );
       this.newPromoPrice.set('');
+      this.newPromoFrom.set('');
       this.newPromoTo.set('');
       const refreshed = await firstValueFrom(this.api.getAdminProduct(prod.id));
       this.hydrateFromProduct(refreshed);
@@ -1724,6 +1758,21 @@ export class ProductEditPageComponent {
   protected async deletePromotion(promoId: string): Promise<void> {
     const prod = this.product();
     if (!prod) return;
+    const promo = prod.promotions.find((p) => p.id === promoId);
+    const label = promo ? this.periodRemovalLabel(promo.valid_from, promo.valid_to) : null;
+    const confirmed = await this.confirmAction.confirm({
+      title:
+        label === 'Terminer maintenant'
+          ? 'Terminer cette promotion maintenant ?'
+          : 'Supprimer cette promotion ?',
+      message:
+        label === 'Terminer maintenant'
+          ? "La promotion s'arrête immédiatement et reste conservée comme preuve Omnibus. Cette action est irréversible."
+          : 'La promotion sera supprimée définitivement.',
+      confirmLabel: label ?? 'Supprimer',
+      destructive: true,
+    });
+    if (!confirmed) return;
     this.busy.set(true);
     this.errorMessage.set(null);
     try {
@@ -1796,6 +1845,13 @@ export class ProductEditPageComponent {
   protected async deleteMedia(mediaId: string): Promise<void> {
     const prod = this.product();
     if (!prod) return;
+    const confirmed = await this.confirmAction.confirm({
+      title: 'Supprimer cette image ?',
+      message: "L'image et son fichier WebP seront supprimés définitivement.",
+      confirmLabel: 'Supprimer définitivement',
+      destructive: true,
+    });
+    if (!confirmed) return;
     this.busy.set(true);
     this.errorMessage.set(null);
     try {
@@ -1813,6 +1869,13 @@ export class ProductEditPageComponent {
   protected async archiveProduct(): Promise<void> {
     const prod = this.product();
     if (!prod) return;
+    const confirmed = await this.confirmAction.confirm({
+      title: `Archiver « ${prod.sku} » ?`,
+      message:
+        "Le produit disparaît de la boutique et de la recherche. Son historique de prix et de commandes est conservé ; il pourra être réactivé.",
+      confirmLabel: 'Archiver',
+    });
+    if (!confirmed) return;
     this.busy.set(true);
     this.errorMessage.set(null);
     try {
@@ -1829,6 +1892,14 @@ export class ProductEditPageComponent {
   protected async deleteDraft(): Promise<void> {
     const prod = this.product();
     if (!prod) return;
+    const confirmed = await this.confirmAction.confirm({
+      title: `Supprimer le brouillon « ${prod.sku} » ?`,
+      message:
+        'Le brouillon, ses prix, son stock et ses images seront supprimés définitivement (le SKU sera libéré).',
+      confirmLabel: 'Supprimer définitivement',
+      destructive: true,
+    });
+    if (!confirmed) return;
     this.busy.set(true);
     this.errorMessage.set(null);
     try {
