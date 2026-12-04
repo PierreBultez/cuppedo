@@ -36,6 +36,9 @@ body {
  * the white header controls (scope selector, user, logout) invisible on a white bar.
  */
 .cup-admin-toolbar {
+  height: auto !important;
+  min-height: 64px;
+  padding-block: 0.5rem;
   --mat-toolbar-container-background-color: var(--mat-sys-primary);
   --mat-toolbar-container-text-color: var(--mat-sys-on-primary);
   --mat-button-text-label-text-color: var(--mat-sys-on-primary);

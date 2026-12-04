@@ -31,6 +31,33 @@ export class AdminScopeService {
 
   readonly channels = this._channels.asReadonly();
   readonly loaded = this._loaded.asReadonly();
+  readonly allStores = computed(() => this._channels().flatMap((c) => c.stores));
+  readonly activeStore = computed(() => {
+    const scope = this.selectedScope();
+    const stores = this.allStores();
+    if (scope.scopeType === 'store' && scope.scopeId) {
+      return stores.find((s) => s.id === scope.scopeId) ?? stores[0] ?? null;
+    }
+    if (scope.scopeType === 'channel' && scope.scopeId) {
+      const ch = this._channels().find((c) => c.id === scope.scopeId);
+      if (ch && ch.stores.length > 0) {
+        return ch.stores.find((s) => s.is_default) ?? ch.stores[0] ?? null;
+      }
+    }
+    return stores.find((s) => s.is_default) ?? stores[0] ?? null;
+  });
+  readonly activeChannel = computed(() => {
+    const scope = this.selectedScope();
+    const channels = this._channels();
+    if (scope.scopeType === 'channel' && scope.scopeId) {
+      return channels.find((c) => c.id === scope.scopeId) ?? channels[0] ?? null;
+    }
+    const store = this.activeStore();
+    if (store) {
+      return channels.find((c) => c.id === store.channel_id) ?? channels[0] ?? null;
+    }
+    return channels[0] ?? null;
+  });
 
   readonly options = computed<readonly SelectedAdminScope[]>(() => {
     const items: SelectedAdminScope[] = [GLOBAL_SCOPE];

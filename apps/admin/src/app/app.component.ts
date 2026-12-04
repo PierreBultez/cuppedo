@@ -21,8 +21,11 @@ import { AdminScopeService } from './core/admin-scope.service';
           Cuppedo Admin
         </a>
         @if (auth.isAuthenticated()) {
-          <nav aria-label="Navigation administration" class="flex items-center gap-1">
+          <nav aria-label="Navigation administration" class="flex flex-wrap items-center gap-1">
             <a mat-button routerLink="/orders" routerLinkActive="bg-white/15">Commandes</a>
+            <a mat-button routerLink="/products" routerLinkActive="bg-white/15">Produits</a>
+            <a mat-button routerLink="/categories" routerLinkActive="bg-white/15">Catégories</a>
+            <a mat-button routerLink="/attributes" routerLinkActive="bg-white/15">Attributs</a>
             <a mat-button routerLink="/settings" routerLinkActive="bg-white/15">Paramètres</a>
             @for (ext of customNavRoutes(); track ext.id) {
               <a mat-button [routerLink]="ext.path" routerLinkActive="bg-white/15">
