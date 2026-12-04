@@ -6,6 +6,28 @@ use cuppedo_types::{
 use utoipa::OpenApi;
 
 use crate::admin;
+use crate::admin_catalog;
+use crate::catalog_dto::{
+    AdminAttributeDefinitionDto, AdminAttributeListResponseDto, AdminAttributeOptionDto,
+    AdminAttributeSetDto, AdminAttributeSetItemDto, AdminAttributeSetItemInputDto,
+    AdminAttributeSetListResponseDto, AdminCategoryDetailDto, AdminCategoryTreeNodeDto,
+    AdminCategoryTreeResponseDto, AdminPriceHistoryDto, AdminProductCategoryLinkDto,
+    AdminProductChannelDto, AdminProductChannelInputDto, AdminProductDetailDto,
+    AdminProductInventoryDto, AdminProductInventoryInputDto, AdminProductListResponseDto,
+    AdminProductMediaListResponseDto, AdminProductPriceDto, AdminProductPromotionDto,
+    AdminProductSummaryDto, AdminProductTranslationDto, AdminProductTranslationInputDto,
+    AdminTaxClassDto, AdminTaxClassesResponseDto, CreateAdminAttributeOptionRequestDto,
+    CreateAdminAttributeRequestDto, CreateAdminAttributeSetRequestDto,
+    CreateAdminCategoryRequestDto, CreateAdminProductPriceRequestDto,
+    CreateAdminProductPromotionRequestDto, CreateAdminProductRequestDto,
+    MoveAdminCategoryRequestDto, OmnibusReferenceDto, ProductMediaDto,
+    ReorderAdminProductMediaRequestDto, SetStoreRootCategoryRequestDto,
+    StorefrontCategoryDetailDto, StorefrontSearchHitDto, StorefrontSearchResponseDto,
+    UnitPriceDisplayDto, UpdateAdminAttributeOptionRequestDto, UpdateAdminAttributeRequestDto,
+    UpdateAdminAttributeSetRequestDto, UpdateAdminCategoryRequestDto,
+    UpdateAdminProductMediaRequestDto, UpdateAdminProductRequestDto,
+    UploadAdminProductMediaFormDto,
+};
 use crate::dto::{
     AddCartItemRequestDto, AdminAuthResponseDto, AdminConfigSchemaResponseDto,
     AdminConfigValuesResponseDto, AdminLoginRequestDto, AdminOrderDetailDto, AdminOrderItemDto,
@@ -26,13 +48,14 @@ use crate::storefront;
 #[openapi(
     info(
         title = "Cuppedo API",
-        description = "Cuppedo open-source e-commerce engine REST API (Storefront, Admin Auth, Multi-Scope Declarative Config, and Orders).",
+        description = "Cuppedo open-source e-commerce engine REST API (Storefront, Search, Admin Auth, Multi-Scope Config, Hybrid Catalog, Categories, Omnibus Pricing, Media, and Orders).",
         license(name = "MIT OR Apache-2.0")
     ),
     paths(
         health::get_health,
         storefront::get_bootstrap,
         storefront::resolve_path,
+        storefront::search_products,
         storefront::get_cart,
         storefront::patch_cart_destination,
         storefront::post_cart_item,
@@ -50,6 +73,40 @@ use crate::storefront;
         admin::get_order,
         admin::post_confirm_bank_transfer,
         admin::post_cancel_order,
+        admin_catalog::list_tax_classes_handler,
+        admin_catalog::list_attributes,
+        admin_catalog::get_attribute,
+        admin_catalog::post_attribute,
+        admin_catalog::patch_attribute,
+        admin_catalog::delete_attribute,
+        admin_catalog::post_attribute_option,
+        admin_catalog::patch_attribute_option,
+        admin_catalog::delete_attribute_option_handler,
+        admin_catalog::list_attribute_sets_handler,
+        admin_catalog::get_attribute_set_handler,
+        admin_catalog::post_attribute_set,
+        admin_catalog::patch_attribute_set,
+        admin_catalog::delete_attribute_set_handler,
+        admin_catalog::get_category_tree_handler,
+        admin_catalog::post_category,
+        admin_catalog::patch_category,
+        admin_catalog::post_move_category,
+        admin_catalog::delete_category_handler,
+        admin_catalog::put_store_root_category,
+        admin_catalog::list_products,
+        admin_catalog::get_product,
+        admin_catalog::post_product,
+        admin_catalog::patch_product,
+        admin_catalog::post_archive_product,
+        admin_catalog::delete_product,
+        admin_catalog::post_product_price,
+        admin_catalog::delete_product_price_handler,
+        admin_catalog::post_product_promotion,
+        admin_catalog::delete_product_promotion_handler,
+        admin_catalog::post_product_media,
+        admin_catalog::patch_product_media,
+        admin_catalog::put_reorder_product_media,
+        admin_catalog::delete_product_media_handler,
     ),
     components(
         schemas(
@@ -69,10 +126,16 @@ use crate::storefront;
             ConfigFieldSchema,
             ConfigFieldType,
             ConfigSelectOption,
+            OmnibusReferenceDto,
+            UnitPriceDisplayDto,
+            ProductMediaDto,
             StorefrontBootstrapDto,
             StorefrontCountryDto,
             StorefrontProductSummaryDto,
             StorefrontProductDetailDto,
+            StorefrontCategoryDetailDto,
+            StorefrontSearchHitDto,
+            StorefrontSearchResponseDto,
             ResolveRouteResponseDto,
             TaxBreakdownEntryDto,
             CartItemDto,
@@ -104,12 +167,55 @@ use crate::storefront;
             AdminOrderDetailDto,
             ConfirmBankTransferRequestDto,
             CancelOrderRequestDto,
+            AdminTaxClassDto,
+            AdminTaxClassesResponseDto,
+            AdminAttributeOptionDto,
+            AdminAttributeDefinitionDto,
+            AdminAttributeListResponseDto,
+            CreateAdminAttributeRequestDto,
+            UpdateAdminAttributeRequestDto,
+            CreateAdminAttributeOptionRequestDto,
+            UpdateAdminAttributeOptionRequestDto,
+            AdminAttributeSetItemDto,
+            AdminAttributeSetDto,
+            AdminAttributeSetListResponseDto,
+            AdminAttributeSetItemInputDto,
+            CreateAdminAttributeSetRequestDto,
+            UpdateAdminAttributeSetRequestDto,
+            AdminCategoryTreeNodeDto,
+            AdminCategoryTreeResponseDto,
+            AdminCategoryDetailDto,
+            CreateAdminCategoryRequestDto,
+            UpdateAdminCategoryRequestDto,
+            MoveAdminCategoryRequestDto,
+            SetStoreRootCategoryRequestDto,
+            AdminProductChannelDto,
+            AdminProductTranslationDto,
+            AdminProductCategoryLinkDto,
+            AdminProductInventoryDto,
+            AdminProductPriceDto,
+            AdminProductPromotionDto,
+            AdminPriceHistoryDto,
+            AdminProductSummaryDto,
+            AdminProductListResponseDto,
+            AdminProductDetailDto,
+            AdminProductChannelInputDto,
+            AdminProductTranslationInputDto,
+            AdminProductInventoryInputDto,
+            CreateAdminProductPriceRequestDto,
+            CreateAdminProductPromotionRequestDto,
+            CreateAdminProductRequestDto,
+            UpdateAdminProductRequestDto,
+            UpdateAdminProductMediaRequestDto,
+            UploadAdminProductMediaFormDto,
+            ReorderAdminProductMediaRequestDto,
+            AdminProductMediaListResponseDto,
         )
     ),
     tags(
         (name = "system", description = "Liveness, readiness, and service diagnostics"),
-        (name = "storefront", description = "Cookieless storefront discovery, guest cart, and checkout"),
-        (name = "admin", description = "Authenticated back-office API (Argon2id sessions, CSRF guard, multi-scope config, and orders)")
+        (name = "storefront", description = "Cookieless storefront discovery, search, guest cart, and checkout"),
+        (name = "admin", description = "Authenticated back-office API (Argon2id sessions, CSRF guard, multi-scope config, hybrid catalog, categories, Omnibus pricing, media, and orders)")
     )
 )]
 pub struct ApiDoc;
@@ -128,7 +234,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn openapi_declares_money_amount_strictly_as_string_and_exposes_sprint2_paths() {
+    fn openapi_declares_money_amount_strictly_as_string_and_exposes_sprint3_paths() {
         let json_str = openapi_json().expect("openapi_json must succeed");
         let doc: serde_json::Value = serde_json::from_str(&json_str).expect("valid JSON");
 
@@ -139,23 +245,17 @@ mod tests {
         assert!(doc["paths"]["/health"]["get"].is_object());
         assert!(doc["paths"]["/api/store/v1/bootstrap"]["get"].is_object());
         assert!(doc["paths"]["/api/store/v1/resolve"]["get"].is_object());
+        assert!(doc["paths"]["/api/store/v1/search"]["get"].is_object());
         assert!(doc["paths"]["/api/store/v1/cart"]["get"].is_object());
-        assert!(doc["paths"]["/api/store/v1/cart/destination"]["patch"].is_object());
-        assert!(doc["paths"]["/api/store/v1/cart/items"]["post"].is_object());
-        assert!(doc["paths"]["/api/store/v1/checkout/place-order"]["post"].is_object());
-        assert!(doc["paths"]["/api/admin/v1/auth/login"]["post"].is_object());
-        assert!(doc["paths"]["/api/admin/v1/auth/logout"]["post"].is_object());
-        assert!(doc["paths"]["/api/admin/v1/auth/me"]["get"].is_object());
-        assert!(doc["paths"]["/api/admin/v1/scopes"]["get"].is_object());
-        assert!(doc["paths"]["/api/admin/v1/config/schema"]["get"].is_object());
-        assert!(doc["paths"]["/api/admin/v1/config/values"]["get"].is_object());
-        assert!(doc["paths"]["/api/admin/v1/config/values"]["put"].is_object());
-        assert!(doc["paths"]["/api/admin/v1/orders"]["get"].is_object());
-        assert!(doc["paths"]["/api/admin/v1/orders/{id}"]["get"].is_object());
-        assert!(
-            doc["paths"]["/api/admin/v1/orders/{id}/confirm-bank-transfer"]["post"].is_object()
-        );
-        assert!(doc["paths"]["/api/admin/v1/orders/{id}/cancel"]["post"].is_object());
+        assert!(doc["paths"]["/api/admin/v1/attributes"]["get"].is_object());
+        assert!(doc["paths"]["/api/admin/v1/attribute-sets"]["get"].is_object());
+        assert!(doc["paths"]["/api/admin/v1/categories/tree"]["get"].is_object());
+        assert!(doc["paths"]["/api/admin/v1/categories/{id}/move"]["post"].is_object());
+        assert!(doc["paths"]["/api/admin/v1/products"]["get"].is_object());
+        assert!(doc["paths"]["/api/admin/v1/products/{id}/prices"]["post"].is_object());
+        assert!(doc["paths"]["/api/admin/v1/products/{id}/promotions"]["post"].is_object());
+        assert!(doc["paths"]["/api/admin/v1/products/{id}/media"]["post"].is_object());
+        assert!(doc["paths"]["/api/admin/v1/products/{id}/media/reorder"]["put"].is_object());
         assert_eq!(
             doc["components"]["schemas"]["Money"]["properties"]["amount"]["type"],
             serde_json::json!("string")

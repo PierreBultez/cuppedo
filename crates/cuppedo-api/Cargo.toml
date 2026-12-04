@@ -28,4 +28,5 @@ uuid.workspace = true
 [dev-dependencies]
 cuppedo-payment-bank-transfer.workspace = true
 cuppedo-search-meilisearch.workspace = true
+image.workspace = true
 tokio.workspace = true

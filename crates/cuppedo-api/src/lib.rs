@@ -4,9 +4,12 @@
 //! trusted-proxy rate limiting, static `/admin` SPA serving, and `utoipa` 6 OpenAPI contract.
 
 pub mod admin;
+pub mod admin_catalog;
+pub mod catalog_dto;
 pub mod dto;
 pub mod error;
 pub mod health;
+pub mod media_static;
 pub mod openapi;
 pub mod security;
 pub mod static_admin;
@@ -21,7 +24,7 @@ use axum::body::Body;
 use axum::http::{HeaderName, Request};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{get, patch, post};
+use axum::routing::{delete, get, patch, post, put};
 use cuppedo_core::{ConfigService, DEFAULT_ADMIN_SESSION_TTL_HOURS, MasterKey};
 use cuppedo_ext::{CuppedoBuilder, CuppedoRegistry, PaymentProvider};
 use sqlx::PgPool;
@@ -200,6 +203,7 @@ fn storefront_routes(state: &AppState) -> Router<AppState> {
     Router::new()
         .route("/bootstrap", get(storefront::get_bootstrap))
         .route("/resolve", get(storefront::resolve_path))
+        .route("/search", get(storefront::search_products))
         .route("/cart", get(storefront::get_cart))
         .route(
             "/cart/destination",
@@ -242,6 +246,97 @@ fn admin_routes(state: &AppState) -> Router<AppState> {
             post(admin::post_confirm_bank_transfer),
         )
         .route("/orders/{id}/cancel", post(admin::post_cancel_order))
+        // Sprint 3 — Hybrid Catalog, Pricing/Omnibus, Categories (`ltree`) & Media
+        .route("/tax-classes", get(admin_catalog::list_tax_classes_handler))
+        .route(
+            "/attributes",
+            get(admin_catalog::list_attributes).post(admin_catalog::post_attribute),
+        )
+        .route(
+            "/attributes/{id}",
+            get(admin_catalog::get_attribute)
+                .patch(admin_catalog::patch_attribute)
+                .delete(admin_catalog::delete_attribute),
+        )
+        .route(
+            "/attributes/{id}/options",
+            post(admin_catalog::post_attribute_option),
+        )
+        .route(
+            "/attributes/{id}/options/{option_id}",
+            patch(admin_catalog::patch_attribute_option)
+                .delete(admin_catalog::delete_attribute_option_handler),
+        )
+        .route(
+            "/attribute-sets",
+            get(admin_catalog::list_attribute_sets_handler).post(admin_catalog::post_attribute_set),
+        )
+        .route(
+            "/attribute-sets/{id}",
+            get(admin_catalog::get_attribute_set_handler)
+                .patch(admin_catalog::patch_attribute_set)
+                .delete(admin_catalog::delete_attribute_set_handler),
+        )
+        .route(
+            "/categories/tree",
+            get(admin_catalog::get_category_tree_handler),
+        )
+        .route("/categories", post(admin_catalog::post_category))
+        .route(
+            "/categories/{id}",
+            patch(admin_catalog::patch_category).delete(admin_catalog::delete_category_handler),
+        )
+        .route(
+            "/categories/{id}/move",
+            post(admin_catalog::post_move_category),
+        )
+        .route(
+            "/stores/{store_id}/root-category",
+            put(admin_catalog::put_store_root_category),
+        )
+        .route(
+            "/products",
+            get(admin_catalog::list_products).post(admin_catalog::post_product),
+        )
+        .route(
+            "/products/{id}",
+            get(admin_catalog::get_product)
+                .patch(admin_catalog::patch_product)
+                .delete(admin_catalog::delete_product),
+        )
+        .route(
+            "/products/{id}/archive",
+            post(admin_catalog::post_archive_product),
+        )
+        .route(
+            "/products/{id}/prices",
+            post(admin_catalog::post_product_price),
+        )
+        .route(
+            "/products/{id}/prices/{price_id}",
+            delete(admin_catalog::delete_product_price_handler),
+        )
+        .route(
+            "/products/{id}/promotions",
+            post(admin_catalog::post_product_promotion),
+        )
+        .route(
+            "/products/{id}/promotions/{promotion_id}",
+            delete(admin_catalog::delete_product_promotion_handler),
+        )
+        .route(
+            "/products/{id}/media",
+            post(admin_catalog::post_product_media),
+        )
+        .route(
+            "/products/{id}/media/reorder",
+            put(admin_catalog::put_reorder_product_media),
+        )
+        .route(
+            "/products/{id}/media/{media_id}",
+            patch(admin_catalog::patch_product_media)
+                .delete(admin_catalog::delete_product_media_handler),
+        )
         .route_layer(middleware::from_fn(security::require_admin_csrf_header))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
@@ -249,7 +344,7 @@ fn admin_routes(state: &AppState) -> Router<AppState> {
         ))
 }
 
-/// Build the unified Cuppedo HTTP router (`/health`, `/api/store/v1/*`, authenticated `/api/admin/v1/*`,
+/// Build the unified Cuppedo HTTP router (`/health`, `/media/*`, `/api/store/v1/*`, authenticated `/api/admin/v1/*`,
 /// optional [`ApiModuleExtension`] sub-routers, and optional static `/admin` SPA serving).
 pub fn build_app_router(
     state: AppState,
@@ -258,6 +353,7 @@ pub fn build_app_router(
 ) -> Router {
     let mut router = Router::new()
         .route("/health", get(health::get_health))
+        .route("/media/{*key}", get(media_static::get_media_blob))
         .nest("/api/store/v1", storefront_routes(&state))
         .nest("/api/admin/v1", admin_routes(&state));
 
@@ -285,6 +381,7 @@ pub fn build_storefront_router_with_extensions(
 ) -> Router {
     let mut router = Router::new()
         .route("/health", get(health::get_health))
+        .route("/media/{*key}", get(media_static::get_media_blob))
         .nest("/api/store/v1", storefront_routes(&state))
         .fallback(error::not_found_fallback);
 

@@ -14,14 +14,16 @@ use axum::response::{IntoResponse, Response};
 use cuppedo_core::{
     PlaceOrderInput, add_cart_item_with_hooks, get_guest_cart_with_hooks, get_storefront_bootstrap,
     place_order_with_hooks, remove_cart_item_with_hooks, resolve_storefront_path,
-    update_cart_destination_with_hooks, update_cart_item_with_hooks,
+    search_storefront_products, update_cart_destination_with_hooks, update_cart_item_with_hooks,
 };
+use cuppedo_ext::{NoopSearchEngine, SearchEngine};
 use cuppedo_types::{CuppedoError, ProblemDetails};
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use utoipa::IntoParams;
 use uuid::Uuid;
 
+use crate::catalog_dto::StorefrontSearchResponseDto;
 use crate::dto::{
     AddCartItemRequestDto, CartResponseDto, PlaceOrderRequestDto, PlaceOrderResponseDto,
     ResolveRouteResponseDto, StorefrontBootstrapDto, UpdateCartDestinationRequestDto,
@@ -44,6 +46,19 @@ pub struct ResolveQuery {
     pub path: String,
     /// Optional store code override.
     pub store: Option<String>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+pub struct SearchProductsQuery {
+    /// Free-text search query (typo-tolerant via Meilisearch CE).
+    #[serde(default)]
+    pub q: String,
+    /// Optional store code override.
+    pub store: Option<String>,
+    /// Maximum hits to return (1..=50, default 10).
+    pub limit: Option<usize>,
+    /// Pagination offset (default 0).
+    pub offset: Option<usize>,
 }
 
 fn extract_cart_token(headers: &HeaderMap) -> Option<&str> {
@@ -138,6 +153,51 @@ pub async fn resolve_path(
         .map_err(|err| ApiError::from(err).with_instance("/api/store/v1/resolve"))?;
     let dto = ResolveRouteResponseDto::from(resolved);
     Ok(public_cacheable_json(dto))
+}
+
+/// Cookieless storefront product search powered by Meilisearch Community Edition (`cuppedo-search-meilisearch`).
+#[utoipa::path(
+    get,
+    path = "/api/store/v1/search",
+    operation_id = "searchStorefrontProducts",
+    tag = "storefront",
+    params(SearchProductsQuery),
+    responses(
+        (status = 200, description = "Matching storefront products", body = StorefrontSearchResponseDto),
+        (status = 503, description = "Search engine unavailable", body = ProblemDetails, content_type = "application/problem+json"),
+    )
+)]
+pub async fn search_products(
+    State(state): State<AppState>,
+    Query(query): Query<SearchProductsQuery>,
+) -> Result<Response, ApiError> {
+    let limit = query.limit.unwrap_or(10);
+    let offset = query.offset.unwrap_or(0);
+    let engine_opt = state.registry.search_engine();
+    let noop = NoopSearchEngine;
+    let engine: &dyn SearchEngine = match engine_opt.as_deref() {
+        Some(e) => e,
+        None => &noop,
+    };
+
+    let results = search_storefront_products(
+        &state.db,
+        engine,
+        query.store.as_deref(),
+        &query.q,
+        limit,
+        offset,
+    )
+    .await
+    .map_err(|err| ApiError::from(err).with_instance("/api/store/v1/search"))?;
+
+    let dto = StorefrontSearchResponseDto::from_results(query.q, results);
+    let mut resp = (StatusCode::OK, Json(dto)).into_response();
+    resp.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=15"),
+    );
+    Ok(resp)
 }
 
 /// Retrieve the current guest cart with full EN 16931 recalculated totals.
