@@ -110,20 +110,34 @@ Expected: `200`, `x-frame-options: DENY`, `content-security-policy: frame-ancest
 
 ### S4 — Settings renderer, scope inheritance & demo safety (browser)
 
+The active scope is chosen in the **top-right of the blue header bar**: a small drop-down next to
+your name, showing `Global (tous canaux & boutiques)` by default. It lists the global scope, each
+channel (`Canal · <name> (<code>)`) and its stores (`↳ Boutique · …`).
+
 1. Admin → **Paramètres**, scope **Global**: the Bank Transfer section shows source `default`
    values mirroring the startup config — title `Virement bancaire (Démo)` and instructions starting
-   with `MODE DÉMONSTRATION`.
-2. Switch scope to the **default channel**, set *Customer Instructions* to
-   `TEST canal FR — indiquez la référence de commande.` and save → the field's source badge switches
-   to `channel`; Terminal A logs `admin configuration updated` with the field name only (never the value).
-3. Meilisearch section: type an API key in the secret field and save → badge `Secret configuré`,
-   the field stays empty (never echoed back). Check it is encrypted at rest:
+   with `MODE DÉMONSTRATION`. **Do not save on this scope yet** (see the known limitation below).
+2. In the header drop-down, select `Canal · … (default)`. The Bank Transfer fields now show
+   `Hérité de Global` or `Valeur par défaut` badges and a **« Hériter du parent »** checkbox (checked). For *Customer
+   Instructions*: uncheck « Hériter du parent », replace the text with
+   `TEST canal FR — indiquez la référence de commande.` and click **Enregistrer les paramètres (channel)** → the field's
+   source badge becomes `Surchargé (Canal)`; Terminal A logs `admin configuration updated`
+   with the field name only (never the value). The Meilisearch section is read-only here (global-only).
+3. Switch the drop-down back to **Global**. Meilisearch section: type an API key in the secret field
+   and save → badge `Secret configuré`, the field stays empty (never echoed back). Check it is
+   encrypted at rest:
 
 ```bash
-psql "$MIG_URL" -c "SELECT module_id, path, is_secret, value_json, length(encrypted_value) FROM config_values ORDER BY module_id, path"
+psql "$MIG_URL" -c "SELECT scope_type, module_id, path, is_secret, value_json, length(encrypted_value) FROM config_values ORDER BY scope_type, module_id, path"
 ```
 
-Expected: the secret row has `is_secret = t`, `value_json` empty and a binary length > 28.
+Expected: the secret row has `is_secret = t`, `value_json` empty and a binary length > 28; one
+`channel` row for `bank_transfer / instructions_i18n`.
+
+> **Known limitation (Sprint 2)**: saving on the Global scope currently persists **every** displayed
+> non-secret field as an explicit `global` row, including untouched defaults (you will see the
+> Bank Transfer demo values listed above). Tracked as a fix; S6 is unaffected because the channel
+> override wins.
 
 ### S5 — Operator is read-only on configuration
 
@@ -133,8 +147,9 @@ curl -s -b $OPS_JAR -X PUT -H 'Content-Type: application/json' -H 'X-Cuppedo-Cli
 ```
 
 Expected: `200`, then `403` with `urn:cuppedo:error:insufficient_role`. In the browser (private
-window), log in as `ops@cuppedo.local` → **Paramètres** shows "Lecture seule" and the save button
-is disabled; orders remain fully usable.
+window), log in as `ops@cuppedo.local` → **Paramètres** shows the "Lecture seule : votre rôle (operator)…" note and the
+save button is disabled; orders remain fully usable. *Known UX gap: the inputs themselves are still
+editable (nothing can be saved) — tracked as a fix.*
 
 ### S6 — Checkout uses the live channel config, admin confirmation is audited (browser)
 
@@ -183,7 +198,8 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Forwarded-For: 203.0.113.77' http
 curl -s -o /dev/null -w '%{http_code}\n' --interface 127.0.0.2 http://127.0.0.1:4200/api/store/v1/cart
 ```
 
-Expected: `300 200` + `5 429`; the forged `X-Forwarded-For` is still `429` (no spoofing); a
+Expected: about `300 200` then `429` (a few fewer `200` if the storefront was used during the
+last minute, e.g. `298 200` + `7 429`); the forged `X-Forwarded-For` is still `429` (no spoofing); a
 different client IP (`127.0.0.2`) gets `200` (shoppers no longer share one bucket).
 
 ## Retest after fix (`045d06c` — PR #7 review findings)
@@ -200,9 +216,10 @@ different client IP (`127.0.0.2`) gets `200` (shoppers no longer share one bucke
 
 ## 4. Cleanup
 
-Stop terminals A and B (`Ctrl+C`; the worker drains cleanly), then:
+Stop terminals A and B (`Ctrl+C`; the worker drains cleanly), then (explicit URL on purpose:
+`$PG_MIGRATOR` is gone in a new shell and `.env` URLs may still hold placeholders):
 
 ```bash
-psql "$PG_MIGRATOR/cuppedo" -c 'DROP DATABASE IF EXISTS cuppedo_manual'
+psql "postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo" -c 'DROP DATABASE IF EXISTS cuppedo_manual'
 rm -f /tmp/cuppedo-owner.cookies /tmp/cuppedo-ops.cookies
 ```
