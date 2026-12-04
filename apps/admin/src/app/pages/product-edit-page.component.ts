@@ -639,13 +639,13 @@ function stableJson(obj: unknown): string {
                 </mat-card>
               } @else {
                 <div class="grid gap-6 lg:grid-cols-2">
-                  <mat-card appearance="outlined">
+                  <mat-card appearance="outlined" data-testid="base-prices-card">
                     <mat-card-header>
-                      <mat-card-title>Tarifs de base (<code>product_prices</code>)</mat-card-title>
+                      <mat-card-title>Prix de base</mat-card-title>
                     </mat-card-header>
                     <mat-card-content class="mt-4 space-y-4">
                       <div class="space-y-2">
-                        @for (pr of product()?.prices ?? []; track pr.id) {
+                        @for (pr of basePrices(); track pr.id) {
                           <div
                             class="flex items-center justify-between gap-2 rounded border border-slate-200 px-3 py-2 text-xs"
                           >
@@ -654,7 +654,7 @@ function stableJson(obj: unknown): string {
                                 {{ pr.price_display }} {{ pr.currency_code }}
                               </span>
                               <span class="ml-2 text-slate-600">
-                                {{ pr.tax_included ? 'TTC' : 'HT' }} · min {{ pr.min_qty }}
+                                {{ pr.tax_included ? 'TTC' : 'HT' }}
                               </span>
                               <div class="text-slate-500">
                                 Du {{ pr.valid_from }} au {{ pr.valid_to ?? 'ouvert (NULL)' }}
@@ -688,6 +688,9 @@ function stableJson(obj: unknown): string {
                             }
                           </div>
                         }
+                        @if (basePrices().length === 0) {
+                          <p class="text-xs text-slate-500">Aucun prix de base.</p>
+                        }
                       </div>
 
                       <mat-divider />
@@ -697,31 +700,145 @@ function stableJson(obj: unknown): string {
                           S'applique immédiatement et remplace le prix en vigueur, qui reste
                           conservé dans l'historique (preuve Omnibus).
                         </p>
-                        <div class="grid gap-2 sm:grid-cols-2">
-                          <input
-                            type="text"
-                            required
-                            aria-label="Prix du nouveau tarif (EUR)"
-                            placeholder="Prix (ex: 79.90)"
-                            [value]="newPriceAmount()"
-                            (input)="newPriceAmount.set($any($event.target).value)"
-                            class="rounded border border-slate-300 px-2.5 py-1.5 text-sm"
-                          />
-                          <input
-                            type="text"
-                            aria-label="Quantité minimale du nouveau tarif"
-                            placeholder="Qté min (1)"
-                            [value]="newPriceMinQty()"
-                            (input)="newPriceMinQty.set($any($event.target).value)"
-                            class="rounded border border-slate-300 px-2.5 py-1.5 text-sm"
-                          />
-                        </div>
+                        <input
+                          type="text"
+                          required
+                          aria-label="Nouveau prix de base (EUR)"
+                          placeholder="Prix (ex: 79.90)"
+                          [value]="newPriceAmount()"
+                          (input)="newPriceAmount.set($any($event.target).value)"
+                          class="w-full rounded border border-slate-300 px-2.5 py-1.5 text-sm"
+                        />
                         <button
                           mat-stroked-button
                           type="submit"
                           [disabled]="busy() || !newPriceAmount().trim()"
                         >
                           Appliquer ce prix
+                        </button>
+                      </form>
+                    </mat-card-content>
+                  </mat-card>
+
+                  <mat-card appearance="outlined" data-testid="tier-prices-card">
+                    <mat-card-header>
+                      <mat-card-title>Tarifs dégressifs (prix par quantité)</mat-card-title>
+                    </mat-card-header>
+                    <mat-card-content class="mt-4 space-y-4">
+                      <p class="text-[11px] text-slate-500">
+                        À partir de la quantité indiquée, le client paie ce prix unitaire (affiché
+                        sur la fiche produit et appliqué au panier). Une promotion moins chère
+                        reste prioritaire.
+                      </p>
+                      <div class="space-y-2">
+                        @for (pr of tierPrices(); track pr.id) {
+                          <div
+                            class="flex items-center justify-between gap-2 rounded border border-slate-200 px-3 py-2 text-xs"
+                          >
+                            <div>
+                              <span class="text-sm font-bold text-slate-950">
+                                Dès {{ pr.min_qty }} unités : {{ pr.price_display }}
+                                {{ pr.currency_code }}
+                              </span>
+                              <span class="ml-1 text-slate-600">
+                                / unité {{ pr.tax_included ? 'TTC' : 'HT' }}
+                              </span>
+                              <div class="text-slate-500">
+                                Du {{ pr.valid_from }} au {{ pr.valid_to ?? 'ouvert (NULL)' }}
+                              </div>
+                              @if (isIneffectiveTier(pr)) {
+                                <div
+                                  class="mt-0.5 font-medium text-amber-800"
+                                  [attr.data-testid]="'tier-ineffective-' + pr.id"
+                                >
+                                  Sans effet : pas moins cher que le prix en vigueur
+                                </div>
+                              }
+                            </div>
+                            @let prAction = priceRemovalLabel(pr);
+                            @if (isRunningPublicBasePrice(pr)) {
+                              <span
+                                class="max-w-48 text-right text-slate-600"
+                                [attr.data-testid]="'price-in-force-' + pr.id"
+                              >
+                                Prix en vigueur — saisissez un nouveau prix ci-dessous pour le
+                                remplacer
+                              </span>
+                            } @else if (prAction) {
+                              <button
+                                mat-stroked-button
+                                type="button"
+                                [disabled]="busy()"
+                                (click)="deletePrice(pr.id)"
+                              >
+                                {{ prAction }}
+                              </button>
+                            } @else {
+                              <span
+                                class="text-slate-500"
+                                [attr.data-testid]="'period-locked-' + pr.id"
+                              >
+                                Conservé (preuve Omnibus)
+                              </span>
+                            }
+                          </div>
+                        }
+                        @if (tierPrices().length === 0) {
+                          <p class="text-xs text-slate-500">Aucun palier de quantité.</p>
+                        }
+                      </div>
+
+                      <mat-divider />
+                      <form (submit)="addTierPrice($event)" class="space-y-3">
+                        <p class="text-xs font-semibold text-slate-700">Nouveau palier</p>
+                        <div class="grid gap-2 sm:grid-cols-2">
+                          <div>
+                            <label for="tier-min-qty" class="block text-[11px] text-slate-600">
+                              À partir de (quantité ≥ 2)
+                            </label>
+                            <input
+                              id="tier-min-qty"
+                              type="number"
+                              min="2"
+                              step="1"
+                              required
+                              [value]="newTierMinQty()"
+                              (input)="newTierMinQty.set($any($event.target).value)"
+                              class="mt-0.5 w-full rounded border border-slate-300 px-2.5 py-1.5 text-sm"
+                            />
+                          </div>
+                          <div>
+                            <label for="tier-price" class="block text-[11px] text-slate-600">
+                              Prix unitaire (EUR TTC)
+                            </label>
+                            <input
+                              id="tier-price"
+                              type="text"
+                              required
+                              placeholder="ex: 69.90"
+                              [value]="newTierPrice()"
+                              (input)="newTierPrice.set($any($event.target).value)"
+                              class="mt-0.5 w-full rounded border border-slate-300 px-2.5 py-1.5 text-sm"
+                            />
+                          </div>
+                        </div>
+                        @if (newTierMinQty().trim() && !isValidTierQty(newTierMinQty())) {
+                          <p class="text-[11px] text-red-700" role="alert">
+                            La quantité doit être un nombre entier supérieur ou égal à 2.
+                          </p>
+                        }
+                        <p class="text-[11px] text-slate-500">
+                          Un palier existant pour la même quantité est remplacé (l'ancien reste dans
+                          l'historique).
+                        </p>
+                        <button
+                          mat-stroked-button
+                          type="submit"
+                          [disabled]="
+                            busy() || !newTierPrice().trim() || !isValidTierQty(newTierMinQty())
+                          "
+                        >
+                          Ajouter ce palier
                         </button>
                       </form>
                     </mat-card-content>
@@ -1219,6 +1336,18 @@ export class ProductEditPageComponent {
   protected readonly errorMessage = signal<string | null>(null);
 
   protected readonly product = signal<AdminProductDetailDto | null>(null);
+  /** Public single-unit prices (`min_qty = 1`, no customer group): the « Prix de base » card. */
+  protected readonly basePrices = computed(() =>
+    (this.product()?.prices ?? []).filter(
+      (p) => p.customer_group_id == null && Number(p.min_qty) === 1,
+    ),
+  );
+  /** Quantity breaks (`min_qty > 1`): the « Tarifs dégressifs » card, ascending quantity. */
+  protected readonly tierPrices = computed(() =>
+    (this.product()?.prices ?? [])
+      .filter((p) => p.customer_group_id == null && Number(p.min_qty) > 1)
+      .sort((a, b) => Number(a.min_qty) - Number(b.min_qty) || b.valid_from.localeCompare(a.valid_from)),
+  );
   protected readonly taxClasses = signal<readonly AdminTaxClassDto[]>([]);
   protected readonly allAttributes = signal<readonly AdminAttributeDefinitionDto[]>([]);
   protected readonly attributeSets = signal<readonly AdminAttributeSetDto[]>([]);
@@ -1266,7 +1395,8 @@ export class ProductEditPageComponent {
 
   // Price & promo forms
   protected readonly newPriceAmount = signal('');
-  protected readonly newPriceMinQty = signal('1');
+  protected readonly newTierMinQty = signal('');
+  protected readonly newTierPrice = signal('');
   protected readonly newPromoPrice = signal('');
   /** Empty = the promotion starts now (server clock); a past start is refused on published products. */
   protected readonly newPromoFrom = signal('');
@@ -1747,6 +1877,73 @@ export class ProductEditPageComponent {
     }
   }
 
+  protected isValidTierQty(raw: string): boolean {
+    const n = Number(raw.trim());
+    return Number.isInteger(n) && n >= 2;
+  }
+
+  /**
+   * A running break that is not cheaper than the base price currently charged never applies
+   * (the cart charges the lowest price among the reached breaks).
+   */
+  protected isIneffectiveTier(pr: AdminProductPriceDto): boolean {
+    const now = Date.now();
+    const running = (p: AdminProductPriceDto) =>
+      Date.parse(p.valid_from) <= now && (p.valid_to == null || Date.parse(p.valid_to) > now);
+    const base = this.basePrices().find(running);
+    return !!base && running(pr) && Number(pr.price.amount) >= Number(base.price.amount);
+  }
+
+  protected async addTierPrice(event: Event): Promise<void> {
+    event.preventDefault();
+    const prod = this.product();
+    const channel = this.scopeService.activeChannel();
+    if (!prod || !channel || !this.isValidTierQty(this.newTierMinQty())) return;
+    this.busy.set(true);
+    this.errorMessage.set(null);
+    try {
+      await firstValueFrom(
+        this.api.createAdminProductPrice(prod.id, {
+          channel_id: channel.id,
+          currency_code: 'EUR',
+          price: this.newTierPrice().trim(),
+          min_qty: String(Number(this.newTierMinQty().trim())),
+          tax_included: true,
+          close_overlapping_open: true,
+        }),
+      );
+      this.statusMessage.set(`Palier « dès ${this.newTierMinQty().trim()} unités » enregistré.`);
+      this.newTierMinQty.set('');
+      this.newTierPrice.set('');
+      await this.refreshPricing(prod.id);
+    } catch (err) {
+      this.errorMessage.set(formatAdminApiError(err, "Impossible d'ajouter le palier."));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  /**
+   * Reload prices, promotions, history and Omnibus only — never re-hydrate the form fields
+   * (that would silently drop unsaved edits made in other tabs).
+   */
+  private async refreshPricing(productId: string): Promise<void> {
+    const fresh = await firstValueFrom(this.api.getAdminProduct(productId));
+    this.product.update((current) =>
+      current
+        ? {
+            ...current,
+            prices: fresh.prices,
+            promotions: fresh.promotions,
+            price_history: fresh.price_history,
+            omnibus: fresh.omnibus,
+            unit_price: fresh.unit_price,
+            can_delete: fresh.can_delete,
+          }
+        : fresh,
+    );
+  }
+
   protected async addPrice(event: Event): Promise<void> {
     event.preventDefault();
     const prod = this.product();
@@ -1760,15 +1957,14 @@ export class ProductEditPageComponent {
           channel_id: channel.id,
           currency_code: 'EUR',
           price: this.newPriceAmount().trim(),
-          min_qty: this.newPriceMinQty().trim() || '1',
+          min_qty: '1',
           tax_included: true,
           close_overlapping_open: true,
         }),
       );
       this.newPriceAmount.set('');
       this.statusMessage.set('Nouveau prix appliqué (l\'ancien est conservé dans l\'historique).');
-      const refreshed = await firstValueFrom(this.api.getAdminProduct(prod.id));
-      this.hydrateFromProduct(refreshed);
+      await this.refreshPricing(prod.id);
     } catch (err) {
       this.errorMessage.set(formatAdminApiError(err, "Impossible d'ajouter le tarif."));
     } finally {
@@ -1820,7 +2016,14 @@ export class ProductEditPageComponent {
     const pr = prod.prices.find((p) => p.id === priceId);
     const label = pr ? this.priceRemovalLabel(pr) : null;
     const confirmed = await this.confirmAction.confirm({
-      title: label === 'Terminer maintenant' ? 'Terminer ce tarif maintenant ?' : 'Supprimer ce tarif ?',
+      title:
+        pr && Number(pr.min_qty) > 1
+          ? label === 'Terminer maintenant'
+            ? `Terminer le palier « dès ${pr.min_qty} unités » maintenant ?`
+            : `Supprimer le palier « dès ${pr.min_qty} unités » ?`
+          : label === 'Terminer maintenant'
+            ? 'Terminer ce tarif maintenant ?'
+            : 'Supprimer ce tarif ?',
       message:
         label === 'Terminer maintenant'
           ? "Le tarif s'arrête immédiatement et reste conservé comme preuve Omnibus. Cette action est irréversible."
@@ -1833,8 +2036,7 @@ export class ProductEditPageComponent {
     this.errorMessage.set(null);
     try {
       await firstValueFrom(this.api.deleteAdminProductPrice(prod.id, priceId));
-      const refreshed = await firstValueFrom(this.api.getAdminProduct(prod.id));
-      this.hydrateFromProduct(refreshed);
+      await this.refreshPricing(prod.id);
       this.statusMessage.set('Tarif supprimé ou terminé.');
     } catch (err) {
       this.errorMessage.set(formatAdminApiError(err, 'Impossible de supprimer le tarif.'));
@@ -1864,8 +2066,7 @@ export class ProductEditPageComponent {
       this.newPromoPrice.set('');
       this.newPromoFrom.set('');
       this.newPromoTo.set('');
-      const refreshed = await firstValueFrom(this.api.getAdminProduct(prod.id));
-      this.hydrateFromProduct(refreshed);
+      await this.refreshPricing(prod.id);
       this.statusMessage.set('Promotion ajoutée (Omnibus recalculé).');
     } catch (err) {
       this.errorMessage.set(formatAdminApiError(err, "Impossible d'ajouter la promotion."));
@@ -1896,8 +2097,7 @@ export class ProductEditPageComponent {
     this.errorMessage.set(null);
     try {
       await firstValueFrom(this.api.deleteAdminProductPromotion(prod.id, promoId));
-      const refreshed = await firstValueFrom(this.api.getAdminProduct(prod.id));
-      this.hydrateFromProduct(refreshed);
+      await this.refreshPricing(prod.id);
       this.statusMessage.set('Promotion supprimée ou terminée.');
     } catch (err) {
       this.errorMessage.set(formatAdminApiError(err, 'Impossible de supprimer la promotion.'));

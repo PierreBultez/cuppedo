@@ -97,6 +97,69 @@ pub struct StorefrontProductDetail {
     pub attributes_i18n: serde_json::Value,
     pub omnibus: Option<OmnibusReferenceView>,
     pub media: Vec<ProductMediaView>,
+    /// Quantity price breaks (`product_prices.min_qty > 1`) with the unit price the cart really
+    /// charges from that quantity (a lower running promotion still wins), ascending `min_qty`.
+    pub tier_prices: Vec<StorefrontTierPrice>,
+}
+
+/// One quantity price break ("from `min_qty` units: `unit_price` each").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorefrontTierPrice {
+    /// Minimum quantity (normalized decimal string, e.g. `"5"`).
+    pub min_qty: String,
+    /// Unit price charged from `min_qty` (same rule as the cart).
+    pub unit_price: Money,
+    pub unit_price_display: String,
+    /// Price per unit of measure at this tier (e.g. `25.00 EUR / l`), when unit pricing applies.
+    pub unit_measure_price_display: Option<String>,
+}
+
+/// Raw quantity price break row (`product_prices`, `min_qty > 1`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TierPriceRow {
+    pub min_qty: Decimal,
+    pub price: Decimal,
+    pub tax_included: bool,
+}
+
+/// Effective unit price per quantity break, mirroring the cart rule (`cart.rs`): among every
+/// reached break (`min_qty <= qty`, base row included) the lowest price wins, then a strictly
+/// lower running promotion on the same tax basis wins over it. Breaks that would not lower the
+/// price already reached are therefore never charged and are not advertised; rows on another tax
+/// basis than the base price are ignored.
+#[must_use]
+pub fn effective_tier_prices(
+    base_unit_price: Decimal,
+    base_tax_included: bool,
+    promo_price: Option<Decimal>,
+    promo_tax_included: Option<bool>,
+    tiers: &[TierPriceRow],
+) -> Vec<(Decimal, Decimal)> {
+    let (single_unit, _) = resolve_effective_catalog_price(
+        base_unit_price,
+        base_tax_included,
+        promo_price,
+        promo_tax_included,
+    );
+    let mut sorted: Vec<&TierPriceRow> = tiers
+        .iter()
+        .filter(|t| t.min_qty > Decimal::ONE && t.tax_included == base_tax_included)
+        .collect();
+    sorted.sort_by_key(|t| t.min_qty);
+    let mut out: Vec<(Decimal, Decimal)> = Vec::new();
+    for tier in sorted {
+        let (effective, _) = resolve_effective_catalog_price(
+            tier.price,
+            tier.tax_included,
+            promo_price,
+            promo_tax_included,
+        );
+        let previous = out.last().map_or(single_unit, |(_, p)| *p);
+        if effective < previous {
+            out.push((tier.min_qty.normalize(), effective));
+        }
+    }
+    out
 }
 
 /// Storefront category page detail returned when `/resolve?path=...` hits an active category.
@@ -628,6 +691,56 @@ pub async fn resolve_storefront_path(
     );
     let media = list_product_media_rows(pool, row.id).await?;
 
+    let tier_rows: Vec<TierPriceRow> = sqlx::query!(
+        r#"
+        SELECT min_qty, price, tax_included
+        FROM product_prices
+        WHERE product_id = $1
+          AND channel_id = $2
+          AND customer_group_id IS NULL
+          AND currency_code = $3
+          AND min_qty > 1
+          AND valid_period @> now()
+        "#,
+        row.id,
+        store.channel_id,
+        store.currency_code.trim(),
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(db_err)?
+    .into_iter()
+    .map(|r| TierPriceRow {
+        min_qty: r.min_qty,
+        price: r.price,
+        tax_included: r.tax_included,
+    })
+    .collect();
+    let tier_prices = effective_tier_prices(
+        row.price,
+        row.tax_included,
+        row.promo_price,
+        row.promo_tax_included,
+        &tier_rows,
+    )
+    .into_iter()
+    .map(|(min_qty, unit)| {
+        let unit_money = Money::new(round_currency(unit, minor_units), currency);
+        StorefrontTierPrice {
+            min_qty: min_qty.to_string(),
+            unit_price_display: unit_money.display_with_minor_units(minor_units),
+            unit_measure_price_display: compute_unit_price(
+                unit_money,
+                minor_units,
+                row.unit_measure.as_deref(),
+                row.unit_quantity,
+            )
+            .map(|u| u.unit_price_display),
+            unit_price: unit_money,
+        }
+    })
+    .collect();
+
     let manage_stock = row.manage_stock.unwrap_or(true);
     let allow_backorder = row.allow_backorder.unwrap_or(false);
     let available = match (row.quantity, row.reserved_qty) {
@@ -670,6 +783,7 @@ pub async fn resolve_storefront_path(
             attributes_i18n: row.attributes_i18n,
             omnibus,
             media,
+            tier_prices,
         }),
     })
 }
@@ -854,5 +968,58 @@ pub(crate) fn parse_currency(raw: &str) -> Result<CurrencyCode, CuppedoError> {
 fn db_err(err: sqlx::Error) -> CuppedoError {
     CuppedoError::Internal {
         message: format!("catalog database error: {err}"),
+    }
+}
+
+#[cfg(test)]
+mod tier_price_tests {
+    use super::*;
+
+    fn tier(min_qty: i64, price: i64) -> TierPriceRow {
+        TierPriceRow {
+            min_qty: Decimal::from(min_qty),
+            price: Decimal::from(price),
+            tax_included: true,
+        }
+    }
+
+    #[test]
+    fn tiers_mirror_the_cart_rule_and_skip_useless_breaks() {
+        // Base 100, tiers 5 -> 90, 10 -> 80, 20 -> 95 (useless: not lower than 80).
+        let out = effective_tier_prices(
+            Decimal::from(100),
+            true,
+            None,
+            None,
+            &[tier(10, 80), tier(5, 90), tier(20, 95), tier(1, 70)],
+        );
+        assert_eq!(
+            out,
+            vec![
+                (Decimal::from(5), Decimal::from(90)),
+                (Decimal::from(10), Decimal::from(80))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_lower_running_promotion_wins_like_in_the_cart() {
+        // Promo 85 beats the 5+ tier (90): that break brings nothing and is not advertised;
+        // the 10+ tier (80) is still cheaper than the promo.
+        let out = effective_tier_prices(
+            Decimal::from(100),
+            true,
+            Some(Decimal::from(85)),
+            Some(true),
+            &[tier(5, 90), tier(10, 80)],
+        );
+        assert_eq!(out, vec![(Decimal::from(10), Decimal::from(80))]);
+    }
+
+    #[test]
+    fn tiers_on_another_tax_basis_are_ignored() {
+        let mut ht = tier(5, 50);
+        ht.tax_included = false;
+        assert!(effective_tier_prices(Decimal::from(100), true, None, None, &[ht]).is_empty());
     }
 }

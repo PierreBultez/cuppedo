@@ -1,0 +1,54 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT min_qty, price, tax_included\n        FROM product_prices\n        WHERE product_id = $1\n          AND channel_id = $2\n          AND customer_group_id IS NULL\n          AND currency_code = $3\n          AND min_qty > 1\n          AND valid_period @> now()\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "min_qty",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "product_prices",
+            "name": "min_qty"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "price",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "product_prices",
+            "name": "price"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "tax_included",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "product_prices",
+            "name": "tax_included"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bpchar"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1e4ac795d4fa70ca6761b4b7d5dbe37693fe0020486ed23916832b271e80961c"
+}

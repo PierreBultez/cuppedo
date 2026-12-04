@@ -52,8 +52,8 @@ pub use cart::{
 };
 pub use catalog::{
     ResolvedStorefrontRoute, StorefrontBootstrap, StorefrontCategoryDetail, StorefrontCountry,
-    StorefrontProductDetail, StorefrontProductSummary, get_storefront_bootstrap,
-    normalize_route_path, resolve_storefront_path,
+    StorefrontProductDetail, StorefrontProductSummary, StorefrontTierPrice, TierPriceRow,
+    effective_tier_prices, get_storefront_bootstrap, normalize_route_path, resolve_storefront_path,
 };
 pub use categories::{
     CategoryDetailView, CategoryTreeNode, CategoryTreeResponse, CreateCategoryInput,

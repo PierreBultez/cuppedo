@@ -129,6 +129,7 @@ export * from './storefrontProductSummaryDto';
 export * from './storefrontSearchHitDto';
 export * from './storefrontSearchHitDtoAttributes';
 export * from './storefrontSearchResponseDto';
+export * from './storefrontTierPriceDto';
 export * from './taxBreakdownEntryDto';
 export * from './unitPriceDisplayDto';
 export * from './updateAdminAttributeOptionRequestDto';

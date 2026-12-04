@@ -190,6 +190,35 @@ pub struct StorefrontProductDetailDto {
     pub omnibus: Option<OmnibusReferenceDto>,
     #[serde(default)]
     pub media: Vec<ProductMediaDto>,
+    /// Quantity price breaks (degressive pricing), ascending `min_qty`; the unit price is the one
+    /// the cart charges from that quantity.
+    #[serde(default)]
+    pub tier_prices: Vec<StorefrontTierPriceDto>,
+}
+
+/// "From `min_qty` units: `unit_price_display` each".
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct StorefrontTierPriceDto {
+    /// Minimum quantity (decimal string, e.g. `"5"`).
+    #[schema(example = "5")]
+    pub min_qty: String,
+    pub unit_price: Money,
+    #[schema(example = "79.90")]
+    pub unit_price_display: String,
+    /// Price per unit of measure at this break (e.g. `"25.00 EUR / l"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit_measure_price_display: Option<String>,
+}
+
+impl From<cuppedo_core::StorefrontTierPrice> for StorefrontTierPriceDto {
+    fn from(v: cuppedo_core::StorefrontTierPrice) -> Self {
+        Self {
+            min_qty: v.min_qty,
+            unit_price: v.unit_price,
+            unit_price_display: v.unit_price_display,
+            unit_measure_price_display: v.unit_measure_price_display,
+        }
+    }
 }
 
 impl From<StorefrontProductDetail> for StorefrontProductDetailDto {
@@ -225,6 +254,7 @@ impl From<StorefrontProductDetail> for StorefrontProductDetailDto {
             attributes_i18n: v.attributes_i18n,
             omnibus: v.omnibus.map(Into::into),
             media: v.media.into_iter().map(Into::into).collect(),
+            tier_prices: v.tier_prices.into_iter().map(Into::into).collect(),
         }
     }
 }

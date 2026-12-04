@@ -928,3 +928,63 @@ async fn running_base_price_of_a_live_product_cannot_be_ended_only_replaced(pool
         .await
         .expect("draft price deletable");
 }
+
+// ============================================================================
+// 10. Degressive (quantity) pricing: product page and cart agree
+// ============================================================================
+
+#[sqlx::test(migrator = "cuppedo_core::MIGRATOR")]
+async fn tier_prices_shown_on_the_product_page_match_what_the_cart_charges(pool: PgPool) {
+    let seed = seed_baseline(&pool).await.expect("seed");
+    let product_id = create_simple(&pool, &seed, "SKU-TIERS", "active").await;
+    let now = OffsetDateTime::now_utc();
+    create_product_price(&pool, product_id, &price(&seed, 100, now, true))
+        .await
+        .expect("base");
+    for (min_qty, amount) in [(5, 90), (10, 80), (20, 95)] {
+        let mut tier = price(&seed, amount, now, true);
+        tier.min_qty = Decimal::from(min_qty);
+        create_product_price(&pool, product_id, &tier)
+            .await
+            .expect("tier");
+    }
+    sqlx::query(
+        "UPDATE inventory_items SET quantity = 100 WHERE product_id = $1 AND source_code = 'default'",
+    )
+    .bind(product_id)
+    .execute(&pool)
+    .await
+    .expect("stock");
+
+    let ResolvedStorefrontRoute::Product { product, .. } =
+        resolve_storefront_path(&pool, "sku-tiers", None)
+            .await
+            .expect("product page")
+    else {
+        panic!("expected a product page");
+    };
+    let tiers: Vec<(&str, &str)> = product
+        .tier_prices
+        .iter()
+        .map(|t| (t.min_qty.as_str(), t.unit_price_display.as_str()))
+        .collect();
+    // The 20+ break (95) would cost MORE than the 10+ one: never charged, never advertised.
+    assert_eq!(tiers, vec![("5", "90.00"), ("10", "80.00")]);
+
+    // The cart charges exactly the advertised unit price for each quantity.
+    let cart = cuppedo_core::add_cart_item(&pool, None, None, product_id, Decimal::ONE, json!({}))
+        .await
+        .expect("add");
+    let token = cart.cart_token.expect("token");
+    let item_id = cart.cart.items[0].id;
+    for (qty, expected) in [(1, 100), (4, 100), (5, 90), (9, 90), (10, 80), (20, 80)] {
+        let cart = cuppedo_core::update_cart_item(&pool, &token, item_id, Decimal::from(qty))
+            .await
+            .expect("update qty");
+        assert_eq!(
+            cart.cart.items[0].unit_price_incl_tax.amount,
+            Decimal::from(expected),
+            "qty {qty}"
+        );
+    }
+}

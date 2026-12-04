@@ -326,3 +326,46 @@ R26. **Stop and clean up**: press `Ctrl+C` in Terminal A, then run:
    ```
    ✅ All processes exit and the temporary file is removed.
 
+
+## Retest after fix — round 4 (owner feedback: degressive / quantity pricing)
+
+Fixes covered: the Admin « Prix, Promos & Omnibus » tab separates « Prix de base » (single-unit price, no quantity field) from a new « Tarifs dégressifs (prix par quantité) » card (« Dès N unités : X EUR / unité », integer quantity ≥ 2, breaks that are not cheaper than the price in force are flagged « Sans effet »); price/promotion changes no longer discard unsaved form edits. Storefront: `/resolve` exposes `tier_prices` (unit price the cart really charges from each quantity, a cheaper running promotion still wins) and the product page shows a « Prix dégressifs » table plus « Prix unitaire pour N » that follows the quantity selector. Cart: among all reached breaks the lowest unit price now wins (before, a higher break entered above a lower one made buying more cost more per unit). Covered by `tier_prices_shown_on_the_product_page_match_what_the_cart_charges` (core, reproduces the old `95.00` charge at qty 20), `catalog::tier_price_tests`, and the Vitest specs.
+
+R27. **Rerun the gate, then restart a fresh stack** (Terminal B, then Terminal A — stop any running `npm run dev` first):
+   ```bash
+   DATABASE_URL="postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo" ./scripts/check-all.sh
+   ```
+   ```bash
+   npm run dev -- --fresh
+   ```
+   ✅ `ALL DEFINITION-OF-DONE CHECKS PASSED.`, then « Cuppedo is running ».
+
+R28. **Create three quantity breaks on the hoodie (89.90)** (Terminal B):
+   ```bash
+   curl -s -o /dev/null -w 'owner login: %{http_code}\n' -c /tmp/cuppedo-s3-owner.cookies -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' -d '{"email":"owner@cuppedo.local","password":"OwnerPassword!2026"}' http://127.0.0.1:8090/api/admin/v1/auth/login
+   ```
+   ```bash
+   for t in "3 84.90" "6 79.90" "10 85.00"; do set -- $t; curl -s -o /dev/null -w "tier from $1 at $2: HTTP %{http_code}\n" -b /tmp/cuppedo-s3-owner.cookies -X POST -H 'Content-Type: application/json' -H 'X-Cuppedo-Client: manual-test' -d "$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT json_build_object('channel_id',(SELECT id FROM channels WHERE code='default'),'currency_code','EUR','min_qty','$1','price','$2')")" "http://127.0.0.1:8090/api/admin/v1/products/$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT id FROM products WHERE sku='CUP-HOODIE-001'")/prices"; done
+   ```
+   ✅ `owner login: 200`, then `tier from 3 at 84.90: HTTP 201`, `tier from 6 at 79.90: HTTP 201`, `tier from 10 at 85.00: HTTP 201`.
+
+R29. **The product API advertises only the breaks that apply; the cart charges the same unit price** (Terminal B):
+   ```bash
+   curl -s 'http://127.0.0.1:4200/api/store/v1/resolve?path=hoodie-essentiel-cuppedo-noir' | python3 -c 'import sys,json; p=json.load(sys.stdin)["product"]; print(p["price_display"], [(t["min_qty"], t["unit_price_display"]) for t in p["tier_prices"]])'
+   ```
+   ```bash
+   curl -s -H 'Content-Type: application/json' -d "{\"product_id\":\"$(psql 'postgres://cuppedo_migrator:cuppedo_migrator_dev@127.0.0.1:5432/cuppedo_dev' -Atqc "SELECT id FROM products WHERE sku='CUP-HOODIE-001'")\",\"qty\":\"10\"}" http://127.0.0.1:4200/api/store/v1/cart/items | python3 -c 'import sys,json; d=json.load(sys.stdin); i=d["cart"]["items"][0]; print(i["qty"], i["unit_price_incl_tax"]["amount"], i["row_total_incl_tax"]["amount"])'
+   ```
+   ✅ `89.90 [('3', '84.90'), ('6', '79.90')]` (the 10+ break at 85.00 is never cheaper, so it is neither charged nor shown), then `10 79.90 799.00`.
+
+R30. **Storefront product page** (browser): open `http://127.0.0.1:4200/p/hoodie-essentiel-cuppedo-noir`.
+   ✅ Under the quantity field: « Prix unitaire pour 1 : 89.90 EUR TTC — Dès 3 unités : 84.90 EUR l'unité » and a « Prix dégressifs » table (`1 à 2 · 89.90`, `3 à 5 · 84.90`, `6 et plus · 79.90`). Typing `4` then `7` in « Quantité » updates the line (`84.90`, then `79.90`) and highlights the matching row.
+
+R31. **Admin** (browser, `http://127.0.0.1:8090/admin/`, `owner@cuppedo.local` / `OwnerPassword!2026`) → **Produits** → `CUP-HOODIE-001` → **Prix, Promos & Omnibus**.
+   ✅ « Prix de base » lists only the single-unit price (form: one price field, « Appliquer ce prix »). « Tarifs dégressifs (prix par quantité) » lists « Dès 3 unités : 84.90 EUR », « Dès 6 unités : 79.90 EUR », « Dès 10 unités : 85.00 EUR » — the last one flagged « Sans effet : pas moins cher que le prix en vigueur » — each with « Terminer maintenant » (confirmation « Terminer le palier « dès N unités » maintenant ? »). « Ajouter ce palier » stays disabled for a quantity of `1` or `2.5`. Edit the product name in « Général & Attributs » without saving, add a price: the edited name is still there.
+
+R32. **Stop and clean up**: press `Ctrl+C` in Terminal A, then run:
+   ```bash
+   rm -f /tmp/cuppedo-s3-owner.cookies
+   ```
+   ✅ All processes exit and the temporary file is removed.

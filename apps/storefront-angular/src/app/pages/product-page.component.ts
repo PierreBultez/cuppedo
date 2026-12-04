@@ -1,9 +1,20 @@
 import { Component, computed, inject, input, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { resolveStorefrontPathResource } from '@cuppedo/sdk-angular';
+import {
+  resolveStorefrontPathResource,
+  type StorefrontProductDetailDto,
+} from '@cuppedo/sdk-angular';
 
 import { CartStateService } from '../core/cart-state.service';
 import { bindStorefrontRouteStatus } from '../core/storefront-route';
+
+/** One band of the degressive price table (quantities are not money: plain numbers). */
+interface TierRow {
+  minQty: number;
+  label: string;
+  unitPriceDisplay: string;
+  unitMeasureDisplay: string | null;
+}
 
 @Component({
   selector: 'cup-product-page',
@@ -170,6 +181,64 @@ import { bindStorefrontRouteStatus } from '../core/storefront-route';
               />
             </div>
 
+            @if (product.tier_prices && product.tier_prices.length > 0) {
+              @let rows = tierRows(product);
+              @let active = activeTierRow(rows);
+              <p
+                class="-mt-1 text-sm text-stone-800"
+                role="status"
+                aria-live="polite"
+                data-testid="qty-unit-price"
+              >
+                Prix unitaire pour {{ qty() }} :
+                <strong>{{ active.unitPriceDisplay }} {{ product.price.currency }}</strong>
+                {{ product.tax_included ? 'TTC' : 'HT' }}
+                @if (nextTierRow(rows); as next) {
+                  <span class="block text-xs text-stone-600">
+                    Dès {{ next.minQty }} unités : {{ next.unitPriceDisplay }}
+                    {{ product.price.currency }} l'unité
+                  </span>
+                }
+              </p>
+
+              <section aria-labelledby="tier-heading" data-testid="tier-prices">
+                <h2 id="tier-heading" class="text-sm font-semibold text-stone-900">
+                  Prix dégressifs
+                </h2>
+                <table class="mt-2 w-full text-left text-xs">
+                  <caption class="sr-only">
+                    Prix unitaire {{ product.tax_included ? 'TTC' : 'HT' }} selon la quantité commandée
+                  </caption>
+                  <thead>
+                    <tr class="text-stone-600">
+                      <th scope="col" class="py-1 font-medium">Quantité</th>
+                      <th scope="col" class="py-1 text-right font-medium">Prix unitaire</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (row of rows; track row.minQty) {
+                      <tr
+                        class="border-t border-stone-200"
+                        [class.bg-emerald-50]="row === active"
+                        [class.font-semibold]="row === active"
+                        [attr.aria-current]="row === active ? 'true' : null"
+                      >
+                        <td class="py-1.5 pl-1">{{ row.label }}</td>
+                        <td class="py-1.5 pr-1 text-right">
+                          {{ row.unitPriceDisplay }} {{ product.price.currency }}
+                          @if (row.unitMeasureDisplay) {
+                            <span class="block text-[11px] font-normal text-stone-600">
+                              soit {{ row.unitMeasureDisplay }}
+                            </span>
+                          }
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </section>
+            }
+
             <button
               type="button"
               [disabled]="!product.in_stock || adding()"
@@ -252,6 +321,49 @@ export class ProductPageComponent {
       }
     }
     return fallback;
+  }
+
+  /**
+   * Quantity bands for the degressive price table: the single-unit price first, then each
+   * break returned by the API (whose unit price is exactly what the cart charges).
+   */
+  protected tierRows(product: StorefrontProductDetailDto): TierRow[] {
+    const breaks = (product.tier_prices ?? []).map((t) => ({
+      minQty: Number(t.min_qty),
+      unitPriceDisplay: t.unit_price_display,
+      unitMeasureDisplay: t.unit_measure_price_display ?? null,
+    }));
+    const bands = [
+      {
+        minQty: 1,
+        unitPriceDisplay: product.price_display,
+        unitMeasureDisplay: product.unit_price?.unit_price_display ?? null,
+      },
+      ...breaks,
+    ];
+    return bands.map((band, i) => {
+      const next = bands[i + 1];
+      const upper = next ? Math.ceil(next.minQty) - 1 : null;
+      const label =
+        upper === null
+          ? `${band.minQty} et plus`
+          : upper <= band.minQty
+            ? `${band.minQty}`
+            : `${band.minQty} à ${upper}`;
+      return { ...band, label };
+    });
+  }
+
+  /** Band matching the selected quantity (the highest `minQty <= qty`). */
+  protected activeTierRow(rows: TierRow[]): TierRow {
+    const qty = this.qty();
+    return rows.filter((r) => r.minQty <= qty).at(-1) ?? rows[0]!;
+  }
+
+  /** Next cheaper band above the selected quantity, to tell the shopper what they would pay. */
+  protected nextTierRow(rows: TierRow[]): TierRow | null {
+    const qty = this.qty();
+    return rows.find((r) => r.minQty > qty) ?? null;
   }
 
   protected onQtyInput(event: Event): void {

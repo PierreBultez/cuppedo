@@ -389,4 +389,112 @@ describe('ProductEditPageComponent', () => {
       URL.createObjectURL = originalCreate;
     }
   });
+
+  it('separates base prices from quantity breaks and creates each kind from its own card', async () => {
+    const now = Date.now();
+    const price = (id: string, minQty: string, amount: string) => ({
+      id,
+      product_id: productId,
+      channel_id: webChannelId,
+      customer_group_id: null,
+      min_qty: minQty,
+      currency_code: 'EUR',
+      tax_included: true,
+      price: { amount, currency: 'EUR' },
+      price_display: amount,
+      valid_from: new Date(now - 86_400_000).toISOString(),
+      valid_to: null,
+      updated_at: new Date(now).toISOString(),
+    });
+    const fixture = await openProduct(
+      productDetail({
+        prices: [price('base', '1', '100.00'), price('t10', '10', '80.00'), price('t5', '5', '120.00')],
+      }),
+    );
+    await openTab(fixture, 'Prix, Promos');
+    const root = fixture.nativeElement as HTMLElement;
+    const baseCard = root.querySelector('[data-testid="base-prices-card"]') as HTMLElement;
+    const tierCard = root.querySelector('[data-testid="tier-prices-card"]') as HTMLElement;
+
+    expect(baseCard.textContent).toContain('100.00 EUR');
+    expect(baseCard.textContent).not.toContain('80.00');
+    expect(baseCard.querySelector('input[aria-label*="Quantité"]')).toBeNull();
+
+    const tierText = tierCard.textContent!.replace(/\s+/g, ' ');
+    expect(tierText.indexOf('Dès 5 unités')).toBeLessThan(tierText.indexOf('Dès 10 unités'));
+    // A break that is not cheaper than the price in force never applies: flagged.
+    expect(tierCard.querySelector('[data-testid="tier-ineffective-t5"]')).not.toBeNull();
+    expect(tierCard.querySelector('[data-testid="tier-ineffective-t10"]')).toBeNull();
+
+    // New break: quantity must be an integer >= 2.
+    const qty = tierCard.querySelector('#tier-min-qty') as HTMLInputElement;
+    const amount = tierCard.querySelector('#tier-price') as HTMLInputElement;
+    qty.value = '1';
+    qty.dispatchEvent(new Event('input'));
+    amount.value = '70.00';
+    amount.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    const submit = Array.from(tierCard.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Ajouter ce palier'),
+    ) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    expect(tierCard.textContent).toContain('nombre entier supérieur ou égal à 2');
+
+    qty.value = '20';
+    qty.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(submit.disabled).toBe(false);
+    (tierCard.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
+    await Promise.resolve();
+    const req = httpMock.expectOne(`/api/admin/v1/products/${productId}/prices`);
+    expect(req.request.body).toEqual(
+      expect.objectContaining({ min_qty: '20', price: '70.00', close_overlapping_open: true }),
+    );
+    req.flush({});
+    await Promise.resolve();
+    httpMock.expectOne(`/api/admin/v1/products/${productId}`).flush(productDetail());
+    await fixture.whenStable();
+
+    // The base price form always sends min_qty = 1.
+    const baseInput = baseCard.querySelector('input[aria-label="Nouveau prix de base (EUR)"]') as HTMLInputElement;
+    baseInput.value = '95.00';
+    baseInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    (baseCard.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
+    await Promise.resolve();
+    const baseReq = httpMock.expectOne(`/api/admin/v1/products/${productId}/prices`);
+    expect(baseReq.request.body).toEqual(expect.objectContaining({ min_qty: '1', price: '95.00' }));
+    baseReq.flush({});
+    await Promise.resolve();
+    httpMock.expectOne(`/api/admin/v1/products/${productId}`).flush(productDetail());
+    await fixture.whenStable();
+  });
+
+  it('keeps unsaved form edits when prices change', async () => {
+    const fixture = await openProduct();
+    const name = (fixture.nativeElement as HTMLElement).querySelector('#prod-name') as HTMLInputElement;
+    name.value = 'Nom modifié non enregistré';
+    name.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    await openTab(fixture, 'Prix, Promos');
+    const baseCard = (fixture.nativeElement as HTMLElement).querySelector(
+      '[data-testid="base-prices-card"]',
+    ) as HTMLElement;
+    const baseInput = baseCard.querySelector('input') as HTMLInputElement;
+    baseInput.value = '95.00';
+    baseInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    (baseCard.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
+    await Promise.resolve();
+    httpMock.expectOne(`/api/admin/v1/products/${productId}/prices`).flush({});
+    await Promise.resolve();
+    httpMock.expectOne(`/api/admin/v1/products/${productId}`).flush(productDetail());
+    await fixture.whenStable();
+
+    // The form state (bound to the Général tab inputs) survived the pricing refresh.
+    const form = fixture.componentInstance as unknown as { name(): string; isDirty(): boolean };
+    expect(form.name()).toBe('Nom modifié non enregistré');
+    expect(form.isDirty()).toBe(true);
+  });
 });

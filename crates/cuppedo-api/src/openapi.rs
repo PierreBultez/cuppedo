@@ -37,8 +37,8 @@ use crate::dto::{
     CartResponseDto, ConfigValueSourceDto, ConfigValueUpdateDto, ConfirmBankTransferRequestDto,
     PlaceOrderRequestDto, PlaceOrderResponseDto, ResolveRouteResponseDto, ResolvedConfigEntryDto,
     StorefrontBootstrapDto, StorefrontCountryDto, StorefrontProductDetailDto,
-    StorefrontProductSummaryDto, TaxBreakdownEntryDto, UpdateAdminConfigValuesRequestDto,
-    UpdateCartDestinationRequestDto, UpdateCartItemRequestDto,
+    StorefrontProductSummaryDto, StorefrontTierPriceDto, TaxBreakdownEntryDto,
+    UpdateAdminConfigValuesRequestDto, UpdateCartDestinationRequestDto, UpdateCartItemRequestDto,
 };
 use crate::health::{self, HealthResponse};
 use crate::storefront;
@@ -133,6 +133,7 @@ use crate::storefront;
             StorefrontCountryDto,
             StorefrontProductSummaryDto,
             StorefrontProductDetailDto,
+            StorefrontTierPriceDto,
             StorefrontCategoryDetailDto,
             StorefrontSearchHitDto,
             StorefrontSearchResponseDto,

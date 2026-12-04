@@ -938,7 +938,11 @@ pub(crate) async fn recalculate_cart_tx(
               AND currency_code = $3
               AND min_qty <= $4
               AND valid_period @> now()
-            ORDER BY min_qty DESC, updated_at DESC
+            -- Degressive pricing: among every reached break (incl. the base `min_qty = 1` row)
+            -- the LOWEST unit price wins, so buying more never costs more per unit even if a
+            -- higher break was entered above a lower one. Mirrored by the storefront
+            -- `tier_prices` (`catalog::effective_tier_prices`).
+            ORDER BY price ASC, min_qty DESC, updated_at DESC
             LIMIT 1
             "#,
             row.product_id,
